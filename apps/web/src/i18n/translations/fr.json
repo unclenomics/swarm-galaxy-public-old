@@ -12467,6 +12467,18 @@
   "32fc3d65c651252d": "Confirmer l’action",
   "ba27d9c3929e12cb": "Cette action nécessite votre confirmation.",
   "e74139c17fab1fa1": "Confirmer",
+  "04c10585d68939ed": "La demande a peut-être expiré ou vous ne pouvez pas l’approuver.",
+  "4f37fd1fb9815fbd": "Association approuvée",
+  "09f6ef503a1f2fb7": "Association refusée",
+  "84945ba3a6f6d8c2": "souhaite s’associer",
+  "27d2a9c05cb8a535": [
+    "Ce nom n’est pas vérifié. Approuvez uniquement si vous avez lancé l’association avec ",
+    [
+      "computer"
+    ],
+    "."
+  ],
+  "b3b64259d6648e1d": "Refuser",
   "4e1e3ca19a39d805": [
     "Nouvel appareil connecté à ",
     [

@@ -12590,6 +12590,18 @@
   "32fc3d65c651252d": "Confirm action",
   "ba27d9c3929e12cb": "This action requires your confirmation.",
   "e74139c17fab1fa1": "Confirm",
+  "04c10585d68939ed": "This request may have ended, or you may not have permission to approve it.",
+  "4f37fd1fb9815fbd": "Pairing approved",
+  "09f6ef503a1f2fb7": "Pairing declined",
+  "84945ba3a6f6d8c2": "wants to pair",
+  "27d2a9c05cb8a535": [
+    "This name is unverified. Approve only if you started pairing with ",
+    [
+      "computer"
+    ],
+    "."
+  ],
+  "b3b64259d6648e1d": "Decline",
   "4e1e3ca19a39d805": [
     "New device signed in to ",
     [

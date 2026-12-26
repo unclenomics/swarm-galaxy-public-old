@@ -12576,6 +12576,18 @@
   "32fc3d65c651252d": "Bekräfta åtgärd",
   "ba27d9c3929e12cb": "Den här åtgärden kräver din bekräftelse.",
   "e74139c17fab1fa1": "Bekräfta",
+  "04c10585d68939ed": "Begäran kan ha gått ut eller så saknar du behörighet att godkänna den.",
+  "4f37fd1fb9815fbd": "Parkoppling godkänd",
+  "09f6ef503a1f2fb7": "Parkoppling nekad",
+  "84945ba3a6f6d8c2": "vill parkoppla",
+  "27d2a9c05cb8a535": [
+    "Namnet har inte verifierats. Godkänn bara om du själv startade parkopplingen med ",
+    [
+      "computer"
+    ],
+    "."
+  ],
+  "b3b64259d6648e1d": "Neka",
   "4e1e3ca19a39d805": [
     "Ny enhet inloggad på ",
     [

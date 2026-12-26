@@ -16608,6 +16608,18 @@
   "32fc3d65c651252d": "Potwierdź działanie",
   "ba27d9c3929e12cb": "To działanie wymaga Twojego potwierdzenia.",
   "e74139c17fab1fa1": "Potwierdź",
+  "04c10585d68939ed": "Żądanie mogło wygasnąć lub nie masz uprawnień do jego zatwierdzenia.",
+  "4f37fd1fb9815fbd": "Parowanie zatwierdzone",
+  "09f6ef503a1f2fb7": "Parowanie odrzucone",
+  "84945ba3a6f6d8c2": "prosi o sparowanie",
+  "27d2a9c05cb8a535": [
+    "Ta nazwa nie jest zweryfikowana. Zatwierdź tylko wtedy, gdy to Ty rozpoczynasz parowanie z ",
+    [
+      "computer"
+    ],
+    "."
+  ],
+  "b3b64259d6648e1d": "Odrzuć",
   "4e1e3ca19a39d805": [
     "Nowe urządzenie zalogowało się do ",
     [

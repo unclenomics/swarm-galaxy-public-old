@@ -50,6 +50,29 @@ export const accessConfig: Record<
 const ARM_DELAY_MS = 700;
 const UNSAFE_REDIRECT = msg("The environment returned an address this page will not open.");
 
+export function useApprovalArmed(ready: boolean) {
+  const [armed, setArmed] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps Approve off briefly after the page shows or regains focus, so a click aimed at another window cannot land on it
+  useEffect(() => {
+    if (!ready) return;
+    let timer = window.setTimeout(() => setArmed(true), ARM_DELAY_MS);
+    const rearm = () => {
+      setArmed(false);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setArmed(true), ARM_DELAY_MS);
+    };
+    window.addEventListener("focus", rearm);
+    document.addEventListener("visibilitychange", rearm);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", rearm);
+      document.removeEventListener("visibilitychange", rearm);
+    };
+  }, [ready]);
+
+  return ready && armed;
+}
+
 function followRedirect(url: string): boolean {
   const safe = agentRedirectUrl(url);
   if (safe !== null) window.location.replace(safe);
@@ -164,7 +187,7 @@ export function McpConsent({
   const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
   const [requestedAccess, setAccess] = useState<AuthMcpClientAccess | null>(null);
   const [pairingCode, setPairingCode] = useState("");
-  const [armed, setArmed] = useState(false);
+  const armed = useApprovalArmed(loaded.status === "ready");
   const access =
     requireLevelChoice && requestedAccess === null
       ? null
@@ -197,24 +220,6 @@ export function McpConsent({
       cancelled = true;
     };
   }, [authorization, transport]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps Approve off briefly after the page shows or regains focus, so a click aimed at another window cannot land on it
-  useEffect(() => {
-    if (loaded.status !== "ready") return;
-    let timer = window.setTimeout(() => setArmed(true), ARM_DELAY_MS);
-    const rearm = () => {
-      setArmed(false);
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => setArmed(true), ARM_DELAY_MS);
-    };
-    window.addEventListener("focus", rearm);
-    document.addEventListener("visibilitychange", rearm);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener("focus", rearm);
-      document.removeEventListener("visibilitychange", rearm);
-    };
-  }, [loaded.status]);
 
   const decide = async (choice: "approve" | "deny", details: AuthMcpApprovalDetails) => {
     const decision: AuthMcpApprovalDecision | null =

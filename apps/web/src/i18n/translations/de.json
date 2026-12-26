@@ -12492,6 +12492,18 @@
   "32fc3d65c651252d": "Aktion bestätigen",
   "ba27d9c3929e12cb": "Diese Aktion erfordert deine Bestätigung.",
   "e74139c17fab1fa1": "Bestätigen",
+  "04c10585d68939ed": "Die Anfrage ist möglicherweise abgelaufen oder du darfst sie nicht genehmigen.",
+  "4f37fd1fb9815fbd": "Kopplung genehmigt",
+  "09f6ef503a1f2fb7": "Kopplung abgelehnt",
+  "84945ba3a6f6d8c2": "möchte sich koppeln",
+  "27d2a9c05cb8a535": [
+    "Dieser Name ist nicht überprüft. Nur genehmigen, wenn du die Kopplung mit ",
+    [
+      "computer"
+    ],
+    " gestartet hast."
+  ],
+  "b3b64259d6648e1d": "Ablehnen",
   "4e1e3ca19a39d805": [
     "Neues Gerät bei ",
     [

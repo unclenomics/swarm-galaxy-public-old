@@ -12572,6 +12572,18 @@
   "32fc3d65c651252d": "Confirmar ação",
   "ba27d9c3929e12cb": "Esta ação exige sua confirmação.",
   "e74139c17fab1fa1": "Confirmar",
+  "04c10585d68939ed": "A solicitação pode ter expirado ou talvez você não tenha permissão para aprová-la.",
+  "4f37fd1fb9815fbd": "Pareamento aprovado",
+  "09f6ef503a1f2fb7": "Pareamento recusado",
+  "84945ba3a6f6d8c2": "quer parear",
+  "27d2a9c05cb8a535": [
+    "Este nome não foi verificado. Aprove apenas se você iniciou o pareamento com ",
+    [
+      "computer"
+    ],
+    "."
+  ],
+  "b3b64259d6648e1d": "Recusar",
   "4e1e3ca19a39d805": [
     "Novo dispositivo conectado a ",
     [

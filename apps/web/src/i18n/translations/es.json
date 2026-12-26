@@ -12596,6 +12596,18 @@
   "32fc3d65c651252d": "Confirmar acción",
   "ba27d9c3929e12cb": "Esta acción requiere tu confirmación.",
   "e74139c17fab1fa1": "Confirmar",
+  "04c10585d68939ed": "Es posible que la solicitud haya caducado o que no tengas permiso para aprobarla.",
+  "4f37fd1fb9815fbd": "Vinculación aprobada",
+  "09f6ef503a1f2fb7": "Vinculación rechazada",
+  "84945ba3a6f6d8c2": "quiere vincularse",
+  "27d2a9c05cb8a535": [
+    "Este nombre no está verificado. Aprueba solo si iniciaste la vinculación con ",
+    [
+      "computer"
+    ],
+    "."
+  ],
+  "b3b64259d6648e1d": "Rechazar",
   "4e1e3ca19a39d805": [
     "Nuevo dispositivo conectado a ",
     [
