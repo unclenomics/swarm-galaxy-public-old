@@ -784,7 +784,7 @@ export function GalaxyChatView({
           className="flex min-h-full min-w-0 flex-col gap-2 px-2.5 py-2.5"
         >
           {!thread ? (
-            <div className="my-auto mx-2 rounded-xs border border-(--line-default) border-l-2 border-l-(--accent-65) bg-(--bg-surface) px-4 py-4 text-left">
+            <div className="mx-2 rounded-xs border border-(--line-default) border-l-2 border-l-(--accent-65) bg-(--bg-surface) px-4 py-4 text-left">
               <p className="font-(family-name:--ge-font-display) text-xs font-bold tracking-widest uppercase text-(--accent-65)">
                 {gt`New chat`}
               </p>
