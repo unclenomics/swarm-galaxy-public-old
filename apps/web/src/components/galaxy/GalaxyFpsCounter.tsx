@@ -2,6 +2,7 @@ import { useGT } from "gt-react";
 import { XIcon } from "lucide-react";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { buildGalaxyThemeStyle, useGalaxyTheme } from "./galaxyTheme";
 import "./galaxyTheme.css";
@@ -179,6 +180,7 @@ export interface GalaxyFpsCounterProps {
  */
 export function GalaxyFpsCounter({ paused = false }: GalaxyFpsCounterProps) {
   const gt = useGT();
+  const owner = useOwnerWindow();
   const theme = useGalaxyTheme();
   const themeStyle = buildGalaxyThemeStyle(theme);
   const enabled = useSyncExternalStore(subscribeFpsEnabled, getFpsEnabled, getFpsServerSnapshot);
@@ -193,13 +195,12 @@ export function GalaxyFpsCounter({ paused = false }: GalaxyFpsCounterProps) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- manages requestAnimationFrame sampling + visibilitychange pause/resume with direct DOM writes and zero React state updates
   useEffect(() => {
-    if (!active || typeof window === "undefined" || typeof document === "undefined") {
-      return;
-    }
+    if (!active) return;
+    const doc = owner.document;
 
     const stopLoop = () => {
       if (rafIdRef.current !== null) {
-        window.cancelAnimationFrame(rafIdRef.current);
+        owner.cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = null;
       }
       lastFrameTsRef.current = null;
@@ -208,7 +209,7 @@ export function GalaxyFpsCounter({ paused = false }: GalaxyFpsCounterProps) {
     };
 
     const tick = (now: number) => {
-      if (document.hidden) {
+      if (doc.hidden) {
         stopLoop();
         return;
       }
@@ -237,19 +238,19 @@ export function GalaxyFpsCounter({ paused = false }: GalaxyFpsCounterProps) {
         }
       }
 
-      rafIdRef.current = window.requestAnimationFrame(tick);
+      rafIdRef.current = owner.requestAnimationFrame(tick);
     };
 
     const startLoop = () => {
-      if (document.hidden || rafIdRef.current !== null) return;
+      if (doc.hidden || rafIdRef.current !== null) return;
       lastFrameTsRef.current = null;
       lastFlushTsRef.current = null;
       deltasRef.current.length = 0;
-      rafIdRef.current = window.requestAnimationFrame(tick);
+      rafIdRef.current = owner.requestAnimationFrame(tick);
     };
 
     const handleVisibilityChange = () => {
-      if (document.hidden) {
+      if (doc.hidden) {
         stopLoop();
       } else {
         startLoop();
@@ -257,12 +258,12 @@ export function GalaxyFpsCounter({ paused = false }: GalaxyFpsCounterProps) {
     };
 
     startLoop();
-    document.addEventListener("visibilitychange", handleVisibilityChange);
+    doc.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      doc.removeEventListener("visibilitychange", handleVisibilityChange);
       stopLoop();
     };
-  }, [active]);
+  }, [active, owner]);
 
   if (!enabled) {
     return (

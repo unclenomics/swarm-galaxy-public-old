@@ -19,6 +19,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   useEffect,
+  useId,
   useRef,
   useState,
   useSyncExternalStore,
@@ -255,9 +256,15 @@ export function GalaxyChatDock({
 
   const visibleThreadShells = useVisibleThreadShells(open);
 
+  const standalone = onDockWindow !== undefined;
+  const threadListId = useId();
+  const [standaloneThreadsOpen, setStandaloneThreadsOpen] = useState(true);
   const [threadListOwner, setThreadListOwner] = useState<number | null>();
-  const showThreads = threadListOwner === draftId;
-  const setShowThreads = (show: boolean) => setThreadListOwner(show ? draftId : undefined);
+  const showThreads = standalone ? standaloneThreadsOpen : threadListOwner === draftId;
+  const setShowThreads = (show: boolean) => {
+    if (standalone) setStandaloneThreadsOpen(show);
+    else setThreadListOwner(show ? draftId : undefined);
+  };
   const [hiddenThreadKeys, setHiddenThreadKeys] = useLocalStorage(
     HIDDEN_THREADS_KEY,
     NO_HIDDEN_THREADS,
@@ -571,7 +578,7 @@ export function GalaxyChatDock({
 
   const handleSelectThread = (threadKey: string) => {
     onLeaveDraft();
-    setShowThreads(false);
+    if (!standalone) setShowThreads(false);
     updateView({ chatThreadKey: threadKey });
   };
 
@@ -589,7 +596,7 @@ export function GalaxyChatDock({
 
   const handleThreadCreated = (threadKey: string) => {
     onLeaveDraft();
-    setShowThreads(false);
+    if (!standalone) setShowThreads(false);
     updateView({ chatThreadKey: threadKey });
   };
 
@@ -629,9 +636,23 @@ export function GalaxyChatDock({
 
   const isFloating = floatingLayout !== null;
   const showScrim = overlay && !isFloating;
-  const toggleThreadsLabel = showThreads ? gt`Back to chat` : gt`Show chats`;
+  const toggleThreadsLabel = standalone
+    ? gt`Chats`
+    : showThreads
+      ? gt`Back to chat`
+      : gt`Show chats`;
   const canDock = isFloating || Boolean(onDockWindow);
   const toggleFloatLabel = canDock ? gt`Dock on the left` : gt`Pop out into a movable window`;
+  const conversationTitle = selected ? (
+    <>
+      <ThreadStatusDot status={deriveThreadStatusKind(selected)} />
+      <span className="truncate" dir="auto">
+        {formatGalaxyThreadLabel(selected, environments)}
+      </span>
+    </>
+  ) : (
+    <span className="truncate text-(--ink-muted)">{gt`New chat`}</span>
+  );
 
   return (
     <>
@@ -653,6 +674,7 @@ export function GalaxyChatDock({
         ref={asideRef}
         aria-label={gt({ context: "sidebar with a chat thread" })`Chat`}
         data-galaxy-chat-dock=""
+        data-galaxy-chat-standalone={standalone ? "" : undefined}
         data-ge-theme={theme.id}
         data-galaxy-dock-floating={isFloating ? "true" : "false"}
         data-galaxy-dock-snap={snapToLeft ? "true" : undefined}
@@ -670,8 +692,11 @@ export function GalaxyChatDock({
       >
         {/* Draggable header bar */}
         <div
-          // oxlint-disable-next-line shadcn/no-unknown-classes -- .ge-dock-head selector is defined in ./galaxyTheme.css
-          className="ge-dock-head flex h-10 shrink-0 cursor-move select-none touch-none items-center gap-1 px-2"
+          className={cn(
+            // oxlint-disable-next-line shadcn/no-unknown-classes -- GE dock header styling is defined in ./galaxyTheme.css
+            "ge-dock-head flex h-10 shrink-0 select-none items-center gap-1 px-2",
+            !standalone && "cursor-move touch-none",
+          )}
           onPointerDown={onDockWindow ? undefined : handleHeaderPointerDown}
           onPointerMove={handleHeaderPointerMove}
           onPointerUp={handleHeaderPointerUp}
@@ -687,12 +712,13 @@ export function GalaxyChatDock({
                 className="ge-dock-btn inline-flex size-7 shrink-0 items-center justify-center"
                 ref={threadToggleRef}
                 aria-label={toggleThreadsLabel}
-                aria-pressed={showThreads}
+                aria-expanded={showThreads}
+                aria-controls={threadListId}
                 data-active={showThreads ? "true" : undefined}
                 onClick={() => setShowThreads(!showThreads)}
                 data-galaxy-toggle-threads=""
               >
-                {showThreads ? (
+                {showThreads && !standalone ? (
                   <ChevronLeftIcon className="size-3.5" aria-hidden="true" />
                 ) : (
                   <ListIcon className="size-3.5" aria-hidden="true" />
@@ -701,22 +727,19 @@ export function GalaxyChatDock({
             }
           />
 
-          <button
-            type="button"
-            onClick={() => setShowThreads(!showThreads)}
-            className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-1.5 py-1 text-left text-xs font-medium text-foreground hover:bg-accent"
-          >
-            {showThreads ? (
-              <span className="truncate">{gt`Chats`}</span>
-            ) : selected ? (
-              <>
-                <ThreadStatusDot status={deriveThreadStatusKind(selected)} />
-                <span className="truncate">{formatGalaxyThreadLabel(selected, environments)}</span>
-              </>
-            ) : (
-              <span className="truncate text-muted-foreground">{gt`New chat`}</span>
-            )}
-          </button>
+          {standalone ? (
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 text-sm font-medium text-(--ink-primary)">
+              {conversationTitle}
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowThreads(!showThreads)}
+              className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-1.5 py-1 text-left text-xs font-medium text-(--ink-primary) hover:bg-(--bg-surface-2)"
+            >
+              {showThreads ? <span className="truncate">{gt`Chats`}</span> : conversationTitle}
+            </button>
+          )}
 
           <SharedTooltipTrigger
             side="bottom"
@@ -787,10 +810,16 @@ export function GalaxyChatDock({
           />
         </div>
 
-        {/* Body: either scrollable Thread List or active Chat View */}
         {/* oxlint-disable-next-line shadcn/no-unknown-classes -- .ge-dock-body selector is defined in ./galaxyTheme.css */}
-        <div className="ge-dock-body flex min-h-0 flex-1 flex-col overflow-hidden">
-          <div className={showThreads ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+        <div className="ge-dock-body">
+          <div
+            id={threadListId}
+            hidden={!showThreads}
+            role={standalone ? "region" : undefined}
+            aria-label={standalone ? gt`Chats` : undefined}
+            data-galaxy-chat-threads=""
+            className={showThreads ? "flex min-h-0 min-w-0 flex-1 flex-col" : undefined}
+          >
             <GalaxyThreadList
               threads={threads}
               environments={environments}
@@ -805,7 +834,7 @@ export function GalaxyChatDock({
               onClose={handleCloseThreads}
             />
           </div>
-          {!showThreads && (
+          {(standalone || !showThreads) && (
             <GalaxyChatView
               key={draftId === null ? selectedKey : `draft:${draftId}`}
               thread={selected}

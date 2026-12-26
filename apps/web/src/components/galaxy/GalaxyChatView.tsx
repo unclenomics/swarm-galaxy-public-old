@@ -728,7 +728,7 @@ export function GalaxyChatView({
 
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col bg-(--bg-well) font-(family-name:--ge-font-ui) text-(--ink-primary)"
+      className="flex min-h-0 min-w-0 flex-1 flex-col bg-(--bg-well) font-(family-name:--ge-font-ui) text-(--ink-primary)"
       data-galaxy-chat-view=""
       data-galaxy-latest-assistant-text={latestAssistantText ?? undefined}
     >

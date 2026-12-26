@@ -316,7 +316,7 @@ export function GalaxyThreadList({
       listRef.current?.querySelectorAll<HTMLButtonElement>("[data-galaxy-open-thread]") ?? [],
     );
     if (buttons.length === 0) return;
-    const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const current = buttons.findIndex((button) => button === button.ownerDocument.activeElement);
     const index =
       position === "first"
         ? 0

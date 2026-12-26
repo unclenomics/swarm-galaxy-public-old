@@ -189,7 +189,7 @@ function BoardFrame({
   }
 
   if (source !== null) {
-    return (
+    const frame = (
       <iframe
         ref={iframeRef}
         src={source}
@@ -223,6 +223,12 @@ function BoardFrame({
         // oxlint-disable-next-line react/iframe-missing-sandbox -- see above
         sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals"
       />
+    );
+    return (
+      <>
+        {frame}
+        <GalaxyFpsCounter paused={paused} />
+      </>
     );
   }
 
@@ -534,7 +540,6 @@ export function GalaxyPage({ paused = false }: { readonly paused?: boolean } = {
             />
           )}
         </div>
-        <GalaxyFpsCounter paused={paused} />
       </div>
     </SidebarInset>
   );
