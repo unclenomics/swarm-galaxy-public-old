@@ -12366,7 +12366,7 @@
   "6e63446be265174c": "Open issues",
   "c239ef746faef305": "Use T3 Code in another app (MCP)",
   "c4a57796810f295b": "Open workflows",
-  "4d007bf18698bbbf": "Open Galaxy",
+  "ea14afd5d0c8bc62": "Open GRAVITY ENGINE",
   "cb786d50180baabf": "Open usage",
   "43bf8f748f083289": "Focus Next Workspace Area",
   "b67bb846c01caafa": "Focus Previous Workspace Area",
@@ -16605,7 +16605,7 @@
     " is not available for the selected target. Choose its owning scope to continue."
   ],
   "5ac1024352ce36a5": "Settings content",
-  "dd7b3e3a8115eab3": "Back to Galaxy",
+  "dea7f556bc5f047b": "Back to GRAVITY ENGINE",
   "dc06ede61ff5d1cc": "Restore device defaults",
   "dc82afec0b71a847": [
     "Reconnect ",
@@ -22872,14 +22872,14 @@
   "97fb59f5f8b4a92f": "Subagent task",
   "1f4541a8952bcd26": "Could not update model",
   "be1da5f9b37f5fc4": "Could not reach the board",
-  "a1cf984d2fbb572d": [
-    "The Galaxy board at ",
+  "366af6ad62b57628": [
+    "The Swarm Galaxy board at ",
     [
       "origin"
     ],
     " is not responding. Start the board server or set SWARM_GALAXY_BOARD_URL, then retry."
   ],
-  "a269ad7e13ae5af9": "The Galaxy board server is not responding. Start the board server or set SWARM_GALAXY_BOARD_URL, then retry.",
+  "c310fd9633066197": "The Swarm Galaxy board server is not responding. Start the board server or set SWARM_GALAXY_BOARD_URL, then retry.",
   "add61d1394f2447b": "Backlog",
   "f7546885f7689f27": [
     [
@@ -39068,7 +39068,7 @@
   "fe21df5e7cd5fbcf": "Starting turn...",
   "283df0a47fa13e2b": "No messages yet.",
   "3df0b29e0cfed1a8": "Working...",
-  "d1b4253a83ad5630": "No connected environment has a Galaxy board",
+  "08b0eb7a9c452de8": "No connected environment has a Swarm Galaxy board",
   "6e877b0f8c1cf78e": "Ungrouped",
   "0e5cd78eb7ee7303": "Could not move this chat back. Try again.",
   "549c15c29ebc7b02": "Could not settle this chat. Try again.",

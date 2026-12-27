@@ -5,7 +5,13 @@ import * as NodeURL from "node:url";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { PRODUCT_NAME, renameCatalog, renameSource, renameTranslation } from "./galaxy-brand.ts";
+import {
+  PRODUCT_NAME,
+  renameCatalog,
+  renameServerSource,
+  renameSource,
+  renameTranslation,
+} from "./galaxy-brand.ts";
 
 describe("renameSource", () => {
   it("renames the app where the strings name it", () => {
@@ -19,6 +25,7 @@ describe("renameSource", () => {
 
   it("keeps T3's own apps and services, and names other programs set", () => {
     for (const kept of [
+      "Cooked by Uncle Cellphone. A fork of T3 Code.",
       "Use T3 Code on your phone",
       "Sign in to T3 Connect before linking T3 Chat.",
       "Send this report to the T3 team?",
@@ -30,13 +37,56 @@ describe("renameSource", () => {
   });
 });
 
+describe("server copy", () => {
+  it("gives both browser help entries the same product name without changing technical names", () => {
+    const source = "Open pages in T3's browser and set it up on this host.";
+    for (const module of ["binCli", "cli/browser"]) {
+      expect(renameServerSource(source, `/repo/apps/server/src/${module}.ts`)).toBe(
+        "Open pages in Swarm Galaxy's browser and set it up on this host.",
+      );
+    }
+    const ids = "T3-Head-Moved-At, T3 account, T3 relay client, T3 team, -Namespace T3";
+    expect(renameServerSource(ids, "/repo/apps/server/src/binCli.ts")).toBe(ids);
+  });
+
+  it("brands application messages without renaming stored sessions or upstream tools", () => {
+    const code = 'const CODEX_CLIENT_NAME = "T3 Code";\n"Open T3 Code settings."';
+    expect(
+      renameServerSource(code, String.raw`C:\app\apps\server\src\provider\CodexProvider.ts`),
+    ).toBe('const CODEX_CLIENT_NAME = "T3 Code";\n"Open Swarm Galaxy settings."');
+    const prefix = 'export const LINK_CLIENT_NAME_PREFIX = "T3 Code · ";';
+    expect(renameServerSource(prefix, "/repo/apps/server/src/peer/PeerLinks.ts")).toBe(prefix);
+    expect(renameServerSource("Installed T3 Code", "/repo/apps/server/src/cli/update.ts")).toBe(
+      "Installed T3 Code",
+    );
+    expect(renameServerSource("T3 Code", "/repo/node_modules/lib/index.js")).toBe("T3 Code");
+    expect(
+      renameServerSource("<title>T3 Code</title>", "/repo/apps/server/src/startup.raw.html"),
+    ).toBe("<title>Swarm Galaxy</title>");
+  });
+});
+
 describe("renameTranslation", () => {
+  it("identifies the app managing Codex in the version label", () => {
+    const source = "Managed by T3 Code · v";
+    expect(renameSource(source)).toBe("Managed by Swarm Galaxy · v");
+    expect(renameTranslation("Géré par T3 Code · v", source)).toBe("Géré par Swarm Galaxy · v");
+    const revoke = 'Revoke "T3 Code · …" in Sharing & access.';
+    expect(renameTranslation(revoke, revoke)).toBe(revoke);
+  });
+
   it("renames the bare name on either side of its noun", () => {
     expect(renameTranslation("T3-Server neu starten", "Restart the T3 server")).toBe(
       "Swarm-Galaxy-Server neu starten",
     );
     expect(renameTranslation("Redémarrer le serveur T3", "Restart the T3 server")).toBe(
       "Redémarrer le serveur Swarm Galaxy",
+    );
+  });
+
+  it("keeps the original project's credit in every language", () => {
+    expect(renameTranslation("Ein Fork von T3 Code.", "A fork of T3 Code.")).toBe(
+      "Ein Fork von T3 Code.",
     );
   });
 

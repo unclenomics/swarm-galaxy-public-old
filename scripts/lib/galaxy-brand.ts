@@ -14,6 +14,8 @@ const KEPT_SENTENCES = [
   "Use T3 Code on your phone",
   "The next version of the T3 Code phone app",
   "T3 Code for GitHub",
+  "A fork of T3 Code",
+  "T3 Code version before 0.1.0",
   // The server names a linked environment's session "T3 Code · …", and this says to revoke it.
   'Revoke \\\\?"T3 Code',
 ];
@@ -92,6 +94,31 @@ export function renameCatalog(catalog: Catalog, english: Catalog, hashSource: Ha
   return renamed;
 }
 
+// Only the product's own modules. The upstream installer, support prompts, Git identity,
+// agent instructions and linked services must still identify the programs they use.
+const SERVER_COPY = /\/(?:apps\/server|packages\/[^/]+)\/src\//;
+const UPSTREAM_MODULE =
+  /\/(?:cli\/update(?:Progress)?|triage\/triagePrompt|orchestrationInstructions|textGenerationPrompts|GitVcsDriver|HandoffGit|claudePreparedCompaction|CodexChatGptAuth|EasDeviceHost|AntigravityAcpSupport)\.ts$/;
+
+export function renameServerSource(code: string, id: string): string {
+  const path = id.replaceAll("\\", "/");
+  if (!SERVER_COPY.test(path) || path.includes("/node_modules/") || UPSTREAM_MODULE.test(path)) {
+    return code;
+  }
+  // Keep the top-level CLI help and each command's own description in sync. Match only
+  // prose so the T3 namespace, Git trailers, account, relay and team names stay intact.
+  const appInProse =
+    /\bT3(?='s\b| (?:worktree|runtime path|environments?|project file|backend descendant|stops this|with sudo|to provision|and retry|as a nonroot|cannot hold|accepted it|is installing)\b)/g;
+  // Existing provider registrations and session identifiers also occur in modules with UI text.
+  return code.replace(/^.*T3.*$/gm, (line) =>
+    /(?:LINK_CLIENT_NAME_PREFIX|CODEX_CLIENT_NAME|client_name:|apiKeyName:|clientInfo:).*T3 Code/.test(
+      line,
+    )
+      ? line
+      : renameSource(line).replace(appInProse, PRODUCT_NAME),
+  );
+}
+
 const CATALOG_MODULE = /[\\/]src[\\/]i18n[\\/]translations[\\/][^\\/]+\.json$/;
 const TEXT_MODULE = /\.(?:[cm]?[jt]sx?|html)(?:\?.*)?$/;
 
@@ -129,6 +156,8 @@ export function galaxyBrandPlugins(configUrl: string, i18nPackage: "gt-i18n" | "
         order: "post" as const,
         handler(code: string, id: string) {
           if (!TEXT_MODULE.test(id) || !code.includes("T3")) return null;
+          // These modules resolve on-disk profiles by their original, literal names.
+          if (/[\\/](?:DesktopLegacyLocalStorage|DesktopUserData)\.ts$/.test(id)) return null;
           const renamed = renameSource(code);
           // Only the text within lines changes, so the existing source map still serves.
           return renamed === code ? null : { code: renamed, map: null };

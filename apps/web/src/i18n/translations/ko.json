@@ -10431,7 +10431,7 @@
   "6e63446be265174c": "이슈 열기",
   "c239ef746faef305": "다른 앱에서 T3 Code 사용(MCP)",
   "c4a57796810f295b": "워크플로 열기",
-  "4d007bf18698bbbf": "Galaxy 열기",
+  "ea14afd5d0c8bc62": "GRAVITY ENGINE 열기",
   "cb786d50180baabf": "사용량 열기",
   "43bf8f748f083289": "다음 작업 영역으로 포커스 이동",
   "b67bb846c01caafa": "이전 작업 영역으로 포커스 이동",
@@ -14310,7 +14310,7 @@
     "을(를) 사용할 수 없습니다. 계속하려면 해당 범위를 선택하세요."
   ],
   "5ac1024352ce36a5": "설정 내용",
-  "dd7b3e3a8115eab3": "Back to Galaxy",
+  "dea7f556bc5f047b": "Back to GRAVITY ENGINE",
   "dc06ede61ff5d1cc": "기기 기본값 복원",
   "dc82afec0b71a847": [
     "설정을 변경하려면 ",
@@ -20238,14 +20238,14 @@
   "97fb59f5f8b4a92f": "Subagent task",
   "1f4541a8952bcd26": "Could not update model",
   "be1da5f9b37f5fc4": "보드에 연결할 수 없습니다",
-  "a1cf984d2fbb572d": [
-    "The Galaxy board at ",
+  "366af6ad62b57628": [
+    "The Swarm Galaxy board at ",
     [
       "origin"
     ],
     " is not responding. Start the board server or set SWARM_GALAXY_BOARD_URL, then retry."
   ],
-  "a269ad7e13ae5af9": "The Galaxy board server is not responding. Start the board server or set SWARM_GALAXY_BOARD_URL, then retry.",
+  "c310fd9633066197": "The Swarm Galaxy board server is not responding. Start the board server or set SWARM_GALAXY_BOARD_URL, then retry.",
   "add61d1394f2447b": "백로그",
   "f7546885f7689f27": [
     [
@@ -35290,7 +35290,7 @@
   "fe21df5e7cd5fbcf": "Starting turn...",
   "283df0a47fa13e2b": "No messages yet.",
   "3df0b29e0cfed1a8": "Working...",
-  "d1b4253a83ad5630": "연결된 환경에 Galaxy 보드가 없습니다",
+  "08b0eb7a9c452de8": "연결된 환경에 Swarm Galaxy 보드가 없습니다",
   "6e877b0f8c1cf78e": "그룹 없음",
   "0e5cd78eb7ee7303": "채팅을 복원하지 못했습니다. 다시 시도하세요.",
   "549c15c29ebc7b02": "채팅을 정리하지 못했습니다. 다시 시도하세요.",

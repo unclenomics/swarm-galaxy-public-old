@@ -16395,7 +16395,7 @@
   "6e63446be265174c": "Открыть issue",
   "c239ef746faef305": "Использовать T3 Code в другом приложении (MCP)",
   "c4a57796810f295b": "Открыть воркфлоу",
-  "4d007bf18698bbbf": "Открыть Galaxy",
+  "ea14afd5d0c8bc62": "Открыть GRAVITY ENGINE",
   "cb786d50180baabf": "Открыть использование",
   "43bf8f748f083289": "Фокус на следующую панель рабочей области",
   "b67bb846c01caafa": "Фокус на предыдущую панель рабочей области",
@@ -21412,7 +21412,7 @@
     "» недоступно для выбранной цели. Выберите область, к которой оно относится."
   ],
   "5ac1024352ce36a5": "Содержимое настроек",
-  "dd7b3e3a8115eab3": "Back to Galaxy",
+  "dea7f556bc5f047b": "Back to GRAVITY ENGINE",
   "dc06ede61ff5d1cc": "Восстановить настройки устройства по умолчанию",
   "dc82afec0b71a847": [
     "Переподключите ",
@@ -28326,14 +28326,14 @@
   "97fb59f5f8b4a92f": "Subagent task",
   "1f4541a8952bcd26": "Could not update model",
   "be1da5f9b37f5fc4": "Не удалось связаться с доской",
-  "a1cf984d2fbb572d": [
-    "The Galaxy board at ",
+  "366af6ad62b57628": [
+    "The Swarm Galaxy board at ",
     [
       "origin"
     ],
     " is not responding. Start the board server or set SWARM_GALAXY_BOARD_URL, then retry."
   ],
-  "a269ad7e13ae5af9": "The Galaxy board server is not responding. Start the board server or set SWARM_GALAXY_BOARD_URL, then retry.",
+  "c310fd9633066197": "The Swarm Galaxy board server is not responding. Start the board server or set SWARM_GALAXY_BOARD_URL, then retry.",
   "add61d1394f2447b": "Список задач",
   "f7546885f7689f27": [
     [
@@ -46891,7 +46891,7 @@
   "fe21df5e7cd5fbcf": "Starting turn...",
   "283df0a47fa13e2b": "No messages yet.",
   "3df0b29e0cfed1a8": "Working...",
-  "d1b4253a83ad5630": "Ни в одном подключённом окружении нет доски Galaxy",
+  "08b0eb7a9c452de8": "Ни в одном подключённом окружении нет доски Swarm Galaxy",
   "6e877b0f8c1cf78e": "Без группы",
   "0e5cd78eb7ee7303": "Не удалось вернуть чат. Попробуйте ещё раз.",
   "549c15c29ebc7b02": "Не удалось отложить чат. Попробуйте ещё раз.",

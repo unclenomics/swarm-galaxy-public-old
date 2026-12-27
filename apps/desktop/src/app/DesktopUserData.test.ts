@@ -41,6 +41,24 @@ it.effect.each(["t3code", "t3code-v2"])(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect.each(["Swarm Galaxy (Dev)", "swarm-galaxy-dev", "T3 Code (Dev)"])(
+  "reopens the existing development profile in %s",
+  (name) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const existing = path.join(directory, name);
+      yield* fs.makeDirectory(existing);
+      const resolved = yield* resolveUserDataPath({
+        appDataDirectory: directory,
+        isDevelopment: true,
+        platform: "win32",
+      });
+      assert.equal(resolved, existing);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 const gpuCacheDirectories = [
   "GPUCache",
   "GrShaderCache",

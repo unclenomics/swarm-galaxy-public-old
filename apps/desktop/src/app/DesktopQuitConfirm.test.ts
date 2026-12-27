@@ -59,19 +59,19 @@ describe("DesktopQuitConfirm", () => {
     it("builds a warning dialog with Cancel as both defaultId and cancelId", () => {
       const options = buildQuitConfirmDialogOptions();
       assert.equal(options.type, "warning");
-      assert.equal(options.title, "Quit Gravity Engine?");
-      assert.equal(options.message, "Quit Gravity Engine?");
+      assert.equal(options.title, "Quit Swarm Galaxy?");
+      assert.equal(options.message, "Quit Swarm Galaxy?");
       assert.equal(
         options.detail,
         "Closing stops the local worker and disconnects any running agent chats on this device. To close only a panel like Chat, use its own ✕ button.",
       );
-      assert.deepEqual(options.buttons, ["Cancel", "Quit Gravity Engine"]);
+      assert.deepEqual(options.buttons, ["Cancel", "Quit Swarm Galaxy"]);
       assert.equal(options.defaultId, 0);
       assert.equal(options.cancelId, 0);
       assert.equal(options.defaultId, QUIT_CONFIRM_CANCEL_BUTTON_ID);
       assert.equal(options.cancelId, QUIT_CONFIRM_CANCEL_BUTTON_ID);
       assert.equal(options.buttons?.[QUIT_CONFIRM_CANCEL_BUTTON_ID], "Cancel");
-      assert.equal(options.buttons?.[QUIT_CONFIRM_QUIT_BUTTON_ID], "Quit Gravity Engine");
+      assert.equal(options.buttons?.[QUIT_CONFIRM_QUIT_BUTTON_ID], "Quit Swarm Galaxy");
       assert.isTrue(options.noLink);
     });
   });

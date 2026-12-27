@@ -8,11 +8,11 @@
 
 **Swarm Galaxy is an unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code).** It is built from T3 Code's MIT-licensed source and is not affiliated with, endorsed by, or maintained by T3 Tools, Inc.
 
-Chats, agents, worktrees, remote machines, sign-in and the server connection work as they do in T3 Code. The fork adds a **Galaxy** view and its own name and icon.
+Chats, agents, worktrees, remote machines, sign-in and the server connection work as they do in T3 Code. The fork adds a **GRAVITY ENGINE** tab and its own name and icon.
 
-## The Galaxy view
+## The GRAVITY ENGINE tab
 
-- Open it from **Galaxy** in the sidebar, or **Open Galaxy** in the command palette.
+- Open it from **GRAVITY ENGINE** in the sidebar, or **Open GRAVITY ENGINE** in the command palette.
 - It shows your board with the chat in a sidebar beside it. The sidebar starts closed on windows up to 1440 px wide, a Steam Deck included, and opens over the board. Pick any thread in it, or use the arrow button to open that thread in the full chat view.
 - The board is **not** part of this repository. It is a separate local web app that you run on the same computer as the server. The server passes it on, to signed-in users only, at `/galaxy-board`.
 - The server looks for the board at `http://127.0.0.1:8766`. Set `SWARM_GALAXY_BOARD_URL` to another `http://` address on the same computer, or to `off`.
@@ -35,7 +35,7 @@ Desktop packages land in `release/`. The [desktop workflow](./.github/workflows/
 
 **Steam Deck:** run the Linux build inside a Distrobox container in your home folder, since SteamOS keeps its system partition read-only. The container needs the usual Electron libraries (NSS, NSPR, GTK 3).
 
-**iPhone:** open the web app in Safari over your network or Tailscale and pick **Galaxy**. The T3 Code phone app can connect for chat, but it has no Galaxy view.
+**iPhone:** open the web app in Safari over your network or Tailscale and pick **GRAVITY ENGINE**. The T3 Code phone app can connect for chat, but it has no GRAVITY ENGINE tab.
 
 ### Next to an existing T3 Code
 
@@ -55,12 +55,11 @@ Give a small machine one job at a time. On a Steam Deck, install inside a Distro
 
 - T3 Code's usage reporting is unchanged: at the default **Minimal** level, usage events (no prompts or file contents) go to **T3 Tools**. Turn it off in **Settings → General → Privacy & telemetry**. See [telemetry](./docs/user/telemetry.md).
 - **T3 Connect**, T3's hosted relay and sign-in, is not set up in these builds. Pair over your network or Tailscale instead.
-- There is no automatic update; install newer builds by hand. Don't update a Swarm Galaxy server with `t3 update` or `t3 service install`: both fetch T3's release, which has no Galaxy view.
+- There is no automatic update; install newer builds by hand. Don't update a Swarm Galaxy server with `t3 update` or `t3 service install`: both fetch T3's release, which has no GRAVITY ENGINE tab.
 
 ## Not done yet
 
-- The phone app has no Galaxy screen.
-- Messages written by the server and the `t3` command line still say "T3 Code".
+- The phone app has no GRAVITY ENGINE tab.
 - The builds are unsigned, so Windows warns before running the installer.
 - Upstream's phone app, marketing site, documentation and brand files are still in the source tree. This fork does not build or ship them; replace them before you publish anything built from them.
 

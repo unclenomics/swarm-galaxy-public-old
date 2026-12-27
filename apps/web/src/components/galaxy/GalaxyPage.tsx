@@ -56,8 +56,8 @@ function BoardUnavailableState({
         <EmptyTitle>{gt`Could not reach the board`}</EmptyTitle>
         <EmptyDescription>
           {origin
-            ? gt`The Galaxy board at ${{ origin }} is not responding. Start the board server or set SWARM_GALAXY_BOARD_URL, then retry.`
-            : gt`The Galaxy board server is not responding. Start the board server or set SWARM_GALAXY_BOARD_URL, then retry.`}
+            ? gt`The Swarm Galaxy board at ${{ origin }} is not responding. Start the board server or set SWARM_GALAXY_BOARD_URL, then retry.`
+            : gt`The Swarm Galaxy board server is not responding. Start the board server or set SWARM_GALAXY_BOARD_URL, then retry.`}
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
@@ -504,7 +504,7 @@ export function GalaxyPage({ paused = false }: { readonly paused?: boolean } = {
                   <EmptyTitle>
                     {connected.length === 0
                       ? gt`No environment connected`
-                      : gt`No connected environment has a Galaxy board`}
+                      : gt`No connected environment has a Swarm Galaxy board`}
                   </EmptyTitle>
                 </EmptyHeader>
                 <EmptyContent>

@@ -58,6 +58,9 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
           ),
         );
     if (input.isDevelopment) {
+      const previousPath = path.join(input.appDataDirectory, "Swarm Galaxy (Dev)");
+      if (yield* inspect(previousPath)) return previousPath;
+      if (yield* inspect(destinationPath)) return destinationPath;
       return (yield* inspect(legacyPath)) ? legacyPath : destinationPath;
     }
     // Chromium databases require their own profile for each running version.

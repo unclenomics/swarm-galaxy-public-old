@@ -1,7 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
-import { withGalaxyEmbedQuery } from "../../state/galaxy";
+import { GALAXY_VIEW_NAME, withGalaxyEmbedQuery } from "../../state/galaxy";
 import {
   applyGalaxyShellOpenMessage,
   environmentSupportsGalaxyBoard,
@@ -28,6 +28,13 @@ const makeEnv = (
             capabilities: galaxyBoard ? { galaxyBoard: true } : {},
           },
         },
+});
+
+it("labels the existing galaxy route GRAVITY ENGINE", () => {
+  expect(GALAXY_VIEW_NAME).toBe("GRAVITY ENGINE");
+  expect(withGalaxyEmbedQuery("/galaxy-board/?view=galaxy")).toBe(
+    "/galaxy-board/?view=galaxy&embed=t3",
+  );
 });
 
 describe("withGalaxyEmbedQuery", () => {

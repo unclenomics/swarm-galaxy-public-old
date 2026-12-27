@@ -10304,7 +10304,7 @@
   "6e63446be265174c": "Issue を開く",
   "c239ef746faef305": "他のアプリで T3 Code を使用 (MCP)",
   "c4a57796810f295b": "ワークフローを開く",
-  "4d007bf18698bbbf": "Galaxy を開く",
+  "ea14afd5d0c8bc62": "GRAVITY ENGINE を開く",
   "cb786d50180baabf": "使用量を開く",
   "43bf8f748f083289": "次のワークスペース領域にフォーカス",
   "b67bb846c01caafa": "前のワークスペース領域にフォーカス",
@@ -14240,7 +14240,7 @@
     " は選択したターゲットでは利用できません。続行するには所有するスコープを選択してください。"
   ],
   "5ac1024352ce36a5": "設定の内容",
-  "dd7b3e3a8115eab3": "Back to Galaxy",
+  "dea7f556bc5f047b": "Back to GRAVITY ENGINE",
   "dc06ede61ff5d1cc": "デバイスのデフォルトに戻す",
   "dc82afec0b71a847": [
     "設定を変更するには ",
@@ -20171,14 +20171,14 @@
   "97fb59f5f8b4a92f": "Subagent task",
   "1f4541a8952bcd26": "Could not update model",
   "be1da5f9b37f5fc4": "ボードに接続できませんでした",
-  "a1cf984d2fbb572d": [
-    "The Galaxy board at ",
+  "366af6ad62b57628": [
+    "The Swarm Galaxy board at ",
     [
       "origin"
     ],
     " is not responding. Start the board server or set SWARM_GALAXY_BOARD_URL, then retry."
   ],
-  "a269ad7e13ae5af9": "The Galaxy board server is not responding. Start the board server or set SWARM_GALAXY_BOARD_URL, then retry.",
+  "c310fd9633066197": "The Swarm Galaxy board server is not responding. Start the board server or set SWARM_GALAXY_BOARD_URL, then retry.",
   "add61d1394f2447b": "バックログ",
   "f7546885f7689f27": [
     [
@@ -35193,7 +35193,7 @@
   "fe21df5e7cd5fbcf": "Starting turn...",
   "283df0a47fa13e2b": "No messages yet.",
   "3df0b29e0cfed1a8": "Working...",
-  "d1b4253a83ad5630": "接続中の環境には Galaxy ボードがありません",
+  "08b0eb7a9c452de8": "接続中の環境には Swarm Galaxy ボードがありません",
   "6e877b0f8c1cf78e": "グループなし",
   "0e5cd78eb7ee7303": "チャットを復元できませんでした。もう一度お試しください。",
   "549c15c29ebc7b02": "チャットを保管できませんでした。もう一度お試しください。",

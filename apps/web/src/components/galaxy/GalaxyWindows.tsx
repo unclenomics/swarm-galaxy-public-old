@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 
 import { resolvePostMessageOrigin } from "../../lib/gamepadNav";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
+import { GALAXY_VIEW_NAME } from "../../state/galaxy";
 import { preparePopoutDocument } from "../../threadPopoutStore";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { PortalContainerContext } from "../ui/portal-container";
@@ -167,7 +168,7 @@ export function GalaxyWindowBar({
 }) {
   const theme = useGalaxyTheme();
   const gt = useGT();
-  const labels = { galaxy: "Galaxy", chat: gt`Chat`, backlog: gt`Backlog` };
+  const labels = { galaxy: GALAXY_VIEW_NAME, chat: gt`Chat`, backlog: gt`Backlog` };
   return (
     <WorkspacePageHeader
       electron
