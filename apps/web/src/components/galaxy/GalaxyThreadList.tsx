@@ -4,13 +4,21 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SidebarThreadSortOrder } from "@t3tools/contracts/settings";
 import { useGT } from "gt-react";
-import { PlusIcon, SearchIcon } from "lucide-react";
-import { type KeyboardEvent, useRef, useState } from "react";
+import {
+  ArrowDownWideNarrowIcon,
+  ChevronDownIcon,
+  CircleHelpIcon,
+  LayersIcon,
+  PlusIcon,
+  SearchIcon,
+} from "lucide-react";
+import { type KeyboardEvent, useId, useRef, useState } from "react";
 
 import { useThreadActions } from "../../hooks/useThreadActions";
 import { useServerConfigEnvironmentIds } from "../../state/entities";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
 import { cn } from "../../lib/utils";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export type GalaxyThreadStatusKind = "running" | "waiting" | "error" | "idle";
 
@@ -241,6 +249,10 @@ const CONTROL_CLASS =
   "min-h-8 w-full min-w-0 rounded-xs border border-(--line-default) bg-(--bg-well) px-1.5 text-xs text-(--ink-primary) focus-visible:outline-2 focus-visible:outline-(--accent-65)";
 const ACTION_CLASS =
   "min-h-8 min-w-12 cursor-pointer rounded-xs px-1.5 text-xs text-(--ink-secondary) hover:bg-(--accent-15) hover:text-(--ink-primary) focus-visible:outline-2 focus-visible:outline-(--accent-65) disabled:opacity-60";
+const FILTER_CLASS =
+  "inline-flex min-h-8 grow cursor-pointer items-center justify-center rounded-xs border border-transparent px-1 text-xs font-medium text-(--ink-secondary) hover:bg-(--bg-surface-2) focus-visible:outline-2 focus-visible:outline-(--accent-65) aria-pressed:border-(--accent-45) aria-pressed:bg-(--accent-15) aria-pressed:text-(--accent-80) @2xl:grow-0 @2xl:px-3";
+const SELECT_CLASS =
+  "min-h-8 w-full cursor-pointer appearance-none rounded-xs bg-(--bg-deck) pr-5 pl-6 text-xs text-(--ink-secondary) hover:bg-(--bg-surface-2) focus-visible:outline-2 focus-visible:outline-(--accent-65)";
 
 export function GalaxyThreadList({
   threads,
@@ -259,14 +271,16 @@ export function GalaxyThreadList({
   const { settleThread, unsettleThread } = useThreadActions();
   const serverConfigEnvironmentIds = useServerConfigEnvironmentIds();
   const [query, setQuery] = useState("");
-  const [view, setView] = useState<GalaxyThreadView>("working");
+  const [filters, setFilters] = useState<GalaxyThreadView[]>([]);
+  const [showHelp, setShowHelp] = useState(false);
+  const helpId = useId();
   const [sort, setSort] = useState(sortOrder);
   const [groupBy, setGroupBy] = useState<"none" | "group" | "environment">("none");
   const [settledOpened, setSettledOpened] = useState(false);
   const [settledLimit, setSettledLimit] = useState(SHELF_PAGE_SIZE);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const viewRef = useRef<HTMLSelectElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
   const shelf = useOlderSettledShelf({
@@ -277,20 +291,55 @@ export function GalaxyThreadList({
     expanded: settledOpened,
     visibleCount: settledLimit,
   });
-  const inView = threads.filter((thread) => galaxyThreadViewOf(thread, hiddenThreads) === view);
-  const listedSettled = settledOpened
-    ? threads.filter((thread) => thread.settledOverride === "settled" && shelf.isListed(thread))
-    : [];
+  // Hidden is an opt-in so hiding a chat removes it from the default list.
+  const all = filters.length === 0;
+  const showSettled = all || filters.includes("settled");
+  const listedSettled =
+    settledOpened || (visible && showSettled)
+      ? threads.filter((thread) => thread.settledOverride === "settled" && shelf.isListed(thread))
+      : [];
   const olderFailed = useOlderSettledShelfGrowth(shelf, listedSettled);
   if (!visible) return null;
 
-  const listed = view === "settled" ? inView.filter(shelf.isListed) : inView;
-  const summary = view === "working" ? summarizeGalaxyThreadStatuses(listed) : null;
-  const matches = filterAndSortGalaxyThreads(listed, query, sort);
-  const visibleThreads =
-    view === "settled" && !query.trim() ? matches.slice(0, settledLimit) : matches;
-  const moreSettled =
-    view === "settled" && (listed.length > settledLimit || shelf.unloadedCount(threads) > 0);
+  const labels = {
+    working: gt`Working`,
+    finished: gt`Finished`,
+    settled: gt`Settled`,
+    hidden: gt`Hidden`,
+  };
+  // Limit only the older shelf. A page of settled chats must never push active work out of All.
+  const capped = !query.trim() && listedSettled.length > settledLimit;
+  const settledPage = new Set(
+    capped ? sortThreads(listedSettled, sort).slice(0, settledLimit) : listedSettled,
+  );
+  const listed = threads.filter((thread) => {
+    const view = galaxyThreadViewOf(thread, hiddenThreads);
+    if (all ? view === "hidden" : !filters.includes(view)) return false;
+    return view !== "settled" || settledPage.has(thread);
+  });
+  const visibleThreads = filterAndSortGalaxyThreads(listed, query, sort);
+  const summary = filters.includes("working")
+    ? summarizeGalaxyThreadStatuses(visibleThreads)
+    : null;
+  const moreSettled = showSettled && (capped || shelf.unloadedCount(threads) > 0);
+
+  const updateQuery = (value: string) => {
+    setQuery(value);
+    listRef.current?.scrollTo(0, 0);
+  };
+
+  const toggleFilter = (view: GalaxyThreadView | "all") => {
+    if (view === "settled") setSettledOpened(true);
+    setFilters(
+      view === "all"
+        ? []
+        : filters.includes(view)
+          ? filters.filter((item) => item !== view)
+          : [...filters, view],
+    );
+    setError(null);
+    listRef.current?.scrollTo(0, 0);
+  };
 
   const sections = new Map<string, { label: string; threads: EnvironmentThreadShell[] }>();
   for (const thread of visibleThreads) {
@@ -334,7 +383,7 @@ export function GalaxyThreadList({
     if (event.key === "Escape" && target.tagName !== "SELECT") {
       event.preventDefault();
       event.stopPropagation();
-      if (query) setQuery("");
+      if (query) updateQuery("");
       else onClose();
     }
     const onSearch = target.matches("[data-galaxy-thread-search]");
@@ -361,7 +410,7 @@ export function GalaxyThreadList({
     serverConfigEnvironmentIds.has(thread.environmentId);
   const changeSettlement = async (thread: EnvironmentThreadShell, restore: boolean) => {
     if (pendingKey !== null) return;
-    viewRef.current?.focus();
+    searchRef.current?.focus();
     setPendingKey(galaxyThreadKeyOf(thread));
     setError(null);
     const failure = restore
@@ -383,11 +432,11 @@ export function GalaxyThreadList({
 
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-(--bg-well) font-(family-name:--ge-font-ui) text-(--ink-primary)"
+      className="@container flex min-h-0 flex-1 flex-col overflow-y-auto bg-(--bg-well) font-(family-name:--ge-font-ui) text-(--ink-primary)"
       data-galaxy-thread-list=""
       onKeyDown={handleKeys}
     >
-      <div className="flex flex-col gap-2 border-b border-(--line-strong) bg-(--bg-deck) p-2.5">
+      <div className="flex shrink-0 flex-col gap-1.5 border-b border-(--line-strong) bg-(--bg-deck) p-2">
         <div className="flex items-center gap-2">
           <div className="relative flex min-w-0 flex-1 items-center">
             <SearchIcon
@@ -395,10 +444,11 @@ export function GalaxyThreadList({
               className="pointer-events-none absolute left-2 size-3.5 text-(--ink-muted)"
             />
             <input
+              ref={searchRef}
               data-galaxy-thread-search=""
               type="search"
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => updateQuery(event.target.value)}
               placeholder={gt`Search chats…`}
               aria-label={gt`Search chats`}
               className={cn(CONTROL_CLASS, "w-full pl-7")}
@@ -412,56 +462,100 @@ export function GalaxyThreadList({
             style={GE_BEVEL_STYLE}
             className={cn(
               ACTION_CLASS,
-              "inline-flex shrink-0 items-center gap-1 border border-(--accent-65) bg-(--accent-20) text-(--accent-65)",
+              "inline-flex shrink-0 items-center gap-1 border border-(--accent-65) bg-(--accent-65) px-2 font-semibold text-(--bg-void) hover:bg-(--accent-80) hover:text-(--bg-void)",
             )}
           >
             <PlusIcon aria-hidden="true" className="size-3.5" />
             {gt`New chat`}
           </button>
         </div>
-        <div className="grid grid-cols-3 gap-1.5">
-          <label className="grid min-w-0 gap-1 text-xs text-(--ink-muted)">
-            {gt`Show`}
-            <select
-              ref={viewRef}
-              className={CONTROL_CLASS}
-              value={view}
-              onChange={(event) => {
-                const next = event.target.value as GalaxyThreadView;
-                if (next === "settled") setSettledOpened(true);
-                setView(next);
-                setError(null);
-              }}
+        <div className="flex flex-col gap-1 @2xl:flex-row @2xl:items-center @2xl:justify-between">
+          <div role="group" aria-label={gt`Show`} className="flex flex-wrap items-center gap-0.5">
+            <button
+              type="button"
+              aria-pressed={all}
+              onClick={() => toggleFilter("all")}
+              className={FILTER_CLASS}
             >
-              <option value="working">{gt`Working`}</option>
-              <option value="finished">{gt`Finished`}</option>
-              <option value="settled">{gt`Settled`}</option>
-              <option value="hidden">{gt`Hidden`}</option>
-            </select>
-          </label>
-          <label className="grid min-w-0 gap-1 text-xs text-(--ink-muted)">
-            {gt`Group by`}
-            <select
-              className={CONTROL_CLASS}
-              value={groupBy}
-              onChange={(event) => setGroupBy(event.target.value as typeof groupBy)}
-            >
-              <option value="none">{gt`None`}</option>
-              <option value="group">{gt`Chat group`}</option>
-              <option value="environment">{gt`Device`}</option>
-            </select>
-          </label>
-          <label className="grid min-w-0 gap-1 text-xs text-(--ink-muted)">
-            {gt`Sort by`}
-            <select
-              className={CONTROL_CLASS}
-              value={sort}
-              onChange={(event) => setSort(event.target.value as SidebarThreadSortOrder)}
-            >
-              <option value="updated_at">{gt`Last updated`}</option>
-              <option value="created_at">{gt`Newest first`}</option>
-            </select>
-          </label>
+              {gt`All`}
+            </button>
+            {(["working", "finished", "settled", "hidden"] as const).map((view) => (
+              <button
+                key={view}
+                type="button"
+                aria-pressed={filters.includes(view)}
+                onClick={() => toggleFilter(view)}
+                className={FILTER_CLASS}
+              >
+                {labels[view]}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-1 text-(--ink-muted)">
+            <label className="relative flex min-w-0 flex-[1.2] items-center @2xl:flex-none">
+              <ArrowDownWideNarrowIcon
+                aria-hidden="true"
+                className="pointer-events-none absolute left-1 size-3.5"
+              />
+              <select
+                aria-label={gt`Sort by`}
+                className={SELECT_CLASS}
+                value={sort}
+                onChange={(event) => {
+                  setSort(event.target.value as SidebarThreadSortOrder);
+                  listRef.current?.scrollTo(0, 0);
+                }}
+              >
+                <option value="updated_at">{gt`Last updated`}</option>
+                <option value="created_at">{gt`Newest first`}</option>
+              </select>
+              <ChevronDownIcon
+                aria-hidden="true"
+                className="pointer-events-none absolute right-1 size-3"
+              />
+            </label>
+            <label className="relative flex min-w-0 flex-1 items-center @2xl:flex-none">
+              <LayersIcon
+                aria-hidden="true"
+                className="pointer-events-none absolute left-1 size-3.5"
+              />
+              <select
+                aria-label={gt`Group by`}
+                className={SELECT_CLASS}
+                value={groupBy}
+                onChange={(event) => {
+                  setGroupBy(event.target.value as typeof groupBy);
+                  listRef.current?.scrollTo(0, 0);
+                }}
+              >
+                <option value="none">{gt`Group by`}</option>
+                <option value="group">{gt`Chat group`}</option>
+                <option value="environment">{gt`Device`}</option>
+              </select>
+              <ChevronDownIcon
+                aria-hidden="true"
+                className="pointer-events-none absolute right-1 size-3"
+              />
+            </label>
+            <SharedTooltipTrigger
+              label={gt`What do Settle and Hide do?`}
+              render={
+                <button
+                  type="button"
+                  className={cn(
+                    ACTION_CLASS,
+                    "inline-flex size-8 min-w-8 shrink-0 items-center justify-center aria-expanded:text-(--accent-65)",
+                  )}
+                  aria-label={gt`What do Settle and Hide do?`}
+                  aria-expanded={showHelp}
+                  aria-controls={helpId}
+                  onClick={() => setShowHelp(!showHelp)}
+                >
+                  <CircleHelpIcon aria-hidden="true" className="size-4" />
+                </button>
+              }
+            />
+          </div>
         </div>
         {summary && (summary.running > 0 || summary.waiting > 0 || summary.error > 0) && (
           <div className="flex flex-wrap gap-2 text-xs text-(--ink-secondary)" aria-live="polite">
@@ -470,17 +564,14 @@ export function GalaxyThreadList({
             {summary.error > 0 && <span>{gt`${{ count: summary.error }} failed`}</span>}
           </div>
         )}
-        <details className="text-xs text-(--ink-muted)">
-          <summary className="w-fit cursor-pointer rounded-xs py-1 focus-visible:outline-2 focus-visible:outline-(--accent-65)">
-            {gt`What do Settle and Hide do?`}
-          </summary>
+        <div id={helpId} hidden={!showHelp} className="text-xs text-(--ink-muted)">
           <p className="mt-1">
             {gt`Settle puts a chat in Settled and keeps its messages. It clears its pin, snooze, automatic resume, and pull request watches. Choose Restore to bring it back to Working.`}
           </p>
           <p className="mt-1">
             {gt`Hide moves a chat to Hidden on this device. Choose Show again to make it visible.`}
           </p>
-        </details>
+        </div>
         {error && (
           <p role="alert" className="text-xs text-(--alarm-65)">
             {error}
@@ -488,21 +579,23 @@ export function GalaxyThreadList({
         )}
       </div>
 
-      <div ref={listRef} className="p-2">
-        {visibleThreads.length === 0 && !shelf.loading && (
+      <div ref={listRef} className="min-h-24 flex-1 overflow-y-auto p-2">
+        {visibleThreads.length === 0 && !(showSettled && shelf.loading) && (
           <p
             role="status"
             className="rounded-xs border border-(--line-default) bg-(--bg-surface) px-3 py-5 text-center text-xs text-(--ink-muted)"
           >
             {query.trim()
               ? gt`No chats in this view match your search.`
-              : view === "working"
-                ? gt`No chats in Working. Start a new chat or check Finished, Settled, or Hidden.`
-                : view === "finished"
-                  ? gt`No finished chats.`
-                  : view === "settled"
-                    ? gt`No settled chats loaded.`
-                    : gt`No hidden chats.`}
+              : filters.length !== 1
+                ? gt`No threads found`
+                : filters[0] === "working"
+                  ? gt`No chats in Working. Start a new chat or check Finished, Settled, or Hidden.`
+                  : filters[0] === "finished"
+                    ? gt`No finished chats.`
+                    : filters[0] === "settled"
+                      ? gt`No settled chats loaded.`
+                      : gt`No hidden chats.`}
           </p>
         )}
         {[...sections].map(([sectionKey, section]) => (
@@ -528,15 +621,16 @@ export function GalaxyThreadList({
                       : status === "error"
                         ? gt`Failed`
                         : gt`Idle`;
+                const view = galaxyThreadViewOf(thread, hiddenThreads);
                 const busy = hasGalaxyThreadWork(thread);
                 const restore = view === "settled" || view === "finished";
                 return (
                   <li
                     key={key}
                     className={cn(
-                      "rounded-xs border border-l-2 bg-(--bg-surface)",
+                      "min-w-0 rounded-xs border border-l-2 bg-(--bg-surface)",
                       active
-                        ? "border-(--accent-55) border-l-(--accent-65)"
+                        ? "border-(--accent-45) border-l-(--accent-65) bg-(--accent-15)"
                         : "border-(--line-subtle) border-l-transparent",
                     )}
                   >
@@ -547,12 +641,15 @@ export function GalaxyThreadList({
                       aria-description={statusLabel}
                       aria-current={active ? "true" : undefined}
                       onClick={() => onSelectThread(key)}
-                      className="flex w-full cursor-pointer items-start gap-2 rounded-xs p-2 text-left hover:bg-(--bg-surface-2) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--accent-65)"
+                      className="flex w-full cursor-pointer items-start gap-2 rounded-xs p-2 text-left hover:bg-(--bg-surface-2) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--accent-65) aria-[current=true]:hover:bg-transparent"
                     >
                       <ThreadStatusDot status={status} className="mt-1" />
                       <span className="min-w-0 flex-1">
                         <span className="flex items-baseline justify-between gap-2">
-                          <span className="truncate text-xs font-semibold text-(--ink-primary)">
+                          <span
+                            dir="auto"
+                            className="truncate text-xs font-semibold text-(--ink-primary)"
+                          >
                             {label}
                           </span>
                           {relativeUpdatedAt && (
@@ -565,14 +662,20 @@ export function GalaxyThreadList({
                           )}
                         </span>
                         {preview && (
-                          <span className="mt-0.5 block truncate text-2xs text-(--ink-muted)">
+                          <span
+                            dir="auto"
+                            className="mt-0.5 block truncate text-2xs text-(--ink-muted)"
+                          >
                             {preview}
                           </span>
                         )}
                       </span>
                     </button>
                     {!busy && (
-                      <div className="flex flex-wrap justify-end gap-0.5 px-1 pb-0.5">
+                      <div className="flex flex-wrap items-center justify-end gap-0.5 px-1 pb-0.5">
+                        <span className="mr-auto pl-1 text-2xs font-medium text-(--ink-muted)">
+                          {labels[view]}
+                        </span>
                         {restore && canManageThread(thread) && (
                           <button
                             type="button"
@@ -605,7 +708,7 @@ export function GalaxyThreadList({
                                 : gt`Hide ${{ label }} on this device`
                             }
                             onClick={() => {
-                              viewRef.current?.focus();
+                              searchRef.current?.focus();
                               onSetHidden(key, view !== "hidden");
                             }}
                           >
@@ -620,14 +723,20 @@ export function GalaxyThreadList({
             </ul>
           </div>
         ))}
-        {view === "settled" && (moreSettled || olderFailed || shelf.loading) && (
+        {showSettled && (moreSettled || olderFailed || shelf.loading) && (
           <button
             type="button"
             className={cn(ACTION_CLASS, "mt-2 w-full border border-(--line-default)")}
             disabled={shelf.loading}
             onClick={() => {
               if (olderFailed) shelf.retry();
-              else setSettledLimit((limit) => limit + SHELF_PAGE_SIZE);
+              else {
+                setSettledOpened(true);
+                setSettledLimit(
+                  (limit) =>
+                    Math.max(limit, query.trim() ? listedSettled.length : 0) + SHELF_PAGE_SIZE,
+                );
+              }
             }}
           >
             {shelf.loading

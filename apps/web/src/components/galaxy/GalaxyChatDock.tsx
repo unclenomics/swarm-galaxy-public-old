@@ -272,6 +272,7 @@ export function GalaxyChatDock({
   );
   const hiddenThreads = new Set(hiddenThreadKeys);
   const draftMode = draftId !== null;
+  const [prompts, setPrompts] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [latestAssistantText, setLatestAssistantText] = useState<string | null>(null);
   const [geom, setGeom] = useState<GalaxyChatDockGeometry>(() => loadDockGeometry());
   const [snapToLeft, setSnapToLeft] = useState(false);
@@ -340,6 +341,21 @@ export function GalaxyChatDock({
     projects.find((project) => project.environmentId === fallbackEnvironmentId) ??
     (fallbackEnvironmentId === null ? projects[0] : null) ??
     null;
+  const chatEnvironmentId =
+    selected?.environmentId ?? defaultProject?.environmentId ?? fallbackEnvironmentId;
+  // The editor remounts on selection. Keep unsent text in this dock, scoped to its thread or new chat's project.
+  const promptKey = selectedKey ?? JSON.stringify([chatEnvironmentId, defaultProject?.id]);
+  const setPrompt = (value: string | ((previous: string) => string)) => {
+    setPrompts((previous) => {
+      const current = previous.get(promptKey) ?? "";
+      const text = typeof value === "function" ? value(current) : value;
+      if (current === text) return previous;
+      const next = new Map(previous);
+      if (text) next.set(promptKey, text);
+      else next.delete(promptKey);
+      return next;
+    });
+  };
   const projectSettings = resolveProjectSettings(
     environments.find((entry) => entry.environmentId === defaultProject?.environmentId)
       ?.serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS,
@@ -741,22 +757,24 @@ export function GalaxyChatDock({
             </button>
           )}
 
-          <SharedTooltipTrigger
-            side="bottom"
-            label={gt`New chat`}
-            render={
-              <button
-                type="button"
-                // oxlint-disable-next-line shadcn/no-unknown-classes -- .ge-dock-btn selector is defined in ./galaxyTheme.css
-                className="ge-dock-btn inline-flex size-7 shrink-0 items-center justify-center"
-                aria-label={gt`New chat`}
-                onClick={onNewChat}
-                data-galaxy-header-new-chat=""
-              >
-                <PlusIcon className="size-3.5" aria-hidden="true" />
-              </button>
-            }
-          />
+          {(!standalone || !showThreads) && (
+            <SharedTooltipTrigger
+              side="bottom"
+              label={gt`New chat`}
+              render={
+                <button
+                  type="button"
+                  // oxlint-disable-next-line shadcn/no-unknown-classes -- .ge-dock-btn selector is defined in ./galaxyTheme.css
+                  className="ge-dock-btn inline-flex size-7 shrink-0 items-center justify-center"
+                  aria-label={gt`New chat`}
+                  onClick={onNewChat}
+                  data-galaxy-header-new-chat=""
+                >
+                  <PlusIcon className="size-3.5" aria-hidden="true" />
+                </button>
+              }
+            />
+          )}
 
           {resolvedHeaderSlot ? (
             <div className="flex shrink-0 items-center" data-galaxy-header-slot="">
@@ -838,9 +856,9 @@ export function GalaxyChatDock({
             <GalaxyChatView
               key={draftId === null ? selectedKey : `draft:${draftId}`}
               thread={selected}
-              environmentId={
-                selected?.environmentId ?? defaultProject?.environmentId ?? fallbackEnvironmentId
-              }
+              prompt={prompts.get(promptKey) ?? ""}
+              setPrompt={setPrompt}
+              environmentId={chatEnvironmentId}
               defaultProjectId={defaultProject?.id ?? null}
               preferredModelSelection={projectSettings.defaultModelSelection ?? null}
               lastModelSelection={currentThread?.modelSelection ?? null}

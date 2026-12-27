@@ -441,6 +441,8 @@ export interface GalaxyChatViewProps {
   readonly preferredModelSelection: ModelSelection | null;
   readonly lastModelSelection: ModelSelection | null;
   readonly focusComposer: boolean;
+  readonly prompt: string;
+  readonly setPrompt: (value: string | ((previous: string) => string)) => void;
   readonly onThreadCreated?: ((threadKey: string) => void) | undefined;
   readonly onLatestAssistantText?: ((text: string | null) => void) | undefined;
   readonly onSpeakMessage?: ((text: string) => void) | undefined;
@@ -453,6 +455,8 @@ export function GalaxyChatView({
   preferredModelSelection,
   lastModelSelection,
   focusComposer,
+  prompt,
+  setPrompt,
   onThreadCreated,
   onLatestAssistantText,
   onSpeakMessage,
@@ -473,7 +477,6 @@ export function GalaxyChatView({
     readonly threadKey: string | null;
     readonly selection: ModelSelection;
   } | null>(null);
-  const [prompt, setPrompt] = useState("");
   const [sending, setSending] = useState(false);
   const [interrupting, setInterrupting] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -629,7 +632,7 @@ export function GalaxyChatView({
           });
           return;
         }
-        setPrompt("");
+        setPrompt((current) => (current === prompt ? "" : current));
         return;
       }
 
@@ -691,8 +694,10 @@ export function GalaxyChatView({
         });
         return;
       }
-      setPrompt("");
-      onThreadCreated?.(scopedThreadKey(scopeThreadRef(activeEnvironmentId, nextThreadId)));
+      setPrompt((current) => (current === prompt ? "" : current));
+      if (textareaRef.current) {
+        onThreadCreated?.(scopedThreadKey(scopeThreadRef(activeEnvironmentId, nextThreadId)));
+      }
     } finally {
       setSending(false);
     }
