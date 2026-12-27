@@ -1,14 +1,17 @@
 """Exercise the same authenticated routes used by the company board."""
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
+import os
 import unittest
 
 import test_company
 
 
 class WorkBoard(unittest.TestCase):
+    company_flow = test_company.CompanyFlow
+
     def setUp(self):
-        self.flow = f = test_company.CompanyFlow()
+        self.flow = f = self.company_flow()
         f.setUp()
         self.addCleanup(f.doCleanups)
         self.owner = f.onboard("owner@alder.example", f.alder)
@@ -147,6 +150,72 @@ class WorkBoard(unittest.TestCase):
         self.assertEqual(len(self.data("?state=running")["tickets"]), 1)
         self.run_action("finish_sprint", sprint="1", status=400)
 
+    def test_assign_to_teammate_and_review_only_a_checked_revision(self):
+        operator = self.teammate()
+        self.teammate("viewer")
+        self.sprint()
+        worker = "owen@alder.example"
+        self.run_action("create", title="Route notice", sprint="1", done_when="Show the detour.",
+                        required_text="North gate\nLake path")
+        self.run_action("assign", "W-1", assignee=worker, client=operator, status=403)
+        for email in ("vera@alder.example", "owner@birch.example", "absent@alder.example"):
+            self.run_action("assign", "W-1", assignee=email, status=400)
+        self.run_action("assign", "W-1", assignee=worker)
+        self.assertEqual(self.data("?owner=" + worker)["tickets"][0]["state"], "claimed")
+        self.run_action("start", "W-1", status=409)
+
+        def act(action, **fields):
+            self.run_action(action, "W-1", client=operator, **fields)
+
+        act("start")
+        act("draft", text="North gate closed.")
+        act("submit", status=409)
+        ticket = self.data()["tickets"][0]
+        self.assertEqual(ticket["missing"], ["Lake path"])
+        act("interrupt")
+        act("draft", text="Lake path", status=409)
+        act("resume")
+        draft = "North Gate closed. Use Lake Path."
+        act("draft", text=draft)
+        act("submit", text="Unchecked edits", status=409)
+        act("submit", text=draft)
+        self.run_action("send_back", "W-1", note="Specify the reopening time.")
+        act("retry")
+        act("submit", status=409)
+        act("draft", text=draft, status=409)
+        act("draft", text=draft + " Reopens at noon.")
+        act("submit")
+        self.run_action("approve", "W-1")
+        approved = self.data()["tickets"][0]
+        self.assertEqual(approved["thread"], ticket["thread"])
+        self.assertEqual(approved["state"], "done")
+        self.assertIn("Reopens at noon.", approved["result"])
+        self.assertIn("Specify the reopening time.", approved["result"])
+        self.assertEqual(approved["owner"], worker)
+        self.assertIn(b"North gate closed.", self.flow.get(self.owner, self.path).data)
+
+    def test_returned_prerequisite_reinstates_holds_through_ungated_reviews(self):
+        self.sprint()
+        for n in range(1, 4):
+            self.run_action("create", title=f"Item {n}", sprint="1", gate="off", done_when="Ready",
+                            depends=[f"W-{n-1}"] if n > 1 else [])
+        for key in ("W-1", "W-2"):
+            self.run_action("start", key)
+            self.run_action("submit", key)
+        self.run_action("send_back", "W-1", note="Change the date.")
+        self.run_action("mode", mode="automatic")
+        self.assertEqual([t["id"] for t in self.data("?view=Held")["tickets"]], ["W-2", "W-3"])
+        self.assertFalse(self.data("?state=running")["tickets"])
+        for action in ("claim", "start"):
+            self.run_action(action, "W-3", status=409)
+        self.run_action("approve", "W-2", status=409)
+        self.run_action("retry", "W-1")
+        self.run_action("submit", "W-1")
+        self.assertEqual(self.data("?state=running")["tickets"][0]["id"], "W-3")
+        self.run_action("send_back", "W-1", note="Use a time zone.")
+        self.assertEqual(self.data("?state=paused")["tickets"][0]["id"], "W-3")
+        self.run_action("resume", "W-3", status=409)
+
     def test_completed_sprint_and_stale_review(self):
         self.sprint()
         self.run_action("create", title="Ship", done_when="Ready", sprint="1")
@@ -162,3 +231,31 @@ class WorkBoard(unittest.TestCase):
         self.assertFalse(self.data()["active"])
         self.run_action("create", title="Closed sprint", sprint="1", status=400)
         self.assertEqual(len(self.data("?view=Approved")["tickets"]), 1)
+
+    def test_embedded_queue_is_current_and_read_only(self):
+        self.sprint()
+        self.run_action("create", title="Notice", sprint="1", done_when="Confirmed")
+        self.run_action("create", title="Update maps", sprint="1", depends=["W-1"])
+        preview = self.root + "?preview=" + self.path.rsplit("/", 1)[1] + "&view="
+        self.run_action("start", "W-1")
+        self.run_action("submit", "W-1")
+        rev = self.data()["revision"]
+        viewer = self.teammate("viewer")
+        held = self.flow.get(viewer, preview + "Held")
+        self.assertIn(b"Update maps", held.data)
+        self.assertNotIn(b"Notice", held.data)
+        self.assertIn(b"Notice", self.flow.get(viewer, preview + "Review").data)
+        self.assertEqual(self.flow.get(viewer, preview + "Unknown").status_code, 400)
+        self.assertEqual(self.data()["revision"], rev)
+        self.run_action("approve", "W-1")
+        self.assertNotIn(b"Update maps", self.flow.get(viewer, preview + "Held").data)
+        self.assertNotIn(b"Notice", self.flow.get(viewer, preview + "Review").data)
+        self.assertIn(b"Update maps", self.flow.get(viewer, preview + "Sprint").data)
+        other = self.flow.onboard("owner@birch.example", self.flow.birch)
+        path = preview.replace(self.flow.alder, self.flow.birch) + "Sprint"
+        self.assertEqual(self.flow.get(other, path).status_code, 404)
+
+
+@unittest.skipUnless(os.environ.get("TEST_GE_POSTGRES"), "disposable PostgreSQL URL not supplied")
+class PostgreSQLWorkBoard(WorkBoard):
+    company_flow = test_company.PostgreSQLFlow

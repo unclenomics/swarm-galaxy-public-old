@@ -25,7 +25,16 @@
   {% endif %}
   <h2>Projects</h2>
   {% for p in projects %}
-    <a class="project" href="{{ url_for('work.board', company=company, project=p.id) }}">{{ icon('sprint') }} {{ p.name }} <span>Open →</span></a>
+    <div class="project">
+      <a href="{{ url_for('work.board', company=company, project=p.id) }}">{{ icon('sprint') }} {{ p.name }}</a>
+      {% for name in ('Sprint','Held','Review') %}
+        <a href="{{ url_for('work.projects',company=company,preview=p.id,view=name,_anchor='preview') }}" aria-label="Preview {{ name }} for {{ p.name }}">{{ name }}</a>
+      {% endfor %}
+    </div>
+    {% if panel and panel.project.id == p.id %}
+      {% from "work/panel.jinja" import queue_panel %}
+      {{ queue_panel(company, p, panel.view, panel.rows, states) }}
+    {% endif %}
   {% else %}<p>No projects yet. A company owner can create the first board.</p>{% endfor %}
 </div>
 {% endblock %}

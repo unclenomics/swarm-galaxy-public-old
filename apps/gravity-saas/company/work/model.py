@@ -42,30 +42,42 @@ def prerequisites(board, ticket):
     )))
 
 
-def check_graph(board):
+def dependency_order(board):
     # Include inherited epic requirements. A long dependency chain must not overflow recursion.
     edges = {key: set(prerequisites(board, t)) for key, t in board["tickets"].items()}
     try:
-        tuple(TopologicalSorter(edges).static_order())
+        return tuple(TopologicalSorter(edges).static_order())
     except CycleError:
         raise Refused("That would make a dependency loop. Choose another prerequisite.") from None
 
 
-def holds(board, ticket):
-    if ticket["state"] == "done":
-        return []
-    reasons = [ticket["blocker"]] if ticket["blocker"] else []
-    for key in prerequisites(board, ticket):
-        parent = board["tickets"].get(key)
-        if parent and parent["state"] == "done":
+def hold_map(board):
+    # An ungated review can be returned after more work has entered review.
+    # Walk prerequisites first so the entire chain closes again in one transaction.
+    rows = board["tickets"]
+    pending = {}
+    for key in dependency_order(board):
+        ticket = rows.get(key)
+        if not ticket:
+            pending[key] = [f"Waiting for {key}"]
             continue
-        if parent and parent["state"] == "review":
-            if not parent["gate"]:
-                continue
-            reasons.append(f"{key} needs approval")
-        else:
-            reasons.append(f"Waiting for {key}")
-    return reasons
+        reasons = [ticket["blocker"]] if ticket["blocker"] else []
+        for dep in prerequisites(board, ticket):
+            parent = rows.get(dep)
+            if parent and parent["state"] == "review" and parent["gate"]:
+                reasons.append(f"{dep} needs approval")
+            elif not parent or parent["state"] not in ("done", "review") or pending[dep]:
+                reasons.append(f"Waiting for {dep}")
+        pending[key] = reasons
+    return pending
+
+
+def normalized(text):
+    return " ".join(text.casefold().split())
+
+
+def can_submit(t):
+    return not t.get("required_text") or bool(t.get("draft") and not t.get("missing"))
 
 
 def queue(board):
@@ -78,14 +90,15 @@ def queue(board):
     yield from sorted((t for t in rows.values() if not t["sprint"]), key=lambda t: t["priority"])
 
 
-def filtered(board, filters):
+def filtered(board, filters, pending=None):
+    pending = hold_map(board) if pending is None else pending
     view = filters.get("view", "All work")
     require(view in VIEWS, "Unknown work view.")
     term = filters.get("q", "").strip().casefold()
     rows = []
     for t in queue(board):
         state = t["state"]
-        reasons = holds(board, t)
+        reasons = [] if state == "done" else pending[t["id"]]
         if view == "Sprint" and (not board["active"] or t["sprint"] != board["active"]):
             continue
         if view == "Backlog" and t["sprint"]:
@@ -114,7 +127,8 @@ def move(board, t, sid):
 
 
 class Commands:
-    def __init__(self, board, actor, role):
+    def __init__(self, board, actor, role, assignees=()):
+        self.assignees = assignees
         self.board = board
         self.actor = actor
         self.role = role
@@ -162,6 +176,13 @@ class Commands:
         else:
             require(key in self.rows, "Choose a ticket in this project.", 404)
             self.change(self.rows[key], action, form)
+        if action == "send_back":
+            pending = hold_map(self.board)
+            for item in self.rows.values():
+                if item["state"] == "running" and pending[item["id"]]:
+                    item["state"] = "paused"
+                    self.record(item, "paused", f"Work paused after {key} was sent back. "
+                                "Resume when the hold clears.", WORKER)
         if self.board["mode"] == "automatic":
             dispatched = self.assign_next()
             key = key or dispatched
@@ -182,25 +203,29 @@ class Commands:
         if children and deps != t.get("depends"):
             require(all(row["state"] == "open" for row in children),
                     "An assigned ticket already uses these epic requirements.")
-        t.update(title=field(form, "title"), body=field(form, "body", 2000, required=False),
+        phrases = field(form, "required_text", 480, required=False).splitlines()
+        required = list(dict.fromkeys(line.strip() for line in phrases if line.strip()))
+        require(len(required) <= 8, "Use up to eight short phrases, one per line.")
+        t.update(required_text=required, title=field(form, "title"), body=field(form, "body", 2000, required=False),
                  done_when=field(form, "done_when", 800, required=False), kind=kind,
                  priority=int(priority), depends=deps, epic=parent, gate=form.get("gate") != "off")
-        check_graph(self.board)
+        dependency_order(self.board)
 
     def assign_next(self):
         sid = self.board["active"]
         if not sid or any(t["state"] in ("running", "paused") for t in self.rows.values()):
             return ""
+        pending = hold_map(self.board)
         for key in self.sprints[sid]["order"]:
             t = self.rows[key]
-            if t["state"] == "open" and not holds(self.board, t):
+            if t["state"] == "open" and not pending[key]:
                 self.start(t, automatic=True)
                 return key
         return ""
 
     def ready(self, t):
         require(t["sprint"] and t["sprint"] == self.board["active"], "Move this ticket into the active sprint.")
-        reasons = holds(self.board, t)
+        reasons = hold_map(self.board)[t["id"]]
         require(not reasons, " · ".join(reasons), 409)
 
     def start(self, t, automatic=False):
@@ -209,9 +234,25 @@ class Commands:
             t["thread"] = {"environmentId": "local-test", "threadId": uuid4().hex}
         t["owner"] = WORKER if automatic else self.actor
         t["attempt"] += 1
-        t["state"] = "running"
-        self.record(t, "started", f"Attempt {t['attempt']} · Checking “{t['title']}”. "
-                    "Send a note or run the acceptance check.", WORKER)
+        t.update(state="running", result="", draft="", missing=t.get("required_text", []))
+        prompt = ("Send a draft to check the required phrases." if t.get("required_text")
+                  else "Send a note or run the acceptance check.")
+        self.record(t, "started", f"Attempt {t['attempt']} · Checking “{t['title']}”. {prompt}", WORKER)
+
+    def check_draft(self, t, form):
+        self.ready(t)
+        text = field(form, "text", 2000)
+        draft = normalized(text)
+        require(draft != normalized(t.get("returned", "")),
+                "Revise the returned draft before checking it again.", 409)
+        missing = [phrase for phrase in t["required_text"] if normalized(phrase) not in draft]
+        t.update(draft=text, missing=missing)
+        self.record(t, "draft", text)
+        count = len(t["required_text"])
+        message = f"{count - len(missing)} of {count} checks passed. "
+        message += ("Still missing “" + "”, “".join(missing) + "”." if missing
+                    else "The draft can go to review.")
+        self.record(t, "checked", message, WORKER)
 
     def change(self, t, action, form):
         state = t["state"]
@@ -225,11 +266,13 @@ class Commands:
                 self.record(t, "approved", f"Approved attempt {t['attempt']}.")
             else:
                 t["feedback"] = field(form, "note", 800)
+                t["returned"] = t.get("draft", "")
                 t["state"] = "changes"
                 self.record(t, "sent back", t["feedback"])
             return
         require(state not in ("review", "done"), "This result has already been submitted.", 409)
-        require(own or self.role == "owner" and action == "release", "Already owned by " + t["owner"] + ".", 409)
+        supervise = self.role == "owner" and action in ("release", "interrupt")
+        require(own or supervise, "Already owned by " + t["owner"] + ".", 409)
         if action == "edit" and state == "open":
             self.describe(t, form)
             self.record(t, "edited", "Updated the brief, priority or dependencies.")
@@ -249,6 +292,13 @@ class Commands:
         elif action == "unblock" and t["blocker"]:
             t["blocker"] = ""
             self.record(t, "resolved", "Cleared the blocker.")
+        elif action == "assign" and state == "open":
+            require(self.role == "owner", "Only a company owner can assign a teammate.", 403)
+            self.ready(t)
+            email = form.get("assignee")
+            require(email in self.assignees, "Choose a current operator or owner in this company.")
+            t.update(owner=email, state="claimed")
+            self.record(t, "assigned", f"Assigned to {email}.")
         elif action == "claim" and state == "open":
             self.ready(t)
             t.update(owner=self.actor, state="claimed")
@@ -275,13 +325,22 @@ class Commands:
             t["guidance"].append(note)
             self.record(t, "message", note)
             self.record(t, "reply", "I’ll include that note in the acceptance checklist.", WORKER)
+        elif action == "draft" and state == "running" and t.get("required_text"):
+            self.check_draft(t, form)
         elif action == "submit" and state == "running":
             self.ready(t)
+            require(can_submit(t), "Check a draft with every required phrase before sending it to review.", 409)
+            if t.get("required_text") and "text" in form:
+                submitted = field(form, "text", 2000).replace("\r\n", "\n")
+                require(submitted == t["draft"].replace("\r\n", "\n"),
+                        "The draft changed. Check the new text before submitting.", 409)
             if not t["done_when"]:
                 t["state"] = "failed"
                 self.record(t, "failed", "Missing acceptance criteria. Add a check and retry.", WORKER)
                 return
             lines = [f"Attempt {t['attempt']} · {t['title']}", "Check · " + t["done_when"]]
+            if t.get("required_text"):
+                lines.extend(["Draft · " + t["draft"], "Found · " + " · ".join(t["required_text"])])
             lines.extend("Worker note · " + note for note in t["guidance"])
             if t["feedback"]:
                 lines.append("Revision · " + t["feedback"])

@@ -1,0 +1,16 @@
+{% macro queue_panel(company, project, view, rows, states) %}
+<section id="preview" class="queue-panel" aria-label="{{ view }} for {{ project.name }}">
+  <div class="row spread">
+    <h3>{{ view }} · {{ rows|length }}</h3>
+    <a href="{{ url_for('work.board', company=company, project=project.id, view=view) }}">Open full list →</a>
+  </div>
+  {% for item in rows[:5] %}
+    <a class="ticket" href="{{ url_for('work.board', company=company, project=project.id, ticket=item.id, view=view, _anchor='selection') }}">
+      <span><span class="mono">{{ item.id }}</span>{{ item.title }}
+        {% if item.holds %}<span class="hold-note">{{ item.holds[0] }}</span>{% endif %}
+      </span>
+      <span class="status {{ 'held' if item.holds else item.state }}">{{ 'Held' if item.holds else states[item.state] }}</span>
+    </a>
+  {% else %}<p>No tickets in this view.</p>{% endfor %}
+</section>
+{% endmacro %}

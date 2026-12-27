@@ -34,23 +34,35 @@ first eligible open ticket when no worker is running or paused. It rechecks
 on each committed change. Manual claims stay with their owner. By default a
 dependency needs approval, including requirements inherited from a parent
 epic. A ticket can explicitly release dependent work on submission instead.
+Sending it back restores holds along the chain and pauses affected workers.
 
-The simulated worker turns the brief, acceptance criteria, conversation and
-review feedback into a checklist. **Send to review** runs this local check.
-It never executes code or calls a model. Interrupting, resuming and retrying
-keep one scoped thread and its history. The board uses form submissions and
-reloads. A stale action shows the latest version and does not overwrite it.
+Owners can also assign an eligible ticket to a teammate who has joined as
+an operator or owner. **My work** filters the current view by your email.
+Only the assignee starts that ticket. An owner can interrupt and release it
+if the assignee becomes unavailable.
+
+The simulated worker makes a checklist from the ticket, notes and review
+feedback. For a text deliverable, expand **Check a text result** in the
+editor and enter up to eight phrases. **Check draft** tests for each phrase
+as a substring, ignoring case and extra spaces. The check does not assess
+meaning. A returned draft needs a change and a fresh check before review.
+The owner can compare the two drafts. Interrupting, resuming and retrying
+keep the same conversation and checked drafts. The worker runs locally
+without executing the submitted text or calling a model. Reload the page to
+see other users’ updates. A stale action never overwrites the latest version.
 
 Other company tabs can read the same queue at
 `GET /companies/<company>/work/<project>/tickets`. Use the board's `view`,
 `sprint`, `state`, `priority`, `kind`, `owner`, `epic` and `q` filters.
 Use the project ID with the ticket ID when linking back to the board through
-`?ticket=W-1`. Reading a filtered list never dispatches work.
+`?ticket=W-1`. Reading a filtered list never dispatches work. Projects embeds
+up to five current sprint, held or review tickets using the shared queue panel.
+Each link opens the original ticket in its filtered view.
 
 Run `python -B -m unittest -v` for the route, invitation, role, logout,
 cache-header, worker and SQLite restore checks. Set `TEST_GE_POSTGRES` to a
 fresh disposable loopback PostgreSQL database named `ge027_*` to rerun the
-same two-company isolation matrix against real Postgres. The matrix creates
+company and work board tests against real Postgres. The matrix creates
 fixture companies and accounts in that database.
 
 ## Preview approvals
