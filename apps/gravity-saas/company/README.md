@@ -20,6 +20,33 @@ invitation, then add `owen@alder.example`, `vera@alder.example`, or
 `riley@birch.example` as an operator or viewer. Use separate browser contexts
 to keep two sign-ins open. A fresh demo requires a new file name.
 
+### Work board
+
+Open **Work board** in a company. An owner can start a named project or use
+a saved product when Product setup is installed. The product ID identifies
+the board and its starting name is copied once. No repository settings are
+sent to the board. Operators can plan sprints, claim work and run the test
+worker. Owners choose the assignment mode and review results. Viewers can read.
+
+Create a sprint and start it under **Manage sprints**. Move open tickets into
+it and use the arrows to change their order. Automatic assignment starts the
+first eligible open ticket when no worker is running or paused. It rechecks
+on each committed change. Manual claims stay with their owner. By default a
+dependency needs approval, including requirements inherited from a parent
+epic. A ticket can explicitly release dependent work on submission instead.
+
+The simulated worker turns the brief, acceptance criteria, conversation and
+review feedback into a checklist. **Send to review** runs this local check.
+It never executes code or calls a model. Interrupting, resuming and retrying
+keep one scoped thread and its history. The board uses form submissions and
+reloads. A stale action shows the latest version and does not overwrite it.
+
+Other company tabs can read the same queue at
+`GET /companies/<company>/work/<project>/tickets`. Use the board's `view`,
+`sprint`, `state`, `priority`, `kind`, `owner`, `epic` and `q` filters.
+Use the project ID with the ticket ID when linking back to the board through
+`?ticket=W-1`. Reading a filtered list never dispatches work.
+
 Run `python -B -m unittest -v` for the route, invitation, role, logout,
 cache-header, worker and SQLite restore checks. Set `TEST_GE_POSTGRES` to a
 fresh disposable loopback PostgreSQL database named `ge027_*` to rerun the
