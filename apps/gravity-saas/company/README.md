@@ -53,6 +53,37 @@ fresh disposable loopback PostgreSQL database named `ge027_*` to rerun the
 same two-company isolation matrix against real Postgres. The matrix creates
 fixture companies and accounts in that database.
 
+## Preview approvals
+
+Run `python -B approval_demo.py --db /absolute/scratch/new-approvals.sqlite`
+from `apps/gravity-saas`. Visit `http://127.0.0.1:18767` in separate browser
+profiles for each fictional team member. Use the code shown locally. Enter
+**Alder Works → Approvals**. This standalone demo seeds disposable product
+settings and members. No machine, account, repository or destination is contacted.
+
+1. As `owner@alder.example`, inspect **Northstar → Sandbox → Safe build**.
+   Use **Edit policy** to change the requester roles, assigned worker, opaque
+   account reference, lifetime or review order. References are issued by the
+   simulation. There is no field for credentials. Choose **Preview build**.
+2. In **Worker test**, try a different artifact, destination or inputs. Each
+   mismatch stops the check. Restore the approved values, simulate once and
+   test replay. Inspect the receipt to compare fingerprints.
+3. As `owen@alder.example`, preview **Northstar → Staging → Restricted release**.
+   Open that scope as `iris@alder.example` for the operator step. Refresh as
+   the owner for step two. The requester cannot approve. Releases and archive
+   targets require two independent reviews. Revoke the receipt or pause the
+   scope. Resuming requires a fresh preview. Other scopes keep their rules.
+4. **Meridian** starts denied. **Reset to deny all** restores that template
+   on any scope. A viewer such as `vera@alder.example` can inspect decisions.
+   Owners can download the company audit JSON from **Audit trail**.
+
+Outside this lab, the company module reads code products from product setup
+(GE-126), including environment overrides. Without ready bindings it denies
+access. After a setup change an owner must review the rule and issue a new
+reference. Use `python -B -m unittest -v test_approvals` for the failure,
+rollback and concurrency cases. The product-route case runs when GE-126 is
+installed.
+
 ## Hosted test setup
 
 Use an existing, explicitly authorized test Fly app and dedicated Managed

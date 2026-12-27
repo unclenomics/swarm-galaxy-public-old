@@ -55,3 +55,31 @@ CREATE TABLE IF NOT EXISTS work_history (
     FOREIGN KEY (company, project) REFERENCES work_projects(company, id)
 );
 CREATE INDEX IF NOT EXISTS work_timeline ON work_history(company, project, ticket, revision, position);
+
+CREATE TABLE IF NOT EXISTS approval_rules (
+    company TEXT NOT NULL REFERENCES companies(id),
+    project TEXT NOT NULL, environment INTEGER NOT NULL, action TEXT NOT NULL,
+    version INTEGER NOT NULL, paused INTEGER NOT NULL, policy TEXT NOT NULL,
+    PRIMARY KEY (company, project, environment, action)
+);
+CREATE TABLE IF NOT EXISTS approval_requests (
+    company TEXT NOT NULL REFERENCES companies(id),
+    project TEXT NOT NULL, environment INTEGER NOT NULL, action TEXT NOT NULL,
+    id TEXT NOT NULL, requester TEXT NOT NULL, created BIGINT NOT NULL,
+    payload TEXT NOT NULL, fingerprint TEXT NOT NULL, state TEXT NOT NULL,
+    PRIMARY KEY (company, project, id)
+);
+CREATE INDEX IF NOT EXISTS approval_scope
+    ON approval_requests(company, project, environment, action, created);
+CREATE TABLE IF NOT EXISTS approval_steps (
+    company TEXT NOT NULL, project TEXT NOT NULL, receipt TEXT NOT NULL,
+    position INTEGER NOT NULL, subject TEXT NOT NULL, fingerprint TEXT NOT NULL,
+    PRIMARY KEY (company, project, receipt, position),
+    UNIQUE (company, project, receipt, subject),
+    FOREIGN KEY (company, project, receipt) REFERENCES approval_requests(company, project, id)
+);
+CREATE TABLE IF NOT EXISTS approval_audit (
+    company TEXT NOT NULL REFERENCES companies(id),
+    sequence INTEGER NOT NULL, entry TEXT NOT NULL,
+    PRIMARY KEY (company, sequence)
+);

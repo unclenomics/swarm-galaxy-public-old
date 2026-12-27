@@ -14,6 +14,7 @@ from flask import (
     Flask, abort, redirect, render_template, request, send_file, session, url_for,
 )
 
+from .approvals import register as register_approvals
 from .identity import LocalIdentity, Supabase, email_address
 from .store import Database, create_company, event, invite, new_id, now
 from .work import work_board
@@ -109,6 +110,7 @@ def create_app(db, identity, origin, secret, *, local=False):
     # Company templates, including .jinja partials, always render HTML.
     app.jinja_env.autoescape = True
     app.register_blueprint(work_board(db, membership))
+    register_approvals(app, db, membership)
 
     @app.get("/health")
     def health():

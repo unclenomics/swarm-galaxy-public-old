@@ -29,6 +29,7 @@
     <nav aria-label="Workspace sections">
       <a href="/">Company switcher</a>
       <a href="#files">Files</a>
+      <a href="{{ url_for('approvals', company=company) }}">Approvals</a>
       {% if member.role == 'owner' %}<a href="#invitations">Invitations</a>{% endif %}
       <a href="{{ url_for('work.projects', company=company) }}">Work board</a>
       <a href="#activity">Activity</a>
