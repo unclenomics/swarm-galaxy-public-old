@@ -14,6 +14,7 @@ from flask import (
     Flask, abort, redirect, render_template, request, send_file, session, url_for,
 )
 
+from .fleet import register as register_fleet
 from .identity import LocalIdentity, Supabase, email_address
 from .store import Database, create_company, event, invite, new_id, now
 
@@ -104,6 +105,8 @@ def create_app(db, identity, origin, secret, *, local=False):
         if member is None:
             abort(404)
         return user, member
+
+    register_fleet(app, db, membership)
 
     @app.get("/health")
     def health():

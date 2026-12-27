@@ -1,0 +1,193 @@
+{% set home = url_for('fleet', company=company) %}
+{% set owner = member.role == 'owner' %}
+{% set operator = member.role != 'viewer' %}
+{% macro hardware(kind) %}
+<svg class="hardware" width="40" height="40" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+  {% if kind == 'Desktop' %}
+  <rect x="3" y="5" width="26" height="17" rx="2"/><path d="M16 23v4m-6 0h12M3 18h26"/>
+  {% elif kind == 'Laptop' %}
+  <rect x="5" y="6" width="22" height="16" rx="2"/><path d="M5 22l-3 4h28l-3-4M14 23h4"/>
+  {% elif kind == 'Handheld' %}
+  <rect x="2" y="8" width="28" height="16" rx="4"/><path d="M9 8v16M23 8v16M4 16h3m-1.5-1.5v3M26 17h.1m1-3h.1"/>
+  {% else %}
+  <rect x="7" y="3" width="18" height="26" rx="3"/><path d="M11 8h10M11 12h10M11 16h6"/><circle cx="18" cy="23" r="2"/>
+  {% endif %}
+</svg>
+{% endmacro %}
+{% macro change(m, field, title, slot=none, style='') %}
+{% if owner %}
+<form method="post" action="{{ home }}" class="switch">
+  {{ token() }}<input type="hidden" name="action" value="switch">
+  <input type="hidden" name="id" value="{{ m.id }}">
+  <input type="hidden" name="revision" value="{{ m.revision }}">
+  <input type="hidden" name="field" value="{{ field }}">
+  {% if slot %}<input type="hidden" name="slot" value="{{ slot }}">{% endif %}
+  <button class="{{ style }}" aria-label="{% if slot %}Turn {{ 'on' if slot in m.off else 'off' }} slot {{ slot }} on {{ m.name }} · {{ title }}{% else %}{{ title }} · {{ m.name }}{% endif %}">{{ title }}</button>
+</form>
+{% elif slot %}<span class="slot {{ style }}">{{ title }}</span>{% endif %}
+{% endmacro %}
+{% macro needs(job) %}
+<p class="needs">{{ job.ram }} GB RAM · {{ job.disk }} GB disk{% if job.camera %} · Camera{% endif %}
+  {% for value in (job.pool, job.os, job.folder, job.capabilities|join(', '), job.tools|join(', ')) if value %} · {{ value }}{% endfor %}
+</p>
+{% endmacro %}
+<div class="fleet-context">
+  <div><a href="{{ url_for('workspace', company=company) }}">← {{ member.name }}</a> <span> / </span> {{ member.role|capitalize }}</div>
+  <strong>Simulation · No real devices</strong>
+</div>
+{% if editor %}
+  {% include 'fleet_editor.html' %}
+{% else %}
+<div class="fleet-title">
+  <h1>Fleet</h1>
+  <div class="counters" aria-label="Fleet summary">
+    <span><b>{{ machines|length }}</b> machine{{ 's' if machines|length != 1 }}</span>
+    <span><b>{{ ready }}</b> ready slot{{ 's' if ready != 1 }}</span>
+    <span><b>{{ active|length }}</b> leased</span>
+    <span{% if waiting %} class="amber"{% endif %}><b>{{ waiting|length }}</b> queued</span>
+  </div>
+  <div class="actions">
+    {% if owner %}<a class="button" href="{{ home }}?new=machine">Add machine</a>{% endif %}
+    {% if operator %}<a class="button primary" href="{{ home }}?new=work">Test placement</a>{% endif %}
+  </div>
+</div>
+{% for message in get_flashed_messages(category_filter=[company]) %}
+<div class="feedback" role="status">{{ message }}</div>
+{% endfor %}
+{% if due %}
+<div class="notice" role="alert">Recovery due for {{ due }} expired lease{{ 's' if due != 1 }}. Slots stay held until the next check or change.</div>
+{% endif %}
+<div class="fleet-grid">
+  <section aria-labelledby="machines">
+    <div class="section-title">
+      <h2 id="machines">Machines</h2>
+      <span>{{ 'Turn off a slot to let current work finish.' if owner else 'Only owners can edit inventory.' }}</span>
+    </div>
+    {% for m in machines %}
+    <article class="machine panel" aria-labelledby="m-{{ m.id }}">
+      <div class="machine-head">
+        {{ hardware(m.kind) }}
+        <div class="identity">
+          <h3 id="m-{{ m.id }}">{{ m.name }}</h3>
+          <p>{{ m.os }} · {{ m.pools|join(' / ') }}</p>
+        </div>
+        <strong class="condition {{ 'held' if m.reason else 'available' }}">{{ m.reason or 'Ready' }}</strong>
+        {% if owner %}<a class="edit" href="{{ home }}?edit={{ m.id }}" aria-label="Edit {{ m.name }}">Edit</a>{% endif %}
+      </div>
+      <div class="metrics">
+        {% for field, label in [('ram', 'RAM'), ('disk', 'Disk')] %}
+          {% set used = m[field] - m.remaining[field] %}
+          <div class="metric">
+            <span>{{ label }} <b{% if used > m[field] %} class="amber"{% endif %}>{{ used }} / {{ m[field] }} GB</b></span>
+            <meter min="0" max="{{ m[field] }}" value="{{ [used, m[field]]|min }}" aria-label="{{ label }} used" aria-valuetext="{{ used }} of {{ m[field] }} GB"></meter>
+          </div>
+        {% endfor %}
+        <span class="access">Camera <b>{{ 'in use' if m.recording else 'allowed' if m.camera else 'off' }}</b></span>
+      </div>
+      <div class="controls">
+        <div class="slots" aria-label="Slots on {{ m.name }}">
+          {% for n in range(1, m.slots + 1) %}
+            {% set state = ('Draining' if n in m.occupied else 'Off') if n in m.off else
+                            'Leased' if n in m.occupied else 'Spare' if n in m.held else 'Idle' if m.reason else 'Ready' %}
+            {{ change(m, 'slot', n|string ~ ' · ' ~ state, n, 'slot ' ~ state|lower) }}
+          {% endfor %}
+        </div>
+        {% if owner %}
+        <div class="quick">
+          {{ change(m, 'online', 'Disconnect' if m.online else 'Reconnect') }}
+          {{ change(m, 'low_memory', 'Restore RAM' if m.low_memory else 'Simulate low RAM') }}
+        </div>
+        {% endif %}
+      </div>
+      <details class="details">
+        <summary>Tools &amp; folders <span>{{ m.capabilities|join(' · ') }}</span></summary>
+        <dl>
+          {% for title, items in [('Capabilities',m.capabilities), ('Installed tools',m.tools), ('Warm folders',m.folders)] %}
+            <dt>{{ title }}</dt><dd>{{ items|join(', ') or 'None' }}</dd>
+          {% endfor %}
+          <dt>Work limits</dt><dd>{{ m.spare }} spare · {{ 'Reserved for a person' if m.reserved else 'Shared' }}</dd>
+        </dl>
+        {{ change(m, 'reserved', 'Release reservation' if m.reserved else 'Reserve for a person') }}
+      </details>
+    </article>
+    {% else %}
+    <div class="panel no-machines">
+      {{ hardware('Desktop') }}
+      <h3>Set up your first machine</h3>
+      <p>Model a machine’s limits before pairing any equipment. This inventory only simulates placement.</p>
+      {% if owner and local %}
+        <form method="post" action="{{ home }}">
+          {{ token() }}<button class="primary" name="action" value="demo">Load test fleet</button>
+          <p>Try four example machines with one active lease.</p>
+        </form>
+      {% elif not owner %}<p>Ask a company owner to add machines.</p>{% endif %}
+    </div>
+    {% endfor %}
+  </section>
+  <div class="dispatch">
+    <section aria-labelledby="leases">
+      <div class="section-title">
+        <h2 id="leases">Leases</h2>
+        {% if operator %}
+        <form method="post" action="{{ home }}">{{ token() }}
+          <button name="action" value="check">{{ 'Recover expired' if due else 'Check leases' }}</button>
+        </form>
+        {% endif %}
+      </div>
+      <div class="panel ledger">
+      {% for job in active %}
+        <article aria-label="{{ job.name }}">
+          <div class="line"><h3>{{ job.name }}</h3><span class="{{ 'amber' if job.due else 'running' }}">{{ 'Expired' if job.due else 'Running' }}</span></div>
+          <div class="placement"><strong class="location">{{ job.on }} · Slot {{ job.slot }}</strong>
+            <span>{{ job.placement }}</span></div>
+          {{ needs(job) }}
+          <p>{{ 'Expired' if job.due else 'Expires' }} {{ utc(job.expires) }}</p>
+          {% if operator and not job.due %}
+          <form method="post" action="{{ home }}" class="job-actions">
+            {{ token() }}<input type="hidden" name="token" value="{{ job.token }}">
+            <input type="hidden" name="expires" value="{{ job.expires }}">
+            <button name="action" value="finish">Finish</button>
+            <button name="action" value="extend">Extend {{ minutes }} min</button>
+            {% if local %}<button name="action" value="expire" class="simulate">Simulate expiry</button>{% endif %}
+          </form>
+          {% endif %}
+        </article>
+      {% else %}<p>No active leases. Test a placement to reserve a slot.</p>{% endfor %}
+      </div>
+    </section>
+    <section aria-labelledby="queue">
+      <div class="section-title"><h2 id="queue">Queue</h2><span>Oldest eligible first</span></div>
+      <div class="panel ledger{% if waiting %} waiting{% endif %}">
+      {% for job in waiting %}
+        <article aria-label="{{ job.name }}">
+          <div class="line"><h3>{{ job.name }}</h3><span class="amber">Waiting</span></div>
+          {{ needs(job) }}
+          <dl>
+            {% for name, reason in job.reasons %}
+            <dt>{{ name }}</dt><dd>{{ reason }}</dd>
+            {% else %}<dd>Add a machine to place this request.</dd>{% endfor %}
+          </dl>
+          {% if operator %}
+          <form method="post" action="{{ home }}">{{ token() }}<input type="hidden" name="id" value="{{ job.id }}">
+            <button name="action" value="cancel">Cancel request</button>
+          </form>
+          {% endif %}
+        </article>
+      {% else %}<p>No work waiting.</p>{% endfor %}
+      </div>
+    </section>
+    <section aria-labelledby="history">
+      <div class="section-title"><h2 id="history">Lease history</h2></div>
+      <div class="panel ledger">
+      {% for item in history %}
+        <article>
+          <div class="line"><h3>{{ item.name }}</h3><span class="{{ 'amber' if item.outcome == 'expired' else 'running' }}">{{ 'Expired · recovered' if item.outcome == 'expired' else 'Finished' }}</span></div>
+          <p>{{ item.machine }} · Slot {{ item.slot }} · {{ utc(item.ended) }}</p>
+        </article>
+      {% else %}<p>Finished and recovered leases will appear here.</p>{% endfor %}
+      </div>
+    </section>
+    <p class="explain">Leases last {{ minutes }} minutes. Each change or lease check returns expired work to the queue and retries placement. Turning off a slot lets its current work finish.</p>
+  </div>
+</div>
+{% endif %}

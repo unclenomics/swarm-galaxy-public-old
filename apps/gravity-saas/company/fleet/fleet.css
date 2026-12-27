@@ -1,0 +1,165 @@
+.fleet {
+  --amber: #ffd693;
+  --blue: #a5d6ff;
+  --ring: #455b53;
+  background: radial-gradient(ellipse at 75% 0, #203b32, transparent 48%), var(--canvas);
+}
+.fleet .mast { padding-block: .55rem; }
+.fleet .mast .sign-out { margin-left: auto; }
+.fleet main {
+  max-width: 1500px;
+  padding: .95rem clamp(1rem, 4vw, 3.5rem) 2rem;
+  font-size: .9375rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.fleet :is(h1,h2,h3,p,form,dl,dd,fieldset) { margin: 0; }
+.fleet h1 { font-size: clamp(2.6rem, 3.5vw, 3.25rem); }
+.fleet h2 { font-size: 1.26rem; font-weight: 600; }
+.fleet h3 { font-size: 1.09rem; font-weight: 640; }
+.fleet a { text-underline-offset: .25em; }
+.fleet main a:hover { color: var(--accent); }
+.fleet :is(.button,button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: inherit;
+  font-weight: 550;
+  background: #1c302a;
+  color: var(--ink);
+  border: 1px solid var(--ring);
+  padding: .55rem .95rem;
+  border-radius: .5rem;
+  text-decoration: none;
+  min-height: 42px;
+}
+.fleet .button.primary, .fleet button.primary { background: var(--accent); color: #142115; font-weight: 650; }
+.fleet main :is(.button,button):hover { border-color: var(--accent); }
+.fleet main .primary:hover { background: #cdf9bd; color: #142115; }
+.fleet-context, .fleet-title, .actions, .section-title, .machine-head, .metrics,
+.controls, .slots, .quick, .line, .fleet .job-actions, .save-row, .counters, .presets {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  flex-wrap: wrap;
+}
+.fleet-context, .section-title, .line, .controls { justify-content: space-between; }
+.fleet-context { font-size: .9rem; color: var(--muted); }
+.fleet-context a { text-decoration: none; color: var(--ink); }
+.fleet-context span { margin: 0 .35rem; color: #738a80; }
+.fleet-context strong { color: var(--amber); font: 550 .82rem/1.4 Consolas, monospace; }
+.fleet-title { margin: .4rem 0 .85rem; gap: 1rem 2rem; }
+.fleet-title .actions { margin-left: auto; }
+.counters { gap: .4rem 1.25rem; color: var(--muted); }
+.counters b { color: var(--ink); font-size: 1.25rem; font-weight: 620; margin-right: .12em; }
+.fleet .amber, .amber b { color: var(--amber); }
+.feedback {
+  background: #213829;
+  color: #d3f6cc;
+  padding: .42rem 1rem;
+  border-radius: .42rem;
+  border-left: 3px solid var(--accent);
+  margin-bottom: .5rem;
+}
+.fleet-grid { display: grid; grid-template-columns: minmax(0,1.48fr) minmax(23rem,1fr); gap: clamp(1rem,2.25vw,2.2rem); }
+.fleet-grid section, .dispatch, .identity, .editor > * { min-width: 0; }
+.section-title { min-height: 36px; margin: 0 0 .5rem; }
+.section-title span, .machine p, .details, .ledger p, .fleet .explain { color: var(--muted); font-size: .88rem; }
+.fleet .panel { padding: .8rem 1.15rem; border-radius: .8rem; }
+.machine + .machine { margin-top: .58rem; }
+.machine-head { gap: .45rem .9rem; }
+.identity { flex: 1 1 10rem; }
+.hardware { color: var(--accent); flex: none; background: #263c31; padding: 6px; border-radius: 9px; }
+.condition, .line span { font-size: .84rem; font-weight: 600; }
+.condition::before, .line span::before {
+  content: ""; display: inline-block; width: .5em; height: .5em;
+  border-radius: 50%; margin-right: .45em; background: currentColor; vertical-align: .12em;
+}
+.available, .running { color: var(--accent); }
+.held { color: var(--amber); }
+.edit { padding: .35rem .4rem; color: var(--ink); }
+.metrics { gap: .5rem 1.35rem; margin: .48rem 0 .55rem; }
+.metric, .access { font-size: .84rem; color: var(--muted); }
+.metric { flex: 1 1 9rem; }
+.metric span { display: flex; justify-content: space-between; }
+.metrics b { color: var(--ink); font-weight: 520; }
+.metric meter { display: block; width: 100%; height: .33rem; margin-top: .2rem; background: #364942; border: 0; border-radius: 6px; }
+.metric meter::-webkit-meter-bar { background: #364942; border: 0; height: .33rem; }
+.metric meter::-webkit-meter-optimum-value { background: #93cfab; border-radius: 6px; }
+.metric meter::-moz-meter-bar { background: #93cfab; border-radius: 6px; }
+.fleet .switch, .fleet .section-title form, .fleet .ledger form { display: flex; flex-wrap: wrap; margin: 0; }
+.fleet .switch button, .slot, .fleet .dispatch button {
+  font-size: .86rem;
+  min-height: 34px;
+  padding: .35rem .68rem;
+  background: #1b2b26;
+  border: 1px solid var(--ring);
+  border-radius: .42rem;
+}
+.slots, .quick, .fleet .job-actions { gap: .45rem; }
+.slot { display: inline-flex; align-items: center; }
+.fleet .slot.leased { color: var(--blue); background: #203540; border-color: #426577; }
+.fleet .slot.ready { color: var(--accent); background: #21372b; border-color: #42634c; }
+.fleet .slot:is(.off,.draining), .fleet .simulate { color: var(--amber); border-color: #7c6541; }
+.fleet .slot:is(.idle,.spare) { border-style: dashed; color: #c2cdc7; }
+.details { margin-top: .36rem; }
+.details summary { cursor: pointer; width: fit-content; }
+.details summary span { margin-left: .7rem; color: #cbdbd2; }
+.fleet dl { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: .32rem .75rem; margin: .75rem 0; font-size: .9rem; }
+.fleet dt { color: var(--muted); }
+.fleet dd { color: var(--ink); }
+.dispatch section + section, .fleet .explain { margin-top: .8rem; }
+.ledger article + article { border-top: 1px solid var(--line); margin-top: .8rem; padding-top: .8rem; }
+.ledger article p { margin-top: .3rem; }
+.placement { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .8rem; margin-top: .35rem; }
+.placement span { color: var(--muted); font-size: .85rem; }
+.location { color: var(--blue); font-weight: 540; }
+.fleet .ledger .job-actions { margin-top: .65rem; }
+.fleet .waiting { border-color: #816e4c; background: #282b23; }
+.no-machines { display: grid; gap: .65rem; justify-items: start; }
+.no-machines form { margin-top: .8rem; }
+.editor-title { margin: 1.4rem 0; }
+.editor-title h1 { margin: .6rem 0; }
+.fleet .editor, .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; }
+.fleet .editor, .editor-title, .fleet .presets { max-width: 68rem; margin-inline: auto; }
+.fleet .editor fieldset { display: grid; align-content: start; gap: .86rem; padding: clamp(1rem,2vw,1.7rem); }
+.editor p, .presets p, .toggle small { display: block; color: var(--muted); font-size: .88rem; font-weight: 400; }
+.editor label, .presets label { font: 550 .93rem/1.4 "Segoe UI",sans-serif; letter-spacing: normal; color: var(--ink); }
+.field { min-width: 0; }
+.field input, .field select, .presets select { margin-top: .35rem; }
+.fleet .field input::placeholder { color: #92a69d; font-weight: 400; }
+.toggle { display: flex; align-items: start; gap: .8rem; cursor: pointer; }
+.fleet .toggle input[type=checkbox] { width: 1.25rem; height: 1.25rem; min-height: 0; margin: .08rem 0; flex: none; accent-color: var(--accent); }
+.save-row { grid-column: 1/-1; justify-content: end; }
+.fleet .presets { margin-bottom: 1rem; align-items: end; }
+.presets label { max-width: 100%; }
+@media(max-width: 1060px) {
+  .fleet-grid { grid-template-columns: minmax(0,1.35fr) minmax(19rem,1fr); }
+  .fleet main { padding-inline: 1.3rem; }
+  .fleet-title { column-gap: 1rem; }
+  .counters { column-gap: .7rem; }
+}
+@media(max-width: 860px) {
+  .fleet-grid, .fleet .editor { grid-template-columns: 1fr; }
+  .fleet-title .actions { margin-left: 0; }
+  .fleet-title { justify-content: space-between; }
+  .fleet main { padding-inline: 1rem; }
+  .fleet .panel { padding: .95rem; }
+  .fleet .switch button, .fleet .dispatch button { min-height: 42px; }
+}
+@media(max-width: 540px) {
+  .fleet .mast { padding: .55rem 1rem; gap: .6rem; }
+  .fleet .brand { font-size: 1.05rem; gap: .4rem; }
+  .fleet .badge { display: none; }
+  .fleet .pair { grid-template-columns: 1fr; gap: .8rem; }
+  .counters { width: 100%; justify-content: space-between; font-size: .8rem; }
+  .counters b { display: block; }
+  .machine-head { column-gap: .55rem; }
+  .machine-head .condition { order: 1; width: 100%; }
+  .fleet .metrics { gap: .55rem; }
+  .metric { flex-basis: 8rem; }
+  .section-title { gap: .25rem; }
+  .fleet-title .actions { width: 100%; }
+  .fleet-title .button { flex: auto; padding-inline: .45rem; }
+}

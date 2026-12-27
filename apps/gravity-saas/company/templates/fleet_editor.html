@@ -1,0 +1,101 @@
+{% set machine = editor == "machine" %}
+{% macro field(name, title, hint="", required=false, minimum=none, maximum=1000000, choices=none) %}
+<label class="field">
+  {{ title }}
+  <input name="{{ name }}" value="{{ data.get(name, '') }}" {% if required %}required{% endif %}
+    {% if minimum is not none %}type="number" min="{{ minimum }}" max="{{ maximum }}" step="1"
+    {% else %}maxlength="{{ 1182 if name in ('pools','tools','capabilities','folders') else 72 }}"{% endif %}
+    {% if choices %}list="options-{{ name }}"{% endif %}
+    {% if hint %}placeholder="{{ hint }}"{% endif %}>
+</label>
+{% if choices %}
+<datalist id="options-{{ name }}">
+  {% for value in choices|unique %}<option value="{{ value }}"></option>{% endfor %}
+</datalist>
+{% endif %}
+{% endmacro %}
+{% macro toggle(name, title, detail) %}
+<label class="toggle">
+  <input name="{{ name }}" type="checkbox" value="yes" {% if data.get(name) in (true, 'yes') %}checked{% endif %}>
+  <span>{{ title }}<small>{{ detail }}</small></span>
+</label>
+{% endmacro %}
+{% if editor == 'error' %}
+<h1>Fleet changed</h1><a class="button" href="{{ home }}">Return to Fleet</a>
+{% else %}
+<div class="editor-title">
+  <a href="{{ home }}">← Fleet</a>
+  <h1>{{ ('Edit machine' if data.get('revision')|int else 'Add machine') if machine else 'Test placement' }}</h1>
+  <p>{{ 'Set limits for new work. Running leases stay in place.' if machine else 'One request holds one slot. Leave optional requirements blank to match any machine.' }}</p>
+</div>
+{% if options %}
+<form method="get" action="{{ home }}" class="presets">
+  <input type="hidden" name="new" value="machine">
+  <label>Start from product setup
+    <select name="source">
+      {% for option in options %}<option value="{{ option.source }}" {% if data.source == option.source %}selected{% endif %}>{{ option.product }} · {{ option.name }}</option>{% endfor %}
+    </select>
+  </label>
+  <button>Use product settings</button>
+  <p>Copy pool names, the largest pool’s slot count and bound folder aliases into a new draft. Review them before saving.</p>
+</form>
+{% endif %}
+<form method="post" action="{{ home }}" class="editor">
+  {{ token() }}<input type="hidden" name="id" value="{{ data.id }}">
+  {% if machine %}<input type="hidden" name="revision" value="{{ data.revision }}">{% endif %}
+  <fieldset class="panel">
+    <legend class="sr-only">{{ 'Machine profile' if machine else 'Work requirements' }}</legend>
+    <h2>{{ 'Machine profile' if machine else 'Work requirements' }}</h2>
+    {{ field('name', 'Machine name' if machine else 'Work name', 'Display name', true) }}
+    {% if machine %}
+      <div class="pair">
+        <label class="field">Machine type
+          <select name="kind">{% for kind in kinds %}<option {% if data.kind == kind %}selected{% endif %}>{{ kind }}</option>{% endfor %}</select>
+        </label>
+        {{ field('os', 'Operating system', 'OS or version', true) }}
+      </div>
+      {{ field('pools', 'Worker pools', 'At least one pool', true) }}
+    {% else %}
+      <div class="pair">
+        {{ field('os', 'Operating system', 'Any', choices=machines|map(attribute='os')) }}
+        {{ field('pool', 'Worker pool', 'Any', choices=machines|map(attribute='pools')|sum(start=[])) }}
+      </div>
+    {% endif %}
+    {{ field('capabilities', 'Capabilities', 'Video, Audio') }}
+    {{ field('tools', 'Installed tools' if machine else 'Required tools', 'Tool names') }}
+    {% if machine %}
+      {{ field('folders', 'Warm folders', 'Folder aliases only') }}
+    {% else %}
+      {{ field('folder', 'Required warm folder', 'Any alias', choices=machines|map(attribute='folders')|sum(start=[])) }}
+    {% endif %}
+    <p>Separate lists with commas. Use folder aliases to keep private paths out of Fleet.</p>
+  </fieldset>
+  <fieldset class="panel">
+    <legend class="sr-only">Resources and access</legend>
+    <h2>{{ 'Work limits' if machine else 'Resources' }}</h2>
+    {% if machine %}
+    <div class="pair">
+      {{ field('slots', 'Total slots', required=true, minimum=1, maximum=64) }}
+      {{ field('spare', 'Keep idle', required=true, minimum=0, maximum=64) }}
+    </div>
+    <p>Spare slots stay free even when other slots are off.</p>
+    {% endif %}
+    <div class="pair">
+      {{ field('ram', 'RAM limit (GB)' if machine else 'RAM (GB)', required=true, minimum=1) }}
+      {{ field('disk', 'Disk limit (GB)' if machine else 'Disk (GB)', required=true, minimum=1) }}
+    </div>
+    <h2>{{ 'Availability & access' if machine else 'Access' }}</h2>
+    {% if machine %}
+      {{ toggle('online', 'Connected', 'Accept placement when resources allow.') }}
+      {{ toggle('reserved', 'Reserve for a person', 'Keep this machine free of new work.') }}
+      {{ toggle('low_memory', 'Simulate low memory', 'Pause new work until memory recovers.') }}
+    {% endif %}
+    {{ toggle('camera', 'Allow camera use' if machine else 'Require a camera', 'Only one recorder can lease a machine’s camera at a time.') }}
+    {% if not machine %}<p>Placement favors machines with more ready slots, then more free RAM and disk. Unmatched work waits with an explanation.</p>{% endif %}
+  </fieldset>
+  <div class="save-row">
+    <a class="button" href="{{ home }}">Cancel</a>
+    <button class="primary" name="action" value="{{ 'save' if machine else 'submit' }}">{{ 'Save machine' if machine else 'Place request' }}</button>
+  </div>
+</form>
+{% endif %}

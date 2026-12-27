@@ -3,11 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{ member.name if member else 'Company workspaces' }} · Gravity Engine</title>
+  <title>{% if view == 'fleet' %}Fleet · {% endif %}{{ member.name if member else 'Company workspaces' }} · Gravity Engine</title>
   <link rel="stylesheet" href="/theme.css">
   <link rel="stylesheet" href="/company.css">
+  {% if view == 'fleet' %}<link rel="stylesheet" href="{{ url_for('fleet_style') }}">{% endif %}
 </head>
-<body>
+<body{% if view == 'fleet' %} class="fleet"{% endif %}>
 <a class="skip" href="#main">Skip to content</a>
 <header class="mast">
   <a class="brand" href="/"><span class="mark" aria-hidden="true">✦</span> Gravity Engine</a>
@@ -26,6 +27,7 @@
     <span class="eyeline">{{ member.role | capitalize }}</span>
     <nav aria-label="Workspace sections">
       <a href="/">Company switcher</a>
+      <a href="{{ url_for('fleet', company=company) }}">Fleet</a>
       <a href="#files">Files</a>
       {% if member.role == 'owner' %}<a href="#invitations">Invitations</a>{% endif %}
       <a href="#activity">Activity</a>
@@ -34,7 +36,9 @@
 {% endif %}
 <main id="main" tabindex="-1">
 {% if error %}<div class="notice" role="alert">{{ error }}</div>{% endif %}
-{% if view == 'signin' %}
+{% if view == 'fleet' %}
+  {% include 'fleet.html' %}
+{% elif view == 'signin' %}
   <div class="page-heading"><h1>Company workspaces</h1><p>Sign in with the email address your company invited.</p></div>
   <form method="post" action="/sign-in" class="panel form">
     {{ token() }}
