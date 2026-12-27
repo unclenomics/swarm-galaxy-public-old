@@ -34,21 +34,19 @@ import {
   SquareIcon,
   TerminalIcon,
   Volume2Icon,
-  ZapIcon,
 } from "lucide-react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 
 import { observeResize } from "../../lib/observeResize";
-import { cn, newMessageId, newThreadId } from "../../lib/utils";
+import { newMessageId, newThreadId } from "../../lib/utils";
 import { useAssistantMessageText, useThreadVisibleTurnItems } from "../../state/entities";
 import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import { startComposerTurn, threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
 import { GalaxyVoiceInput } from "./GalaxyVoiceInput";
-import { buildGalaxyThemeStyle, useGalaxyTheme } from "./galaxyTheme";
+import { GalaxyChatOptions } from "./GalaxyChatOptions";
 
 const ACTIVE_TURN_STATUSES = new Set(["preparing", "queued", "starting", "running"]);
 const EMPTY_PROVIDERS_ATOM = Atom.make<ReadonlyArray<ServerProvider>>(Object.freeze([])).pipe(
@@ -68,6 +66,7 @@ export interface AvailableModelEntry {
   readonly providerLabel: string;
   readonly slug: string;
   readonly name: string;
+  readonly fullName?: string;
   readonly capabilities: ModelCapabilities | null;
 }
 
@@ -136,6 +135,7 @@ export function buildAvailableModelEntries(
         providerLabel,
         slug: model.slug,
         name: model.shortName?.trim() || model.name,
+        fullName: model.name,
         capabilities: model.capabilities,
       });
     }
@@ -267,26 +267,12 @@ export function extractLatestAssistantText(
   return null;
 }
 
-const GE_SELECT_TRIGGER_STYLE = {
-  backgroundColor: "var(--bg-well, var(--background))",
-  borderColor: "var(--line-default, var(--border))",
-  borderRadius: "2px",
-  color: "var(--ink-primary, var(--foreground))",
-  fontFamily: "var(--ge-font-mono, var(--font-mono, monospace))",
-  fontSize: "11px",
-} as const;
-
 const GE_LED_GOOD_STYLE = {
   boxShadow: "0 0 6px var(--good-65)",
 } as const;
 
 const GE_BEVEL_STYLE = {
   boxShadow: "inset 0 1px 0 color-mix(in srgb, var(--ink-primary) 7%, transparent)",
-} as const;
-
-const GE_FAST_ACTIVE_STYLE = {
-  boxShadow:
-    "inset 0 1px 0 color-mix(in srgb, var(--accent-65) 28%, transparent), 0 0 8px color-mix(in srgb, var(--accent-65) 25%, transparent)",
 } as const;
 
 function AssistantMessageRow({
@@ -472,15 +458,6 @@ export function GalaxyChatView({
   onSpeakMessage,
 }: GalaxyChatViewProps) {
   const gt = useGT();
-  const theme = useGalaxyTheme();
-  const selectPopupStyle = {
-    ...buildGalaxyThemeStyle(theme),
-    backgroundColor: theme.colors.hull,
-    border: `1px solid ${theme.colors.steel}`,
-    borderRadius: "2px",
-    color: theme.colors.bone,
-    fontFamily: "var(--ge-font-ui, inherit)",
-  };
   const activeEnvironmentId = thread?.environmentId ?? environmentId;
   const threadRef = thread ? scopeThreadRef(thread.environmentId, thread.id) : null;
   const turnItems = useThreadVisibleTurnItems(threadRef);
@@ -749,13 +726,6 @@ export function GalaxyChatView({
     }
   };
 
-  const selectedModelKey = effectiveSelection
-    ? modelEntryKey(effectiveSelection.instanceId, effectiveSelection.model)
-    : "";
-  const selectedModelDisplay = selectedModelEntry
-    ? `${selectedModelEntry.providerLabel} · ${selectedModelEntry.name}`
-    : (effectiveSelection?.model ?? gt`Select model`);
-
   return (
     <div
       className="flex min-h-0 flex-1 flex-col bg-(--bg-well) font-(family-name:--ge-font-ui) text-(--ink-primary)"
@@ -845,122 +815,14 @@ export function GalaxyChatView({
         data-galaxy-chat-composer=""
         className="flex shrink-0 flex-col gap-1.5 border-t border-(--line-strong) bg-(--bg-deck) p-2"
       >
-        {/* Model & Speed controls */}
-        <div data-galaxy-chat-options="" className="flex flex-wrap items-center gap-1.5">
-          {availableModels.length > 0 ? (
-            <Select value={selectedModelKey} onValueChange={handleModelChange}>
-              <SelectTrigger
-                size="sm"
-                className="h-7 min-w-0 flex-1"
-                style={GE_SELECT_TRIGGER_STYLE}
-                aria-label={gt`Model`}
-                data-galaxy-model-select=""
-              >
-                <SelectValue>{selectedModelDisplay}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup style={selectPopupStyle}>
-                {availableModels.map((entry) => (
-                  <SelectItem key={entry.key} value={entry.key}>
-                    {entry.providerLabel} · {entry.name}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          ) : (
-            <span className="flex-1 truncate font-(family-name:--ge-font-mono) text-2xs text-(--ink-muted)">
-              {selectedModelDisplay}
-            </span>
-          )}
-
-          {speedControls.reasoning ? (
-            <Select
-              value={speedControls.reasoning.currentValue ?? ""}
-              onValueChange={(value) => {
-                if (value !== null && speedControls.reasoning) {
-                  handleOptionChange(speedControls.reasoning.descriptorId, value);
-                }
-              }}
-            >
-              <SelectTrigger
-                size="sm"
-                className="h-7 w-auto max-w-28 shrink-0"
-                style={GE_SELECT_TRIGGER_STYLE}
-                aria-label={speedControls.reasoning.label}
-                data-galaxy-speed-reasoning=""
-              >
-                <SelectValue>
-                  {speedControls.reasoning.choices.find(
-                    (choice) => choice.id === speedControls.reasoning?.currentValue,
-                  )?.label ?? speedControls.reasoning.label}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup style={selectPopupStyle}>
-                {speedControls.reasoning.choices.map((choice) => (
-                  <SelectItem key={choice.id} value={choice.id}>
-                    {choice.label}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          ) : null}
-
-          {speedControls.serviceTier ? (
-            <Select
-              value={speedControls.serviceTier.currentValue ?? ""}
-              onValueChange={(value) => {
-                if (value !== null && speedControls.serviceTier) {
-                  handleOptionChange(speedControls.serviceTier.descriptorId, value);
-                }
-              }}
-            >
-              <SelectTrigger
-                size="sm"
-                className="h-7 w-auto max-w-24 shrink-0"
-                style={GE_SELECT_TRIGGER_STYLE}
-                aria-label={speedControls.serviceTier.label}
-                data-galaxy-speed-tier=""
-              >
-                <SelectValue>
-                  {speedControls.serviceTier.choices.find(
-                    (choice) => choice.id === speedControls.serviceTier?.currentValue,
-                  )?.label ?? speedControls.serviceTier.label}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup style={selectPopupStyle}>
-                {speedControls.serviceTier.choices.map((choice) => (
-                  <SelectItem key={choice.id} value={choice.id}>
-                    {choice.label}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          ) : null}
-
-          {speedControls.fastMode ? (
-            <button
-              type="button"
-              aria-pressed={speedControls.fastMode.checked}
-              aria-label={speedControls.fastMode.label}
-              onClick={() =>
-                handleOptionChange(
-                  speedControls.fastMode!.descriptorId,
-                  !speedControls.fastMode!.checked,
-                )
-              }
-              data-galaxy-speed-fast=""
-              style={speedControls.fastMode.checked ? GE_FAST_ACTIVE_STYLE : GE_BEVEL_STYLE}
-              className={cn(
-                "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-xs border px-2 font-(family-name:--ge-font-mono) text-3xs font-bold tracking-wider uppercase transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-(--accent-65)",
-                speedControls.fastMode.checked
-                  ? "border-(--accent-65) bg-(--accent-20) text-(--accent-65)"
-                  : "border-(--line-default) bg-(--bg-surface) text-(--ink-muted) hover:border-(--line-strong) hover:bg-(--bg-surface-2) hover:text-(--ink-primary)",
-              )}
-            >
-              <ZapIcon className="size-3" />
-              <span>{gt`Fast`}</span>
-            </button>
-          ) : null}
-        </div>
+        <GalaxyChatOptions
+          models={availableModels}
+          model={selectedModelEntry}
+          missingModel={effectiveSelection?.model}
+          controls={speedControls}
+          onModelChange={handleModelChange}
+          onOptionChange={handleOptionChange}
+        />
 
         {/* Message input + Voice + Send / Stop */}
         <div data-galaxy-chat-input="" className="flex items-end gap-1.5">

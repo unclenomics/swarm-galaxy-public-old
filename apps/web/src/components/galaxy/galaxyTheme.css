@@ -2,7 +2,8 @@
    Every color below derives from --th-* tokens set via buildGalaxyThemeStyle(theme).
    Zero hardcoded hex values outside fallback defaults on .ge-theme-root. */
 
-.ge-theme-root {
+.ge-theme-root,
+[data-galaxy-picker-menu] {
   /* Fallback theme defaults (Reactor) overridden by inline --th-* styles */
   --th-void: #07090d;
   --th-hull: #121722;
@@ -354,8 +355,93 @@
   gap: 0.5rem;
 }
 
-[data-galaxy-chat-fullscreen] [data-galaxy-model-select] {
-  flex-basis: 10rem;
+[data-galaxy-picker] {
+  --mark-ink: var(--brass);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  height: 2rem;
+  min-width: 3rem;
+  gap: 0.3125rem;
+  padding-inline: 0.4375rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ge-r-md);
+  color: var(--mark-ink);
+  background: linear-gradient(var(--bg-surface-2), var(--bg-surface));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--ink-primary) 7%, transparent);
+  cursor: pointer;
+}
+
+[data-galaxy-picker="model"] {
+  flex-shrink: 1;
+  max-width: 10.5rem;
+}
+
+[data-galaxy-picker="effort"] {
+  --mark-ink: var(--info-70);
+}
+
+[data-galaxy-picker="speed"] {
+  --mark-ink: var(--good-75);
+}
+
+[data-galaxy-picker]:is(:hover, [data-popup-open]):not([aria-disabled]) {
+  border-color: var(--mark-ink);
+  background: color-mix(in srgb, var(--mark-ink) 12%, var(--bg-surface));
+}
+
+[data-galaxy-picker]:focus-visible {
+  outline: 2px solid var(--ink-primary);
+  outline-offset: 1px;
+}
+
+[data-galaxy-picker][aria-disabled] {
+  border-style: dashed;
+  color: var(--ink-secondary);
+  cursor: not-allowed;
+}
+
+[data-galaxy-picker][aria-disabled] [data-galaxy-mark] {
+  opacity: 0.5;
+}
+
+[data-galaxy-mark] {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  width: 1.25rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-galaxy-mark] {
+    animation: ge-mark-pick 180ms ease-out;
+  }
+}
+
+@keyframes ge-mark-pick {
+  0% {
+    transform: scale(0.82);
+  }
+  55% {
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+[data-galaxy-picker-menu] {
+  max-width: min(23rem, calc(100vw - 2rem));
+  background: var(--bg-surface);
+  border: 1px solid var(--line-strong);
+}
+
+[data-galaxy-picker-menu] [role^="menuitem"][data-highlighted] {
+  outline: 1px solid var(--brass);
+  outline-offset: -1px;
 }
 
 [data-galaxy-chat-fullscreen] [data-galaxy-chat-input] textarea {
