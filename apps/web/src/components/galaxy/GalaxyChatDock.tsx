@@ -32,6 +32,7 @@ import { useProjects, useVisibleThreadShells } from "../../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { useUiStateStore } from "../../uiStateStore";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { GalaxyPairButton } from "./GalaxyPairing";
 import { GalaxyChatView } from "./GalaxyChatView";
 import {
   deriveThreadStatusKind,
@@ -621,6 +622,7 @@ export function GalaxyChatDock({
     onLatestAssistantText?.(text, selectedKey);
   };
 
+  const pairSource = selected?.environmentId ?? defaultProject?.environmentId ?? fallbackEnvironmentId;
   const resolvedHeaderSlot =
     headerSlot !== undefined ? (
       headerSlot
@@ -757,6 +759,7 @@ export function GalaxyChatDock({
             </button>
           )}
 
+          {pairSource && <GalaxyPairButton key={pairSource} sourceId={pairSource} />}
           {(!standalone || !showThreads) && (
             <SharedTooltipTrigger
               side="bottom"

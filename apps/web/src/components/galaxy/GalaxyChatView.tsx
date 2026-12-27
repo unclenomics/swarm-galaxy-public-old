@@ -55,6 +55,14 @@ import { startComposerTurn, threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
+import { needsRecovery } from "./galaxyRequestPolicy";
+import {
+  FullChatLink,
+  GalaxyRequests,
+  GalaxyRequestNotice,
+  RequestHistory,
+  useGalaxyRequests,
+} from "./GalaxyRequests";
 import { GalaxyVoiceInput } from "./GalaxyVoiceInput";
 import { GalaxyChatOptions } from "./GalaxyChatOptions";
 
@@ -373,10 +381,12 @@ function SentScreenshots({
 function TurnItemRow({
   threadRef,
   projected,
+  requests,
   onSpeakMessage,
 }: {
   readonly threadRef: ReturnType<typeof scopeThreadRef>;
   readonly projected: OrchestrationV2ProjectedTurnItem;
+  readonly requests: ReturnType<typeof useGalaxyRequests>;
   readonly onSpeakMessage?: ((text: string) => void) | undefined;
 }) {
   const gt = useGT();
@@ -449,16 +459,57 @@ function TurnItemRow({
           <AlertCircleIcon className="mt-0.5 size-3.5 shrink-0 text-(--alarm-55)" />
           <span className="break-words font-(family-name:--ge-font-ui)">
             {item.failure.message}
+            {item.failure.verificationUrl ? (
+              <>
+                {" "}
+                <FullChatLink thread={threadRef} />
+              </>
+            ) : null}
           </span>
         </div>
+      );
+
+    case "notification":
+    case "proposed_plan":
+      return (
+        <details className="min-w-0 rounded-xs border border-(--line-default) bg-(--bg-deck) p-2 text-xs wrap-anywhere">
+          <summary className="cursor-pointer text-(--accent-75)">
+            {item.type === "notification" ? item.summary : gt`Proposed plan`}
+          </summary>
+          <p className="mt-1 whitespace-pre-wrap">
+            {item.type === "notification" ? item.detail : item.markdown}
+          </p>
+          {item.type === "proposed_plan" ? <FullChatLink thread={threadRef} /> : null}
+        </details>
       );
 
     case "system_notice":
     case "run_interrupt_request":
     case "run_interrupt_result":
+      if (item.type === "system_notice" && (item.mcpSignIn || item.unsupportedRequest)) {
+        return (
+          <GalaxyRequestNotice
+            key={JSON.stringify([
+              threadRef.environmentId,
+              threadRef.threadId,
+              item.id,
+              item.providerThreadId,
+              item.mcpSignIn?.server,
+            ])}
+            thread={threadRef}
+            row={projected}
+          />
+        );
+      }
       return (
         <div className="py-0.5 text-center font-(family-name:--ge-font-mono) text-3xs tracking-wider uppercase text-(--ink-muted)">
           {item.message}
+          {item.type === "run_interrupt_request" && item.unresponsiveAt ? (
+            <p>
+              {gt`Still running. Review stop options in the original chat.`}{" "}
+              <FullChatLink thread={{ ...threadRef, threadId: projected.sourceThreadId }} />
+            </p>
+          ) : null}
         </div>
       );
 
@@ -473,7 +524,9 @@ function TurnItemRow({
       );
 
     default:
-      return null;
+      return item.type.endsWith("_request") || needsRecovery(item) ? (
+        <RequestHistory thread={threadRef} row={projected} receipts={requests?.receipts} />
+      ) : null;
   }
 }
 
@@ -508,6 +561,7 @@ export function GalaxyChatView({
   const activeEnvironmentId = thread?.environmentId ?? environmentId;
   const threadRef = thread ? scopeThreadRef(thread.environmentId, thread.id) : null;
   const turnItems = useThreadVisibleTurnItems(threadRef);
+  const requests = useGalaxyRequests(threadRef);
 
   const providers = useAtomValue(
     activeEnvironmentId !== null
@@ -870,12 +924,22 @@ export function GalaxyChatView({
                 key={`${projected.sourceItemId}:${projected.position}`}
                 threadRef={threadRef!}
                 projected={projected}
+                requests={requests}
                 onSpeakMessage={onSpeakMessage}
               />
             ))
           )}
         </div>
       </div>
+
+      {thread && threadRef ? (
+        <GalaxyRequests
+          key={activeThreadKey}
+          thread={threadRef}
+          shell={thread}
+          requests={requests}
+        />
+      ) : null}
 
       {/* Working status strip */}
       {isWorking ? (

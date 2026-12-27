@@ -2423,6 +2423,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       message: Schema.String,
       level: Schema.optional(OrchestrationV2SystemNoticeLevel),
       mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
+      unsupportedRequest: Schema.optionalKey(Schema.Literal(true)),
     }),
     Schema.Struct({
       ...base,
@@ -2533,6 +2534,63 @@ export const OrchestrationV2TurnItem = turnItemSchema(Schema.DateTimeUtc);
 export type OrchestrationV2TurnItem = typeof OrchestrationV2TurnItem.Type;
 
 const isUnknownTurnItem = hasUnknownUnionTag(OrchestrationV2TurnItem.members, "type");
+
+// Unknown work log rows are normally skipped. Preserve a non-actionable notice
+// for new interactive rows before that filter runs. Copy only the public envelope,
+// never the unknown prompt, title, fields or answer. Known types still validate in full.
+function preserveRequestNotices(raw: Record<string, unknown>) {
+  const object = (v: unknown): v is Record<string, unknown> =>
+    v !== null && typeof v === "object" && !Array.isArray(v);
+  const notice = (row: unknown) => {
+    if (
+      !object(row) ||
+      typeof row.type !== "string" ||
+      (!row.type.endsWith("_request") && row.status !== "waiting") ||
+      !isUnknownTurnItem(row)
+    )
+      return undefined;
+    return {
+      type: "system_notice",
+      unsupportedRequest: true,
+      level: "warning",
+      message: "This request needs a newer app. Update it or ask the worker to resend.",
+      id: row.id,
+      threadId: row.threadId,
+      ordinal: row.ordinal,
+      status: row.status,
+      runId: row.runId,
+      nodeId: row.nodeId,
+      providerThreadId: row.providerThreadId,
+      providerTurnId: row.providerTurnId,
+      nativeItemRef: null,
+      parentItemId: row.parentItemId,
+      title: null,
+      startedAt: row.startedAt,
+      completedAt: row.completedAt,
+      updatedAt: row.updatedAt,
+    };
+  };
+  const event = raw.event;
+  if (object(event) && event.type === "turn-item.updated") {
+    const replacement = notice(event.payload);
+    if (replacement) event.payload = replacement;
+  }
+  const data = object(raw.projection) ? raw.projection : raw;
+  if (Array.isArray(data.turnItems)) {
+    for (const [i, row] of data.turnItems.entries()) {
+      const replacement = notice(row);
+      if (replacement) data.turnItems[i] = replacement;
+    }
+  }
+  const rows = data.visibleTurnItems ?? data.items;
+  if (Array.isArray(rows)) {
+    for (const row of rows) {
+      if (!object(row)) continue;
+      const replacement = notice(row.item);
+      if (replacement) row.item = replacement;
+    }
+  }
+}
 
 // Dropping unknown rows validates every decoded row a second time. Lists of only known rows, nearly
 // all of them, pass the first member; the rest are retried through the compatible codec.
@@ -4918,6 +4976,7 @@ export const OrchestrationV2ThreadBoundedSnapshot = withRecordIdTable(
     idTable: IdTableMarker,
   }),
   () => "projection",
+  preserveRequestNotices,
 );
 export type OrchestrationV2ThreadBoundedSnapshot = typeof OrchestrationV2ThreadBoundedSnapshot.Type;
 
@@ -4946,6 +5005,7 @@ export const OrchestrationV2ThreadHistoryPage = withRecordIdTable(
     idTable: IdTableMarker,
   }),
   () => null,
+  preserveRequestNotices,
 );
 export type OrchestrationV2ThreadHistoryPage = typeof OrchestrationV2ThreadHistoryPage.Type;
 
@@ -5060,6 +5120,7 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
     OrchestrationV2UnknownThreadStreamEvent,
   ]),
   (item) => (item.kind === "snapshot" ? "projection" : undefined),
+  preserveRequestNotices,
 );
 export type OrchestrationV2ThreadStreamItem = typeof OrchestrationV2ThreadStreamItem.Type;
 
