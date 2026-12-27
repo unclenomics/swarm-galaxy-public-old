@@ -408,13 +408,13 @@ function Questions({
                   : gt`Choose all that apply.`}
               </p>
             ) : null}
-            {q.options.map((option, index) => {
+            {q.options.map((option) => {
               const value = option.value ?? option.label;
               const checked = isPendingUserInputOptionSelected(q, draft, value);
               return (
                 <label
-                  key={index}
-                  className="flex min-w-0 cursor-pointer items-start gap-2 rounded-xs border border-(--line-strong) bg-(--bg-well) p-2 has-checked:border-(--accent-60) has-checked:bg-(--accent-15) focus-within:ring-1 focus-within:ring-(--accent-65)"
+                  key={value}
+                  className="flex min-w-0 cursor-pointer items-start gap-2 rounded-xs border border-(--line-strong) bg-(--bg-well) p-2 has-checked:border-(--accent-60) has-checked:bg-(--accent-15) focus-within:ring-1 focus-within:ring-inset focus-within:ring-(--accent-65)"
                 >
                   <input
                     className="mt-0.5 shrink-0 accent-(--accent-65)"
@@ -574,7 +574,7 @@ export function GalaxyRequests({
       aria-label={gt`Requests`}
       data-galaxy-requests=""
       tabIndex={0}
-      className="max-h-[65%] min-h-0 scroll-pt-12 overflow-y-auto overscroll-contain border-t border-(--accent-55) bg-(--bg-deck) text-xs leading-normal text-(--ink-primary) wrap-anywhere"
+      className="max-h-[65%] min-h-0 scroll-pt-12 scrollbar-gutter-both overflow-y-auto overscroll-contain border-t border-(--accent-55) bg-(--bg-deck) text-xs leading-normal text-(--ink-primary) wrap-anywhere"
     >
       <div className="sticky top-0 z-10 mx-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-1 border-b border-(--line-default) bg-(--bg-surface) px-2.5 py-1.5">
         <strong role="status" className="font-semibold text-(--accent-75)">

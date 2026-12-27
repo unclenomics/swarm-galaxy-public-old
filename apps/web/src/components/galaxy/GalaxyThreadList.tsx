@@ -790,10 +790,7 @@ export function GalaxyThreadList({
               if (olderFailed) shelf.retry();
               else {
                 setSettledOpened(true);
-                setSettledLimit(
-                  (limit) =>
-                    limit + SHELF_PAGE_SIZE,
-                );
+                setSettledLimit((limit) => limit + SHELF_PAGE_SIZE);
               }
             }}
           >
