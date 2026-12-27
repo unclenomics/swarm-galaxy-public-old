@@ -100,9 +100,9 @@ class Approvals(unittest.TestCase):
             for other in (replace(worker, company=new_id()), replace(worker, project=new_id()),
                           replace(worker, machine=1)):
                 self.assertIn("outside", check(other).message)
-            self.assertIn("Artifact", check(content=b"changed").message)
+            self.assertIn("File changed", check(content=b"changed").message)
             self.assertIn("Destination", check(target=1).message)
-            self.assertIn("Inputs", check(inputs="diagnostic").message)
+            self.assertIn("Settings changed", check(inputs="diagnostic").message)
             for change in (dict(account=new_id()), dict(expires=now()+9999), dict(scope=list(self.build.key())),
                            dict(steps=[]), dict(worker=1), dict(pool=2), dict(policy=2), dict(extra="unexpected")):
                 self.assertFalse(check(**change).ok)
@@ -224,7 +224,7 @@ class Approvals(unittest.TestCase):
         self.assertEqual(self.post(owner, path, csrf="bad").status_code, 403)
         self.assertEqual(operator.get(path+"?edit=1", base_url=ORIGIN).status_code, 403)
         self.assertEqual(viewer.get(root+"/export", base_url=ORIGIN).status_code, 403)
-        self.assertNotIn("Edit policy", viewer.get(path, base_url=ORIGIN).text)
+        self.assertNotIn("Edit rules", viewer.get(path, base_url=ORIGIN).text)
         self.assertEqual(self.post(viewer, path, command="reset", version="1").status_code, 409)
         self.assertEqual(self.post(operator, path, command="pause", version="1").status_code, 409)
         foreign = create_company(self.db, "Birch", "owner@birch.example")
@@ -244,6 +244,12 @@ class Approvals(unittest.TestCase):
             result = self.post(operator, path, command="check", trial=trial, **item)
             self.assertEqual(result.status_code, 409)
             self.assertIn("changed", result.text)
+            self.assertIn("<h1>Build check blocked</h1>", result.text)
+        crossed = self.post(operator, path, command="check", trial="project", **item)
+        self.assertEqual(crossed.status_code, 409)
+        self.assertIn("outside the approved project", crossed.text)
+        self.assertIn(item["receipt"], crossed.text)
+        self.assertIn("Run build check", crossed.text)
         self.assertEqual(self.post(operator, path, command="check", trial="exact", **item).status_code, 303)
         self.assertIn("Replay blocked", self.post(operator, path, command="check", trial="exact", **item).text)
         export = owner.get(root+"/export", base_url=ORIGIN)
@@ -257,7 +263,12 @@ class Approvals(unittest.TestCase):
         for private in (marker, account, OWNER, REQUESTER, self.project, self.company, "@", "/fictional/", "csrf"):
             self.assertNotIn(private, export.text)
         self.assertEqual(len({e["sequence"] for e in export.json["events"]}), len(export.json["events"]))
-        self.assertTrue(any(not e["ok"] for e in export.json["events"]))
+        events = export.json["events"]
+        self.assertEqual(sum("Destination changed" in row["reason"] for row in events), 2)
+        log = owner.get(root+"?audit=1", base_url=ORIGIN).text
+        self.assertEqual(log.count("Destination changed"), 1)
+        self.assertNotIn(account, log)
+        self.assertNotIn(marker, log)
 
     def test_missing_setup_and_corrupt_receipt_do_not_expose_values(self):
         owner = self.login("owner")

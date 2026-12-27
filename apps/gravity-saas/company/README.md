@@ -73,21 +73,24 @@ profiles for each fictional team member. Use the code shown locally. Enter
 **Alder Works → Approvals**. This standalone demo seeds disposable product
 settings and members. No machine, account, repository or destination is contacted.
 
-1. As `owner@alder.example`, inspect **Northstar → Sandbox → Safe build**.
-   Use **Edit policy** to change the requester roles, assigned worker, opaque
-   account reference, lifetime or review order. References are issued by the
-   simulation. There is no field for credentials. Choose **Preview build**.
-2. In **Worker test**, try a different artifact, destination or inputs. Each
-   mismatch stops the check. Restore the approved values, simulate once and
-   test replay. Inspect the receipt to compare fingerprints.
-3. As `owen@alder.example`, preview **Northstar → Staging → Restricted release**.
-   Open that scope as `iris@alder.example` for the operator step. Refresh as
-   the owner for step two. The requester cannot approve. Releases and archive
-   targets require two independent reviews. Revoke the receipt or pause the
-   scope. Resuming requires a fresh preview. Other scopes keep their rules.
-4. **Meridian** starts denied. **Reset to deny all** restores that template
-   on any scope. A viewer such as `vera@alder.example` can inspect decisions.
-   Owners can download the company audit JSON from **Audit trail**.
+1. As `owen@alder.example`, open **Northstar → Staging release**. Choose a file
+   and build settings, then **Request approval**. The requester cannot sign.
+2. As `iris@alder.example`, open the same release and choose **Approve release**.
+   As `owner@alder.example`, check the file, destination and Iris's decision.
+   Approve or decline. A release or archive always needs two different reviewers.
+3. With both approvals in place, use **What should the worker try?** to change
+   the file, settings, destination or project. **Run release check** blocks each
+   mismatch. Use the original request once and choose **Test replay**. For a
+   fresh approval try **Revoke this request** and **Test revoked access**.
+4. Open **Edit rules** to set requester roles, machine, simulated account
+   reference, review order and expiry. Pausing releases cancels earlier
+   permissions for that action. Resuming requires a new request.
+5. **Sandbox build** can run a check without a reviewer. Choose **Preview build**
+   then **Run build check**. **Meridian** starts blocked. **Reset to deny all**
+   restores that starting rule. On narrow screens expand **Approvals** to
+   switch actions. Viewers can inspect decisions. Owners can download all audit
+   events from **Audit trail**. A single row on screen can cover both the
+   machine check and the user's action. The export keeps both event numbers.
 
 Outside this lab, the company module reads code products from product setup
 (GE-126), including environment overrides. Without ready bindings it denies

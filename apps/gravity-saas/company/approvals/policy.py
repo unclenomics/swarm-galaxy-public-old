@@ -8,7 +8,7 @@ import re
 from ..store import new_id, now
 from .bindings import Scope, catalog, digest, encode
 
-ACTIONS = {"build": "Safe build", "release": "Restricted release"}
+ACTIONS = {"build": "Build", "release": "Release"}
 ROLES = {"deny": "Nobody", "operator": "Operators", "owner": "Owners", "both": "Operators and owners"}
 STAGES = {
     "none": (), "owner": ("owner",), "operator": ("operator",),
@@ -17,8 +17,9 @@ STAGES = {
 INPUTS = {"standard": "Standard", "diagnostic": "Diagnostics"}
 ARTIFACTS = {"candidate": b"simulated candidate", "alternate": b"simulated alternate"}
 TRIALS = {
-    "exact": "Approved values", "artifact": "Different artifact",
-    "target": "Different destination", "inputs": "Different inputs",
+    "exact": "Use the original request", "artifact": "Replace the file",
+    "target": "Switch the destination", "inputs": "Change build settings",
+    "project": "Use a worker from another project",
 }
 COMMANDS = {
     "save": {"version", "role", "worker", "account", "stages", "minutes", "setup"},
@@ -69,24 +70,24 @@ class SimulationWorker:
         def consume():
             require((self.company, self.project, self.machine) ==
                     (gate.scope.company, gate.scope.project, gate.binding.get("worker")),
-                    "Worker is outside this project or machine assignment.")
+                    "This worker is outside the approved project or machine assignment. Use the assigned worker.")
             item = gate.lookup(receipt)
             steps = gate.validate(item)
             payload = item["payload"]
             require(len(steps) == len(payload["steps"]), "Independent approval is still required.")
             require(type(artifact) is bytes and sha256(artifact).hexdigest() == payload["sha256"],
-                    "Artifact changed. Restore the reviewed bytes or request a new preview.")
+                    "File changed. Use the file you reviewed or start a new request.")
             require(type(candidate) is dict and candidate.get("target") == payload["target"],
-                    "Destination changed. Restore the approved destination or start again.")
-            require(candidate.get("inputs") == payload["inputs"], "Inputs changed. Request a new preview.")
+                    "Destination changed. Only the original destination is allowed. Start a new request to change it.")
+            require(candidate.get("inputs") == payload["inputs"], "Settings changed. Use the original build settings or start a new request.")
             try:
                 matches = digest(candidate) == item["fingerprint"]
             except (TypeError, ValueError, RecursionError):
                 matches = False
-            require(matches, "Action or binding changed. Request a new preview.")
-            require(payload["expires"] > now(), "Receipt expired. Start a fresh preview.")
+            require(matches, "The action or product settings changed. Start a new request.")
+            require(payload["expires"] > now(), "Permission expired. Start a new request.")
             gate.finish(item, "used")
-            return Result(True, "Worker check passed. Receipt used once. Nothing was sent.", receipt)
+            return Result(True, "Worker check passed. The permission was used once. Nothing was sent.", receipt)
 
         return gate.record("worker", [self.company, self.project, self.machine], "worker", consume)
 
@@ -170,10 +171,10 @@ class Gate:
                     "Unexpected or duplicate fields. Use the listed choices only.")
             require(role in ("operator", "owner"), "Your current role is read-only.")
             if "version" in fields:
-                require(str(self.version) == fields["version"], "Policy changed. Review the current rule.")
+                require(str(self.version) == fields["version"], "The rules changed. Check the current settings.")
             if "setup" in fields:
                 require(self.setup and fields["setup"] == self.binding["setup"],
-                        "Product setup changed or is incomplete. Review the current bindings.")
+                        "Product setup changed or is incomplete. Review the current settings.")
             if command in ("save", "reset", "pause", "resume"):
                 require(role == "owner", "Only owners can change this policy.")
                 return self.configure(command, fields)
@@ -186,7 +187,7 @@ class Gate:
                         any(step["subject"] == subject for step in self.steps(item)),
                         "Only the owner, requester or an approver can revoke this receipt.")
                 self.finish(item, "revoked")
-                return Result(True, "Receipt revoked. Start a new preview to continue.", item["id"])
+                return Result(True, "Permission revoked. This request can no longer be used.", item["id"])
             if command == "check":
                 require(subject == item["requester"] or role == "owner",
                         "Only the requester or an owner can simulate the worker.")
@@ -199,12 +200,12 @@ class Gate:
     def configure(self, command, fields):
         if command == "reset":
             self.rule = DENY.copy()
-            message = "Access revoked. This scope denies all requests."
+            message = "Access removed. An owner must allow new requests before anyone can continue."
         elif command in ("pause", "resume"):
-            require(self.version and self.paused == (command == "resume"), "This scope is already in that state.")
+            require(self.version and self.paused == (command == "resume"), "Someone already changed this rule. Refresh the page.")
             self.paused = command == "pause"
-            message = ("Scope paused. Existing receipts are invalid." if self.paused else
-                       "Scope resumed. Start a fresh preview.")
+            message = ("Paused. Previous requests can no longer be used." if self.paused else
+                       "Resumed. Start a new request to continue.")
         else:
             stages = fields["stages"]
             require(fields["role"] in ROLES and stages in STAGES and fields["minutes"] in ("5", "15", "30", "60")
@@ -214,14 +215,14 @@ class Gate:
                     "Releases and archive destinations need two independent approval steps.")
             account = self.rule["account"] if fields["account"] == "keep" else None
             require(fields["account"] != "keep" or account and self.rule["setup"] == self.binding["setup"],
-                    "Issue a new account reference for these bindings.")
+                    "Issue a new account reference for these settings.")
             self.rule = {
                 "role": fields["role"], "stages": stages, "minutes": int(fields["minutes"]),
                 "worker": self.binding["worker"] if fields["worker"] == "bound" else None,
                 "account": new_id() if fields["account"] == "new" else account,
                 "setup": self.binding["setup"],
             }
-            message = "Policy saved. Earlier receipts cannot be used."
+            message = "Rules saved. Earlier requests can no longer be used."
         self.version += 1
         self.query("""INSERT INTO approval_rules(company,project,environment,action,version,paused,policy)
                       VALUES (?,?,?,?,?,?,?) ON CONFLICT (company,project,environment,action)
@@ -231,11 +232,11 @@ class Gate:
 
     def available(self):
         require(self.setup and self.scope.action in ACTIONS, "Product or environment is unavailable.")
-        require(not self.paused, "This scope is paused. Ask an owner to resume it.")
-        require(self.rule["role"] != "deny", "Denied by default. An owner must allow a requester role.")
-        require(self.rule["setup"] == self.binding["setup"], "Product setup changed. Save a new policy.")
-        require(self.rule["worker"] == self.binding["worker"], "Worker permission is off for this scope.")
-        require(self.rule["account"], "No account reference. Ask an owner to issue one.")
+        require(not self.paused, "Requests are paused. An owner can resume them here.")
+        require(self.rule["role"] != "deny", "Denied by default. An owner must choose who can make requests first.")
+        require(self.rule["setup"] == self.binding["setup"], "Product setup changed. Save new rules.")
+        require(self.rule["worker"] == self.binding["worker"], "Worker permission is off. An owner must allow the assigned machine.")
+        require(self.rule["account"], "No account reference. An owner can issue one in Edit rules.")
         require(not self.protected or len(STAGES[self.rule["stages"]]) >= 2,
                 "Releases and archive destinations need two independent approval steps.")
 
@@ -244,7 +245,7 @@ class Gate:
         require(allowed(role, self.rule), "Your role cannot request this action.")
         nonce, artifact = fields["nonce"], fields["artifact"]
         require(ID.fullmatch(nonce) and artifact in ARTIFACTS and fields["inputs"] in INPUTS,
-                "Use the listed artifacts and inputs.")
+                "Choose a listed file and build settings.")
         receipt = digest([self.scope.key(), subject, nonce])[:32]
         require(not self.query("SELECT 1 FROM approval_requests WHERE company=? AND project=? AND id=?",
                                (self.scope.company, self.scope.project, receipt)).fetchone(),
@@ -262,19 +263,19 @@ class Gate:
                       VALUES (?,?,?,?,?,?,?,?,?,'open')""",
                    (*self.scope.key(), receipt, subject, stamp, encode(payload), digest(payload)))
         self.lookup(receipt)
-        return Result(True, "Preview sealed. Review the exact inputs before the worker check.", receipt)
+        return Result(True, "Request saved. Changing the file, settings or destination will block it.", receipt)
 
     def lookup(self, receipt):
         row = self.query("""SELECT id,requester,payload,fingerprint,state FROM approval_requests
                             WHERE company=? AND project=? AND environment=? AND action=? AND id=?""",
                          (*self.scope.key(), receipt)).fetchone()
-        require(row, "Receipt not found in this project and scope.")
+        require(row, "Request not found in this project, environment or action.")
         try:
             data = json.loads(row["payload"])
             valid = type(data) is dict and digest(data) == row["fingerprint"]
         except (ValueError, RecursionError):
             valid = False
-        require(valid, "Receipt data changed. Start a fresh preview.")
+        require(valid, "Receipt data changed. Start a new request.")
         self.current = dict(row, payload=data)
         return self.current
 
@@ -286,26 +287,26 @@ class Gate:
     def validate(self, item):
         data = item["payload"]
         require(item["state"] == "open", {
-            "used": "Receipt already used. Replay blocked.", "revoked": "Receipt revoked. Start a new preview.",
-            "declined": "A reviewer declined this request. Start a new preview.",
+            "used": "Replay blocked. This permission has already been used. Start a new request.", "revoked": "Permission revoked. Start a new request.",
+            "declined": "A reviewer declined this request. Start a new request.",
         }.get(item["state"], "Receipt unavailable."))
         require(data["scope"] == list(self.scope.key())
                 and data["id"] == item["id"]
                 and data["requester"] == digest([self.scope.company, item["requester"]]),
-                "Receipt has changed. Start a new preview.")
-        require(data["expires"] > now(), "Receipt expired. Start a fresh preview.")
+                "Receipt has changed. Start a new request.")
+        require(data["expires"] > now(), "Permission expired. Start a new request.")
         self.available()
         require(data["policy"] == self.version and data["account"] == self.rule["account"]
                 and data["steps"] == list(STAGES[self.rule["stages"]])
                 and all(data.get(k) == v for k, v in self.binding.items()),
-                "Policy or binding changed. Start a fresh preview.")
+                "The rules or product settings changed. Start a new request.")
         require(allowed(self.role(item["requester"]), self.rule), "The requester no longer has access.")
         steps = self.steps(item)
         for index, step in enumerate(steps):
             require(step["position"] == index and step["fingerprint"] == item["fingerprint"]
                     and step["subject"] != item["requester"] and index < len(data["steps"])
                     and self.role(step["subject"]) == data["steps"][index],
-                    "A reviewer's approval is no longer valid. Start a fresh preview.")
+                    "A reviewer's approval is no longer valid. Start a new request.")
         return steps
 
     def review(self, item, subject, role, command, position):
@@ -322,24 +323,28 @@ class Gate:
         self.query("""INSERT INTO approval_steps(company,project,receipt,position,subject,fingerprint)
                       VALUES (?,?,?,?,?,?)""",
                    (self.scope.company, self.scope.project, item["id"], index, subject, item["fingerprint"]))
-        return Result(True, f"Step {index + 1} approved for this fingerprint.", item["id"])
+        return Result(True, f"Step {index + 1} approved for this file and destination.", item["id"])
 
     def finish(self, item, state):
         changed = self.query("""UPDATE approval_requests SET state=?
                                 WHERE company=? AND project=? AND environment=? AND action=? AND id=?
                                 AND state='open' AND fingerprint=?""",
                              (state, *self.scope.key(), item["id"], item["fingerprint"]))
-        require(changed.rowcount == 1, "Receipt already closed. Start a new preview.")
+        require(changed.rowcount == 1, "Receipt already closed. Start a new request.")
 
     def simulate(self, item, trial):
-        require(self.setup, "No worker binding is available.")
+        require(self.setup, "No worker is assigned to this environment.")
         worker = SimulationWorker(self.scope.company, self.scope.project, self.binding["worker"])
         candidate = item["payload"].copy()
         artifact = ARTIFACTS[candidate["artifact"]]
         if trial == "artifact":
             artifact += b" changed"
-        if trial == "target":
+        elif trial == "target":
             candidate["target"] += 1
-        if trial == "inputs":
+        elif trial == "inputs":
             candidate["inputs"] = "changed"
-        return worker.check(self, item["id"], candidate, artifact)
+        elif trial == "project":
+            worker = SimulationWorker(self.scope.company, new_id(), self.binding["worker"])
+        result = worker.check(self, item["id"], candidate, artifact)
+        # A foreign worker is rejected before lookup. Keep the caller on their own verified request.
+        return Result(result.ok, result.message, item["id"])

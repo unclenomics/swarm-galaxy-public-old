@@ -1,0 +1,22 @@
+<div class="toolbar">
+  <div class="context">{{ member.name }}</div>
+  {% if owner %}<a class="btn primary" href="{{ url_for('export_approvals', company=company) }}">{{ icon('download') }} Export audit JSON</a>{% endif %}
+</div>
+<h1>Audit trail</h1>
+<p class="lead">Recent decisions across this company. The export uses anonymous codes and leaves out account references, file paths and passwords.</p>
+{% set names = {'check':'Worker check', 'worker':'Worker check', 'save':'Rules saved', 'reset':'Access reset', 'pause':'Pause', 'resume':'Resume', 'preview':'Request', 'approve':'Approval', 'revoke':'Revocation', 'decline':'Declined', 'invalid':'Invalid request'} %}
+<ol class="sheet ledger">
+  {% for row in log %}
+    <li>
+      <span class="outcome {{ 'bad' if not row.ok else 'warn' if row.event in ['revoke','pause','reset','decline'] else '' }}">
+        {{ icon('stop' if not row.ok else 'check') }} {{ 'Blocked' if not row.ok else 'Passed' if row.event in ('worker','check') else 'Recorded' }}
+      </span>
+      <div>
+        <strong>{{ row.place }} {{ row.action }} · {{ names[row.event] }}</strong>
+        <p>{{ row.reason }}</p>
+        <small>{{ row.role | capitalize }} · #{{ row.sequence }}{% if row.worker_event %} and #{{ row.worker_event }}{% endif %}{% if row.receipt %} · Receipt {{ row.receipt[:8] }}{% endif %}</small>
+      </div>
+      <time>{{ utc(row.time) }}</time>
+    </li>
+  {% else %}<li>No decisions yet.</li>{% endfor %}
+</ol>

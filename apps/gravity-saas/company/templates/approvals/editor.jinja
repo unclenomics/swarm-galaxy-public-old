@@ -1,0 +1,61 @@
+<h1>{{ label }} rules</h1>
+<p class="lead">Control who can {{ scope.action }} {{ setup.name }} to <strong>{{ setup.destination }}</strong> in {{ setup.label }}.</p>
+{% if result and not result.ok %}<div class="notice" role="alert">{{ icon('stop') }} {{ result.message }}</div>{% endif %}
+<form class="sheet editor" method="post" action="{{ path }}">
+  {{ version() }}<input type="hidden" name="setup" value="{{ setup.binding.setup }}">
+  <section>
+    <h2>{{ icon('shield') }} People</h2>
+    <div class="pair">
+      <label>Who can request a {{ scope.action }}?
+        <select name="role">{% for key, title in roles.items() %}<option value="{{ key }}" {% if rule.role == key %}selected{% endif %}>{{ title }}</option>{% endfor %}</select>
+      </label>
+      <label>Who must approve?
+        <select name="stages" aria-describedby="independent">
+          {% for key, steps in stages.items() if not gate.protected or steps|length >= 2 %}
+            <option value="{{ key }}" {% if rule.stages == key %}selected{% endif %}>{{ (steps | join(' then ')) | capitalize if steps else 'No review required' }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </div>
+    <p id="independent">{% if gate.protected %}This destination requires two different reviewers. {% endif %}Nobody can approve their own request.</p>
+  </section>
+  <section>
+    <h2>{{ icon('worker') }} Worker access</h2>
+    <div class="pair">
+      <label>Allowed machine
+        <select name="worker"><option value="off">No worker</option>
+          <option value="bound" {% if rule.worker == setup.binding.worker and rule.setup == setup.binding.setup %}selected{% endif %}>{{ setup.machine }} · {{ setup.pool }}</option>
+        </select>
+      </label>
+      <label>Account reference
+        <select name="account" aria-describedby="reference">
+          {% if rule.account and rule.setup == setup.binding.setup %}<option value="keep">Keep ref-{{ rule.account[:8] }}</option>{% endif %}
+          <option value="none">{{ 'Revoke reference' if rule.account else 'No reference' }}</option>
+          <option value="new">Issue new reference</option>
+        </select>
+      </label>
+    </div>
+    <p id="reference">The worker needs a machine and a reference. A reference is a simulated account ID. No password is stored.</p>
+  </section>
+  <div class="action-row">
+    <label>Time to use a request
+      <select name="minutes">{% for n in (5,15,30,60) %}<option value="{{ n }}" {% if rule.minutes == n %}selected{% endif %}>{{ n }} minutes</option>{% endfor %}</select>
+    </label>
+    <div>
+      <div class="buttons"><a class="btn" href="{{ path }}">Cancel</a><button class="primary" name="command" value="save">Save rules</button></div>
+      <p>Saving cancels earlier requests here.</p>
+    </div>
+  </div>
+</form>
+{% if gate.version %}
+  <div class="restrictions">
+    <form action="{{ path }}" method="post">{{ version() }}
+      <button name="command" value="{{ 'resume' if gate.paused else 'pause' }}">{{ icon('retry' if gate.paused else 'pause') }} {{ 'Resume' if gate.paused else 'Pause' }} {{ scope.action }}s</button>
+      <p>{{ 'Allow new requests under these rules.' if gate.paused else 'Stop new and pending requests. Keep these rules.' }}</p>
+    </form>
+    <form method="post" action="{{ path }}">{{ version() }}
+      <button class="danger" name="command" value="reset">{{ icon('stop') }} Reset to deny all</button>
+      <p>Remove the account reference and all access for this action.</p>
+    </form>
+  </div>
+{% endif %}

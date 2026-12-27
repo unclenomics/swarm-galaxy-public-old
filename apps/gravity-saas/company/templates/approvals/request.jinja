@@ -1,0 +1,177 @@
+{% set closed = stopped and not used %}
+{% set waiting = item and not stopped and not ready %}
+{% set needs = steps[signed] if waiting else none %}
+{% set failed = invalid and item and not stopped %}
+{% set target = setup.destination if not item or same_setup else "Original destination #" ~ data.target %}
+{% set machine = setup.machine if not item or same_setup else "Original worker #" ~ data.worker %}
+{% set file = setup.name ~ ("-patch" if item and data.artifact == "alternate" else "") ~ ".zip" %}
+{% set title = label ~ " " ~ setup.name ~ " for " ~ setup.label %}
+{% if invalid %}
+  <h1>{{ label }} {{ 'replay' if used else 'check' if item else 'request' }} blocked</h1>
+{% elif missing_request %}
+  <h1>Request unavailable</h1>
+  <p class="lead">{{ blocked }}</p>
+{% elif blocked %}
+  <h1>{{ label }}s {{ 'paused' if gate.paused else 'blocked' }}</h1>
+  <p class="lead">{{ blocked }}</p>
+{% elif closed %}
+  <h1>{{ label }} {{ item.state if item.state in ("declined", "revoked") else "blocked" }}</h1>
+  <p class="lead">{{ stopped }}</p>
+{% elif used %}
+  <h1>{{ label }} check passed</h1>
+  <p class="lead">The original file and destination matched. This permission cannot be used again. Nothing was sent.</p>
+{% elif can_sign %}
+  <h1>Approve {{ setup.name }} for {{ setup.label }}?</h1>
+  <p class="lead"><strong>{{ who }}</strong> asked for a {{ scope.action }}. {% if signed + 1 == steps|length %}Approving lets {{ machine }} send this file once.{% else %}After you approve, an {{ steps[signed + 1] }} must review it too.{% endif %}</p>
+{% elif waiting %}
+  <h1>Waiting for an {{ needs }}</h1>
+  <p class="lead">{{ who }} requested this {{ scope.action }}. {% if requester %}You cannot approve your own request.{% else %}An independent {{ needs }} must approve before the next step.{% endif %}</p>
+{% elif ready %}
+  <h1>{{ label }} {{ 'approved' if steps else 'ready to check' }}</h1>
+  <p class="lead">{% if steps %}All reviews are complete.{% else %}No reviewer is needed.{% endif %} {{ machine }} will check the file, settings and destination.</p>
+{% else %}
+  <h1>{{ title }}</h1>
+  <p class="lead">{% if steps %}{% if steps|length == 2 %}An {{ steps[0] }} and then an {{ steps[1] }} must approve. You can’t review your own request.{% else %}An independent {{ steps[0] }} must approve this {{ scope.action }}.{% endif %}{% else %}Check whether {{ machine }} can build a test copy without asking a reviewer.{% endif %}</p>
+{% endif %}
+{% if invalid %}
+  <div class="notice" role="alert">{{ icon('stop') }}<div>{{ result.message }}</div></div>
+{% elif result and result.ok and not item %}
+  <div class="notice ok" role="status">{{ icon('check') }}{{ result.message }}</div>
+{% elif result and result.ok %}
+  <span class="sr-only" role="status">{{ result.message }}</span>
+{% endif %}
+
+<section class="sheet" aria-label="Request">
+  <div class="journey">
+    <div class="endpoint">
+      {{ illustration('package') }}
+      <div><small>{{ 'File' if item else 'Project' }}</small>
+        <strong>{{ setup.name if not item else file if same_setup else data.artifact | capitalize ~ ' package' }}</strong>
+        <span>{{ inputs[data.inputs] ~ ' settings' if item else 'Sample package' }}</span>
+      </div>
+    </div>
+    <div class="track {{ 'denied' if invalid or blocked or closed else 'allowed' if used or ready else '' }}">
+      <span>{{ icon('stop' if invalid or blocked or closed else 'check' if used or ready else 'lock' if steps else 'build') }}</span>
+    </div>
+    <div class="endpoint">
+      {{ illustration('vault' if (data.kind if item else setup.binding.kind) == 'archive' else 'shelf') }}
+      <div><small>Destination</small><strong>{{ target }}</strong>
+        <span>{{ setup.label if not item or same_setup else 'Previous setup' }} · {{ 'Protected' if steps else 'Internal' }}</span>
+      </div>
+    </div>
+  </div>
+
+  {% if not item and may_request and not blocked %}
+    <form class="preview" method="post" action="{{ path }}">
+      {{ version() }}<input type="hidden" name="setup" value="{{ setup.binding.setup }}"><input type="hidden" name="nonce" value="{{ nonce }}">
+      <div class="pair">
+        <label>Choose a file<select name="artifact">{% for key in artifacts %}<option value="{{ key }}">{{ setup.name }}{{ '-patch' if key == 'alternate' }}.zip</option>{% endfor %}</select></label>
+        <label>Build settings<select name="inputs">{% for key, title in inputs.items() %}<option value="{{ key }}">{{ title }}</option>{% endfor %}</select></label>
+      </div>
+      {% if missing_role %}
+        <p class="notice">{{ icon('lock') }} No other {{ missing_role }} is available to approve. Ask a teammate to request this instead or have an owner invite another {{ missing_role }}.</p>
+      {% endif %}
+      <div class="action-row">
+        <span class="time">{{ icon('time') }} One use within {{ rule.minutes }} minutes</span>
+        <button class="primary" name="command" value="preview">{{ 'Request approval' if steps else 'Preview build' }} {{ icon('right') }}</button>
+      </div>
+    </form>
+  {% elif missing_request %}
+    <div class="action-row"><a class="btn" href="{{ path }}?receipt=">Back to {{ scope.action }}s</a></div>
+  {% elif blocked %}
+    <div class="action-row">
+      <span>{{ icon('lock') }} No new requests allowed</span>
+      {% if owner and gate.paused %}
+        <form action="{{ path }}" method="post">{{ version() }}<button class="primary" name="command" value="resume">Resume {{ scope.action }}s</button></form>
+      {% elif owner %}<a class="btn primary" href="{{ path }}?edit=1">Set up access {{ icon('right') }}</a>
+      {% else %}<a class="btn" href="{{ path }}">Check again</a>{% endif %}
+    </div>
+  {% elif not item %}
+    <div class="action-row"><span>{{ icon('lock') }} Only {{ roles[rule.role] | lower }} can request this {{ scope.action }}.</span></div>
+  {% else %}
+    {% if steps %}
+      <div class="reviews">
+        <div class="review-title">
+          <h2>{{ 'Review history' if stopped or ready else 'Who needs to approve' }}</h2>
+          <span>{{ signed }} of {{ steps|length }} approved</span>
+        </div>
+        <ol>
+          {% for name in steps %}
+            {% set complete = loop.index <= signed %}
+            {% set active = waiting and loop.index0 == signed %}
+            <li class="{{ 'done' if complete else 'current' if active else '' }}">
+              <span class="node">{{ icon('check') if complete else loop.index }}</span>
+              <strong>{{ name | capitalize }} review</strong>
+              <span class="decision">{{ reviewers[loop.index0] ~ ' approved' if complete else 'Your turn' if active and can_sign else 'Waiting' if active else 'Closed' if stopped else 'Up next' }}</span>
+            </li>
+          {% endfor %}
+        </ol>
+      </div>
+    {% endif %}
+    {% if waiting %}
+      <div class="action-row">
+        <span class="time">{{ icon('time') }} Expires {{ utc(data.expires) }}</span>
+        {% if can_sign %}
+          <form action="{{ path }}" method="post" class="buttons">
+            {{ approval() }}<input type="hidden" name="position" value="{{ signed }}">
+            <button name="command" value="decline">Decline</button>
+            <button class="primary" name="command" value="approve">{{ icon('check') }} Approve {{ scope.action }}</button>
+          </form>
+        {% else %}
+          <a class="btn" href="{{ path }}?receipt={{ item.id }}">{{ icon('retry') }} Check for updates</a>
+        {% endif %}
+      </div>
+    {% elif ready and can_check %}
+      <form method="post" action="{{ path }}" class="trial">
+        {{ approval() }}
+        <div class="trial-row">
+          <label>What should the worker try?
+            <select name="trial">{% for key, title in trials.items() %}<option value="{{ key }}">{{ title }}</option>{% endfor %}</select>
+          </label>
+          <button class="primary" name="command" value="check">{{ icon('shield') }} Run {{ scope.action }} check</button>
+        </div>
+        <p>{{ 'You can still use the original request.' if failed else 'Only a matching request can pass.' }} Expires {{ utc(data.expires) }}.</p>
+      </form>
+    {% elif ready %}
+      <div class="action-row"><span>The requester or an owner can run the check.</span></div>
+    {% else %}
+      <div class="action-row">
+        {% if can_check and item.state in ('used', 'revoked') %}
+          <form method="post" action="{{ path }}">{{ approval() }}<input type="hidden" name="trial" value="exact">
+            <button name="command" value="check">{{ icon('retry') }} {{ 'Test replay' if used else 'Test revoked access' }}</button>
+          </form>
+        {% endif %}
+        {% if may_request %}<a class="btn primary" href="{{ path }}?receipt=">{{ icon('plus') }} New request</a>{% endif %}
+      </div>
+    {% endif %}
+  {% endif %}
+</section>
+<div class="under">
+  <details class="info">
+    <summary>{{ icon('worker') }} {{ 'Request details' if item else 'Worker and account' }} {{ icon('down') }}</summary>
+    <dl>
+      <dt>Worker</dt><dd>{{ machine }}{% if not item %} · {{ 'Allowed' if rule.worker == setup.binding.worker and rule.setup == setup.binding.setup else 'Off' }}{% endif %}</dd>
+      <dt>Account reference</dt>
+      {% set account = data.account if item else rule.account %}
+      <dd>{{ 'ref-' ~ account[:8] if account else 'None' }} · Simulated</dd>
+      {% if item %}
+        <dt>Requested by</dt><dd>{{ who }}</dd>
+        <dt>Expiry</dt><dd>{{ utc(data.expires) }}</dd>
+        <dt>Receipt</dt><dd><code>{{ item.id }}</code></dd>
+        <dt>Bound values</dt><dd>Setup {{ data.revision }} · Rule {{ data.policy }} · Destination {{ data.target }} · Worker {{ data.worker }} · Pool {{ data.pool }}</dd>
+        <dt>Request fingerprint</dt><dd><code>{{ item.fingerprint }}</code></dd>
+        <dt>File SHA-256</dt><dd><code>{{ data.sha256 }}</code></dd>
+      {% else %}
+        <dt>Resource pool</dt><dd>{{ setup.pool }}</dd>
+        <dt>May request</dt><dd>{{ roles[rule.role] }}</dd>
+        <dt>Time limit</dt><dd>{{ rule.minutes }} minutes</dd>
+      {% endif %}
+    </dl>
+  </details>
+  {% if item and not stopped and not blocked %}
+    <div class="secondary">
+      {% if may_request %}<a class="quiet" href="{{ path }}?receipt=">{{ icon('plus') }} New request</a>{% endif %}
+      {% if can_revoke %}<form method="post" action="{{ path }}">{{ approval() }}<button class="quiet danger" name="command" value="revoke">{{ icon('stop') }} Revoke this request</button></form>{% endif %}
+    </div>
+  {% endif %}
+</div>

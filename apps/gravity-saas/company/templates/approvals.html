@@ -1,11 +1,10 @@
 <!doctype html>
-<!-- HTML formatters can rewrite Jinja comparisons as attribute assignments. -->
 <!-- prettier-ignore -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Approvals · {{ member.name }} · Gravity Engine</title>
+  <title>{% if gate %}{{ setup.name }} · {{ setup.label }} {{ scope.action }} · {% endif %}Approvals · {{ member.name }}</title>
   <link rel="stylesheet" href="/theme.css">
   <link rel="stylesheet" href="/approvals.css">
 </head>
@@ -15,229 +14,101 @@
   {{ token() }}<input type="hidden" name="receipt" value="{{ item.id }}">
   <input type="hidden" name="fingerprint" value="{{ item.fingerprint }}">
 {% endmacro %}
-{% macro icon(name) %}
-  <svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">
-    {% if name == 'worker' %}<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4M7 8l3 3-3 2m6 0h3"/>
-    {% elif name == 'target' %}<path d="M5 10V7a7 7 0 0114 0v3M12 14v3"/><rect x="3" y="10" width="18" height="12" rx="2"/>
-    {% elif name == 'account' %}<circle cx="8" cy="15" r="5"/><path d="M11 11L20 2m-4 4 4 4m-1-7 3 3"/>
-    {% elif name == 'time' %}<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
-    {% elif name == 'shield' %}<path d="M12 2l9 4v5c0 6-6 10-9 11-3-1-9-5-9-11V6zM8 12l3 3 5-6"/>
-    {% else %}<path d="M4 5h16M4 12h16M4 19h16"/><circle cx="8" cy="5" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="19" r="2"/>
-    {% endif %}
-  </svg>
-{% endmacro %}
+{% from 'approvals/art.jinja' import icon, illustration %}
 {% set owner = member.role == 'owner' %}
 {% set home = url_for('approvals', company=company) %}
+{% set path = request.path %}
+{% macro route(r) %}
+  <a class="route" href="{{ r.href }}" {% if path == r.href %}aria-current="page"{% endif %}>
+    <span class="emblem {{ r.action }}">{{ icon(r.action) }}</span>
+    <span><b>{{ r.label }} {{ r.action }}</b><small>{{ 'Paused' if r.paused else 'Off by default' if r.paused is none else r.destination }}</small></span>
+    {{ icon('right') }}
+  </a>
+{% endmacro %}
+{% macro project_nav() %}
+    <nav aria-label="Projects and actions">
+      {% for project in projects %}
+        {% set current = scope and scope.project == project.id %}
+        <details class="project" {% if current or (not scope and loop.first) %}open{% endif %}>
+          <summary>{{ icon('down') }}{{ project.name }}</summary>
+          {% for r in project.rules %}{{ route(r) }}{% endfor %}
+          {% if project.other %}
+            {% if project.rules %}
+              <details class="others" {% if current and not gate.version %}open{% endif %}>
+                <summary>{{ icon('plus') }} Other actions</summary>
+                {% for r in project.other %}{{ route(r) }}{% endfor %}
+              </details>
+            {% else %}
+              {% for r in project.other %}{{ route(r) }}{% endfor %}
+            {% endif %}
+          {% endif %}
+        </details>
+      {% endfor %}
+      <a class="audit-link" href="{{ home }}?audit=1" {% if log is not none %}aria-current="page"{% endif %}>{{ icon('history') }} Audit trail</a>
+    </nav>
+{% endmacro %}
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<header class="mast">
-  <a class="brand" href="/"><span class="mark" aria-hidden="true">✦</span> Gravity Engine</a>
-  <span class="badge">Simulation only</span>
-  <span class="identity">{{ user.email }} · {{ member.role | capitalize }}</span>
-  <form method="post" action="/sign-out">{{ token() }}<button>Sign out</button></form>
+<header>
+  <div class="topbar">
+    <a class="brand" href="/">{{ icon('star') }} Gravity Engine</a>
+    <a class="back" href="{{ url_for('workspace', company=company) }}">{{ member.name }}</a>
+    <span class="demo">{{ icon('flask') }} Simulation only <span>· Nothing is built or sent</span></span>
+    <details class="profile">
+      <summary><span class="avatar">{{ identity[:1] | upper }}</span> {% if display_name and display_name | lower != member.role %}{{ display_name }} · {% endif %}{{ member.role | capitalize }} {{ icon('down') }}</summary>
+      <form method="post" action="/sign-out"><small>Signed in as {{ user.email }}</small>{{ token() }}<button>Sign out</button></form>
+    </details>
+  </div>
 </header>
-<div class="layout">
-  <aside class="rail">
-    <a href="{{ url_for('workspace', company=company) }}" class="back">← {{ member.name }}</a>
-    <nav aria-label="Approval environments">
-      <strong class="nav-title">{{ icon('shield') }} Approvals</strong>
-      {% for choice in choices %}
-        {% if loop.changed(choice.project) %}<span class="group">{{ choice.name }}</span>{% endif %}
-        <a href="{{ url_for('approval_scope', company=company, project=choice.project, environment=choice.environment, action=scope.action if scope else 'build') }}"
-           {% if scope and scope.project == choice.project and scope.environment == choice.environment %}aria-current="page"{% endif %}>
-          {{ choice.label }} <span aria-hidden="true">›</span>
-        </a>
-      {% endfor %}
-      <a class="audit-link" href="{{ home }}?audit=1" {% if log is not none %}aria-current="page"{% endif %}>Audit trail <span aria-hidden="true">↗</span></a>
-    </nav>
-    <p class="hint">Checks stay inside this workspace. Nothing is built, sent or published.</p>
+<div class="desk">
+  <aside>
+    <div class="section-title">{{ icon("shield") }} Approvals</div>
+    <div class="wide-nav">{{ project_nav() }}</div>
+    <details class="compact-nav">
+      <summary>{{ icon("shield") }} Approvals {{ icon("down") }}</summary>
+      {{ project_nav() }}
+    </details>
   </aside>
   <main id="main" tabindex="-1">
     {% if log is not none %}
-      <div class="heading">
-        <div><div class="eyeline">{{ member.name }} / Simulation</div><h1>Audit trail</h1></div>
-        {% if owner %}<a class="button primary" href="{{ url_for('export_approvals', company=company) }}">Export audit JSON</a>{% endif %}
-      </div>
-      <p>Latest 100 decisions across this company. Actor and project codes replace names. Account references and private settings are excluded.</p>
-      <ol class="log panel">
-        {% for row in log %}
-        <li>
-          <div><span class="pill {{ 'good' if row.ok else 'bad' }}">{{ 'Recorded' if row.ok else 'Denied' }}</span> <small>#{{ row.sequence }}</small></div>
-          <div><strong>{{ row.action | capitalize }} · {{ row.event | capitalize }}</strong><p>{{ row.reason }}</p>
-            <small>{{ row.role | capitalize }} {{ row.actor }} · Project {{ row.project }} · Environment {{ row.environment }} · Policy {{ row.policy }}
-            {% if row.receipt %} · Receipt {{ row.receipt[:10] }}{% endif %}</small>
-          </div><time>{{ utc(row.time) }}</time>
-        </li>
-        {% else %}<li>No decisions yet.</li>{% endfor %}
-      </ol>
+      {% include 'approvals/audit.jinja' %}
     {% elif not gate %}
-      <div class="eyeline">{{ member.name }}</div><h1>Approvals</h1>
-      <div class="panel" role="alert"><h2>Product setup required</h2>
-        <p>Access is denied until a code project has an environment, machine, source, checkout bindings and a destination. Ask an owner to complete product setup, then reopen Approvals.</p>
-        <a class="button" href="{{ home }}">Check setup again</a>
-      </div>
+      <h1>Product setup required</h1>
+      <div class="notice" role="alert">Requests are blocked. An owner needs to set up a code project with a source, a machine, a checkout path and a destination.</div>
+      <a class="btn" href="{{ home }}">Check setup again</a>
+      <a class="btn" href="{{ url_for('workspace', company=company) }}">Back to {{ member.name }}</a>
     {% else %}
-      {% set path = request.path %}
+      {% set label = actions[scope.action] %}
       {% set chain = stages[rule.stages] %}
-      <div class="heading">
-        <div>
-          <div class="eyeline">{{ setup.name }} <span>/</span> {{ setup.label }} <span>/</span> Policy {{ gate.version }}</div>
-          <h1>{{ 'Edit policy' if edit else 'Approvals' }}</h1>
-        </div>
-        <div class="buttons">
-          {% if not edit and owner %}
-            {% if gate.version %}
-              <form method="post" action="{{ path }}">{{ version() }}
-                <button name="command" value="{{ 'resume' if gate.paused else 'pause' }}">{{ 'Resume' if gate.paused else 'Pause' }} scope</button>
-              </form>
-            {% endif %}
-            <a class="button" href="{{ path }}?edit=1">{{ icon('edit') }} Edit policy</a>
-          {% endif %}
-        </div>
-      </div>
-      <nav class="tabs" aria-label="Action">
-        {% for key, title in actions.items() %}
-          <a href="{{ url_for('approval_scope', company=company, project=scope.project, environment=scope.environment, action=key) }}"
-             {% if scope.action == key %}aria-current="page"{% endif %}>{{ title }}</a>
-        {% endfor %}
-      </nav>
-      {% if result %}
-        <div class="feedback {{ 'good' if result.ok else 'bad' }}" role="{{ 'status' if result.ok else 'alert' }}">
-          <strong>{{ '✓' if result.ok else 'Blocked' }}</strong> {{ result.message }}
-        </div>
-      {% endif %}
-      {% if blocked and not edit %}<div class="feedback bad" role="alert">{{ blocked }}</div>{% endif %}
-      <dl class="bindings">
-        <div><dt>{{ icon('target') }} Destination</dt><dd>{{ setup.destination }}</dd><small>{{ setup.binding.kind | capitalize }} · #{{ setup.binding.target }}</small></div>
-        <div><dt>{{ icon('worker') }} Worker</dt><dd>{{ setup.machine }}</dd><small>{{ setup.pool }} · {{ 'Allowed' if rule.worker == setup.binding.worker and rule.setup == setup.binding.setup else 'Off' }}</small></div>
-        <div><dt>{{ icon('account') }} Account reference</dt><dd>{{ 'ref-' ~ rule.account[:8] if rule.account else 'None' }}</dd><small>Simulation only</small></div>
-        <div><dt>{{ icon('time') }} Valid for</dt><dd>{{ rule.minutes }} minutes</dd><small>Single use</small></div>
-      </dl>
-      <div class="panes">
-        <section class="panel">
-        {% if edit %}
-          <h2>{{ actions[scope.action] }} policy</h2>
-          <p>Changes apply only to {{ setup.name }} / {{ setup.label }}. Saving invalidates all prior receipts here.</p>
-          <form method="post" action="{{ path }}" class="fields">
-            {{ version() }}<input type="hidden" name="setup" value="{{ setup.binding.setup }}">
-            <div><label for="role">Who can request</label>
-              <select id="role" name="role">{% for key, label in roles.items() %}<option value="{{ key }}" {% if rule.role == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
-            </div>
-            <div><label for="worker">Worker permission</label>
-              <select id="worker" name="worker"><option value="off">No worker</option>
-                <option value="bound" {% if rule.worker == setup.binding.worker and rule.setup == setup.binding.setup %}selected{% endif %}>Allow {{ setup.machine }}</option>
-              </select>
-            </div>
-            <div><label for="account">Account reference</label>
-              <select id="account" name="account">
-                {% if rule.account and rule.setup == setup.binding.setup %}<option value="keep">Keep ref-{{ rule.account[:8] }}</option>{% endif %}
-                <option value="none">{{ 'Revoke reference' if rule.account else 'No reference' }}</option>
-                <option value="new">Issue new reference</option>
-              </select>
-            </div>
-            <div><label for="minutes">Receipt lifetime</label>
-              <select id="minutes" name="minutes">{% for n in (5,15,30,60) %}<option value="{{ n }}" {% if rule.minutes == n %}selected{% endif %}>{{ n }} minutes</option>{% endfor %}</select>
-            </div>
-            <div class="wide"><label for="stages">Independent approval steps</label>
-              <select id="stages" name="stages">
-                {% for key, steps in stages.items() if not gate.protected or steps|length >= 2 %}
-                  <option value="{{ key }}" {% if rule.stages == key %}selected{% endif %}>{{ steps | join(' → ') | title if steps else 'No review required' }}</option>
-                {% endfor %}
-              </select>
-              <p>{% if gate.protected %}Releases and archive destinations require two reviewers. {% endif %}Each step needs a different person. The requester cannot review.</p>
-            </div>
-            <div class="buttons wide"><button class="primary" name="command" value="save">Save policy</button><a class="button" href="{{ path }}">Cancel</a></div>
-          </form>
-        {% elif not item %}
-          <div class="line"><h2>Preview {{ 'build' if scope.action == 'build' else 'release' }}</h2><span class="pill {{ 'bad' if blocked else 'good' }}">{{ 'Blocked' if blocked else 'Simulation' }}</span></div>
-          <p>Review the artifact, inputs and destination before any worker check.</p>
-          {% if may_request %}
-            <form class="fields" method="post" action="{{ path }}">
-              {{ version() }}<input type="hidden" name="setup" value="{{ setup.binding.setup }}"><input type="hidden" name="nonce" value="{{ nonce }}">
-              <div><label for="artifact">Artifact</label><select id="artifact" name="artifact">{% for key in artifacts %}<option value="{{ key }}">{{ key | capitalize }} package</option>{% endfor %}</select></div>
-              <div><label for="inputs">Build inputs</label><select id="inputs" name="inputs">{% for key, title in inputs.items() %}<option value="{{ key }}">{{ title }}</option>{% endfor %}</select></div>
-              <div class="wide"><button name="command" value="preview" class="primary">Preview {{ scope.action }}</button></div>
-            </form>
-          {% else %}
-            <p class="note">{{ 'A policy change is required before a preview.' if blocked else 'Your role cannot request this action. You can inspect existing receipts.' }}</p>
-          {% endif %}
-        {% else %}
-          {% set data = item.payload %}
-          {% set ready = not stopped and signed == data.steps | length %}
-          <div class="line"><h2>Receipt <code>{{ item.id[:8] }}</code></h2>
-            <span class="pill {{ 'good' if ready or item.state == 'used' else 'bad' if stopped else 'wait' }}">
-              {{ item.state | capitalize if item.state != 'open' else 'Blocked' if stopped else 'Ready' if ready else 'In review' }}
-            </span>
-          </div>
-          {% if stopped and item.state == 'open' %}<p class="note">{{ stopped }}</p>{% endif %}
-          <dl class="facts">
-            <div><dt>Artifact</dt><dd>{{ data.artifact | capitalize }} package</dd></div>
-            <div><dt>Inputs</dt><dd>{{ inputs[data.inputs] }}</dd></div>
-            <div><dt>Requester</dt><dd>{{ 'You' if requester else 'Member ' ~ data.requester[:8] }}</dd></div>
-            <div><dt>Expires</dt><dd>{{ utc(data.expires) }}</dd></div>
-          </dl>
-          <details>
-            <summary>Inspect sealed values</summary>
-            <dl class="seal">
-              <dt>Receipt fingerprint</dt><dd><code>{{ item.fingerprint }}</code></dd>
-              <dt>Artifact SHA-256</dt><dd><code>{{ data.sha256 }}</code></dd>
-              <dt>Product setup {{ data.revision }} · Policy {{ data.policy }}</dt>
-              <dd>{{ data.scope[3] | capitalize }} · Environment #{{ data.scope[2] }} · {{ data.kind | capitalize }} #{{ data.target }} · Worker #{{ data.worker }} · Pool #{{ data.pool }} · ref-{{ data.account[:8] }}</dd>
-            </dl>
-          </details>
-          {% if can_sign %}
-            <form action="{{ path }}" method="post" class="buttons review">
-              {{ approval() }}<input type="hidden" name="position" value="{{ signed }}">
-              <button class="primary" name="command" value="approve">Approve step {{ signed + 1 }}</button>
-              <button name="command" value="decline">Decline</button>
-            </form>
-          {% elif not ready and not stopped %}
-            <p class="note">Waiting for an independent {{ data.steps[signed] }}. {% if requester %}You cannot approve your own request.{% endif %}</p>
-          {% endif %}
-          {% if can_check and (ready or item.state == 'used') %}
-            <form method="post" action="{{ path }}" class="trial">
-              {{ approval() }}
-              {% if ready %}
-                <div><label for="trial">Worker test</label><select id="trial" name="trial">{% for key, title in trials.items() %}<option value="{{ key }}">{{ title }}</option>{% endfor %}</select></div>
-                <button class="primary" name="command" value="check">Simulate worker</button>
-              {% else %}
-                <input type="hidden" name="trial" value="exact"><button name="command" value="check">Test replay</button>
-              {% endif %}
-            </form>
-          {% endif %}
-          <div class="buttons secondary">
-            {% if may_request %}<a class="button" href="{{ path }}?receipt=">New preview</a>{% endif %}
-            {% if can_revoke %}<form method="post" action="{{ path }}">{{ approval() }}<button name="command" value="revoke">Revoke receipt</button></form>{% endif %}
-          </div>
+      {% set data = item.payload if item else none %}
+      {% set ready = item and not stopped and signed == data.steps | length %}
+      {% set used = item and item.state == 'used' %}
+      {% set invalid = result and not result.ok %}
+      {% set steps = data.steps if item and not edit else chain %}
+      <div class="toolbar">
+        <div class="context"><b>{{ setup.name }}</b>{{ icon('right') }}{{ setup.label }} {{ scope.action }}</div>
+        {% if owner and not edit %}
+          <a class="quiet" href="{{ path }}?edit=1">{{ icon('settings') }} Edit rules</a>
+        {% elif edit %}
+          <a class="quiet" href="{{ path }}">{{ icon('back') }} Back to requests</a>
         {% endif %}
-        </section>
-        <section class="panel flow">
-          <h2>{{ 'Current policy' if edit else 'Approval steps' }}</h2>
-          <p>{{ roles[rule.role] }} can request.</p>
-          {% set steps = item.payload.steps if item and not edit else chain %}
-          <ol>
-            {% for step in steps %}
-              {% set done = item and not edit and loop.index <= signed %}
-              <li class="{{ 'done' if done else '' }}"><span>{{ '✓' if done else loop.index }}</span><div><strong>{{ step | capitalize }}</strong>
-                <small>{{ 'Approved' if done else 'Closed' if stopped and not edit else 'Independent review' if not item or edit else 'Up next' if loop.index0 == signed else 'Waiting' }}</small></div></li>
-            {% else %}
-              <li><span>1</span><div><strong>Policy check</strong><small>No manual review required</small></div></li>
-            {% endfor %}
-            <li class="{{ 'done' if item and item.state == 'used' and not edit else '' }}"><span>{{ icon('shield') }}</span>
-              <div><strong>Worker check</strong><small>Rechecks roles and sealed values</small></div>
-            </li>
-          </ol>
-          {% if edit %}
-            <form class="reset" method="post" action="{{ path }}">{{ version() }}<button name="command" value="reset">Reset to deny all</button><p>Revokes this reference and every outstanding receipt in this scope.</p></form>
-          {% elif item %}<a href="{{ path }}?receipt={{ item.id }}" class="refresh">Refresh decision</a>{% endif %}
-        </section>
       </div>
-      {% if entries and not edit %}
-        <section class="recent"><h2>Recent receipts</h2>
-          {% for entry in entries %}
-            <a href="{{ path }}?receipt={{ entry.id }}"><code>{{ entry.id[:8] }}</code><span>{{ entry.state | capitalize }}</span><time>{{ utc(entry.created) }}</time></a>
-          {% endfor %}
-        </section>
+      {% if edit %}
+        {% include 'approvals/editor.jinja' %}
+      {% else %}
+        {% include 'approvals/request.jinja' %}
+        {% if entries %}
+          <details class="history">
+            <summary>{{ icon('history') }} Recent requests {{ icon('down') }}</summary>
+            {% for entry in entries %}
+              <a href="{{ path }}?receipt={{ entry.id }}" {% if item and entry.id == item.id %}aria-current="page"{% endif %}>
+                <strong>{{ entry.who }}</strong>
+                <time>{{ utc(entry.created) }}</time>
+                <span>{{ entry.state | capitalize }}</span><code>{{ entry.id[:8] }}</code>{{ icon("right") }}
+              </a>
+            {% endfor %}
+          </details>
+        {% endif %}
       {% endif %}
     {% endif %}
   </main>

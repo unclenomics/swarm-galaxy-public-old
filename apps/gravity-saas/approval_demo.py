@@ -72,8 +72,13 @@ def demo(path, port):
             })
             if not saved.ok:
                 raise RuntimeError(saved.message)
-    return create_app(db, LocalIdentity(ACCOUNTS), f"http://127.0.0.1:{port}",
-                      secrets.token_hex(32), local=True)
+    app = create_app(db, LocalIdentity(ACCOUNTS), f"http://127.0.0.1:{port}",
+                     secrets.token_hex(32), local=True)
+    app.config["APPROVAL_NAMES"] = {
+        ACCOUNTS[f"{name}@alder.example"]: name.capitalize()
+        for name in ("owen", "iris", "owner", "vera")
+    }
+    return app
 
 
 if __name__ == "__main__":
