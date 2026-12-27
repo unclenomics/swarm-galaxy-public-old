@@ -50,7 +50,7 @@
   {% set total = active.order|length %}
   {% set done = tickets.values()|selectattr('sprint','equalto',board.active)|selectattr('state','equalto','done')|list|length %}
   <div class="meter">
-    <div><strong>{{ done }} of {{ total }} approved</strong><span>{{ counts.Review }} in review</span></div>
+    <div><strong>{{ done }} of {{ total }} approved</strong><span>{{ tickets.values()|selectattr('sprint','equalto',board.active)|selectattr('state','equalto','review')|list|length }} in review</span></div>
     <progress value="{{ done }}" max="{{ total or 1 }}" aria-label="Sprint approvals"></progress>
   </div>
   {% endif %}
@@ -69,9 +69,24 @@
       {% for key in ('kind','sprint','owner','priority','epic','state') if filters.get(key) %}<input type="hidden" name="{{ key }}" value="{{ filters[key] }}">{% endfor %}
       <label class="search">{{ icon('search') }}<input type="search" name="q" value="{{ filters.get('q','') }}" aria-label="Search tickets by name, ID or owner" placeholder="Find tickets"></label>
       <button class="sr-only" tabindex="-1">Search</button>
+      {% if can_edit %}
+        <a class="mine" href="{{ link(owner='' if filters.owner == user.email else user.email) }}" {% if filters.owner == user.email %}aria-current="true"{% endif %}>
+          {% if filters.owner == user.email %}{{ icon('check') }}{% endif %}My work
+        </a>
+      {% endif %}
       <button type="button" command="show-modal" commandfor="filters">{{ icon('filter') }} Filters</button>
       {% if filters|length > (1 if 'view' in filters else 0) %}<a href="{{ url_for('work.board', company=company, project=project) }}">Clear</a>{% endif %}
     </form>
+    {% if filters.kind or filters.priority or filters.state or filters.epic or filters.sprint or (filters.owner and filters.owner != user.email) %}
+      <div class="filter-label">
+        {% if filters.kind %}<span>{{ filters.kind }}</span>{% endif %}
+        {% if filters.priority %}<span>P{{ filters.priority }}</span>{% endif %}
+        {% if filters.state %}<span>{{ states.get(filters.state, filters.state) }}</span>{% endif %}
+        {% if filters.epic %}<span>Epic {{ filters.epic }}</span>{% endif %}
+        {% if filters.sprint %}<span>{{ board.sprints.get(filters.sprint, {}).get('name', 'Unknown sprint') }}</span>{% endif %}
+        {% if filters.owner and filters.owner != user.email %}<span>{{ filters.owner }}</span>{% endif %}
+      </div>
+    {% endif %}
     <div class="list-head"><span>{{ 'Sprint order' if view == 'Sprint' else 'Work queue' }} · {{ rows|length }}</span><span>Status</span></div>
     {% for item in rows %}
     <a class="ticket" href="{{ link(item.id) }}" {% if item.id == t.id %}aria-current="true"{% endif %}>
@@ -80,7 +95,8 @@
           {% if item.epic %}<span class="truncate">{{ tickets[item.epic].title }}</span>{% endif %}
         </div>
         <strong>{{ item.title }}</strong>
-        <div class="sub">{{ board.sprints[item.sprint].name if item.sprint else 'Backlog' }} &nbsp;·&nbsp; {{ item.owner or 'Unassigned' }}</div>
+        <div class="sub">{{ board.sprints[item.sprint].name if item.sprint else 'Backlog' }} &nbsp;·&nbsp; {{ 'You' if item.owner == user.email else item.owner or 'Unassigned' }}</div>
+        {% if item.holds %}<div class="hold-note">{{ icon('hold') }} {{ item.holds[0] }}{% if item.holds|length > 1 %} +{{ item.holds|length - 1 }}{% endif %}</div>{% endif %}
       </div>
       {{ status(item) }}
     </a>

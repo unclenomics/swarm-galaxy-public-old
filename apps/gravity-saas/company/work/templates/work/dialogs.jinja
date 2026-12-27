@@ -68,6 +68,12 @@
     </div>
     <label>Brief<textarea name="body" rows="2" maxlength="2000">{{ t.body if editing else '' }}</textarea></label>
     <label>Done when<textarea name="done_when" rows="2" maxlength="800">{{ t.done_when if editing else '' }}</textarea></label>
+    <details {{ 'open' if editing and t.required_text }}>
+      <summary>Check a text result <span class="muted">· optional</span></summary>
+      <label>Required phrases<textarea name="required_text" rows="3" maxlength="480"
+        placeholder="North gate&#10;Lake Path">{{ t.required_text|join('\n') if editing else '' }}</textarea></label>
+      <p>Enter up to eight phrases, one per line. The test worker checks the draft for each phrase, ignoring capitalization and extra spaces.</p>
+    </details>
     {% if tickets|length > (1 if editing else 0) %}
     <details>
       <summary>Dependencies{{ ' · ' ~ t.depends|length if editing else '' }}</summary>
@@ -87,6 +93,20 @@
 </dialog>
 {% endfor %}
 {% if t %}
+{% if is_owner and teammates and t.state == 'open' and t.sprint and t.sprint == board.active and not t.holds %}
+<dialog id="assign" aria-labelledby="assign-heading">
+  {{ title('assign', 'Assign to a teammate') }}
+  <p>{{ t.id }} · {{ t.title }}</p>
+  <form class="stack" method="post">{{ command('assign', t.id) }}
+    <label>Teammate<select name="assignee" required>
+      <option value="">Choose a teammate</option>
+      {% for email in teammates %}<option value="{{ email }}">{{ email }}</option>{% endfor %}
+    </select></label>
+    <p>They can start the test worker from My work. You can release the ticket if they are unavailable.</p>
+    <button class="primary">Confirm assignment</button>
+  </form>
+</dialog>
+{% endif %}
 {% for id,heading,action,label in [('block','Block this ticket','block','What is missing?'),('return','Send back','send_back','What needs to change?')] %}
 <dialog id="{{ id }}" aria-labelledby="{{ id }}-heading">
   {{ title(id, heading) }}

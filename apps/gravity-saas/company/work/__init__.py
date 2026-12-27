@@ -7,7 +7,7 @@ from flask import Blueprint, abort, current_app, redirect, render_template, requ
 
 from ..store import new_id, now
 from .model import (
-    Commands, KINDS, PRIORITIES, Refused, STATES, VIEWS, WORKER, empty, field, filtered, require,
+    Commands, KINDS, PRIORITIES, Refused, STATES, VIEWS, WORKER, can_submit, empty, field, filtered, hold_map, require,
 )
 
 
@@ -17,6 +17,12 @@ def products(query, company):
         return {}
     rows = query("SELECT id,settings FROM product_settings WHERE company=?", (company,)).fetchall()
     return {r["id"]: json.loads(r["settings"])["name"] for r in rows}
+
+
+def assignees(query, company):
+    rows = query("SELECT email FROM members WHERE company=? AND role IN ('owner','operator') ORDER BY email",
+                 (company,)).fetchall()
+    return [row["email"] for row in rows]
 
 
 def board_list(query, company):
@@ -44,7 +50,8 @@ def write(query, company, project, user, member, form):
     row, board = load(query, company, project)
     conflict = "Someone changed this board first. Your action was skipped. Check the latest version and try again."
     require(str(row["revision"]) == form.get("revision"), conflict, 409)
-    commands = Commands(board, user["email"], member["role"])
+    people = assignees(query, company) if form.get("action") == "assign" and member["role"] == "owner" else ()
+    commands = Commands(board, user["email"], member["role"], people)
     key = commands.apply(form)
     revision = row["revision"] + 1
     changed = query(
@@ -96,9 +103,18 @@ def work_board(db, membership):
                 except Refused as exc:
                     error = exc
             entries = board_list(query, company)
+            preview = request.args.get("preview")
+            panel = None
+            if preview:
+                project, data = load(query, company, preview)
+                view = request.args.get("view", "Sprint")
+                if view not in ("Sprint", "Review", "Held"):
+                    abort(400)
+                panel = {"project": project, "view": view, "rows": filtered(data, {"view": view})}
             return render_template(
                 "work/projects.jinja", user=user, member=member, company=company, projects=entries,
-                error=error, products={k: v for k, v in options.items() if k not in {r["id"] for r in entries}},
+                error=error, panel=panel, states=STATES,
+                products={k: v for k, v in options.items() if k not in {r["id"] for r in entries}},
             ), error.status if error else 200
 
     @bp.get("/<project>/tickets")
@@ -134,8 +150,9 @@ def work_board(db, membership):
         with db.transaction() as query:
             user, member = membership(query, company)
             row, data = load(query, company, project)
+            pending = hold_map(data)
             try:
-                rows = filtered(data, filters)
+                rows = filtered(data, filters, pending)
             except Refused:
                 abort(400)
             current = next((r for r in rows if r["id"] == selected), None)
@@ -152,7 +169,10 @@ def work_board(db, membership):
             history = timeline(query, company, project, current["id"], row["revision"]) if current else []
             can_edit = member["role"] != "viewer"
             can_act = can_edit and current and current["owner"] in ("", user["email"], WORKER)
-            counts = {view: len(filtered(data, {"view": view})) for view in VIEWS}
+            # Count the same filtered rows that clicking a tab will show.
+            shared = {k: v for k, v in filters.items() if k not in ("view", "sprint", "state")}
+            counts = {view: len(filtered(data, {**shared, "view": view}, pending)) for view in VIEWS}
+            people = assignees(query, company) if member["role"] == "owner" else []
             owners = sorted({t["owner"] for t in data["tickets"].values() if t["owner"]})
 
             def link(ticket=None, **changes):
@@ -167,6 +187,7 @@ def work_board(db, membership):
                 kinds=KINDS, states=STATES, priorities=PRIORITIES, error=error, link=link, worker=WORKER,
                 can_edit=can_edit, can_act=can_act, is_owner=member["role"] == "owner",
                 active=data["sprints"].get(data["active"]), tickets=data["tickets"],
+                can_submit=current and can_submit(current), teammates=[p for p in people if p != user["email"]],
             ), error.status if error else 200
 
     return bp

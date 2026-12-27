@@ -43,22 +43,57 @@
   </div>
   {% endif %}
 
+  {% if t.required_text and t.state not in ('review','done') %}
+    <div class="phrases" aria-label="Required phrases">
+      {% for phrase in t.required_text %}
+        {% set found = t.draft and phrase not in t.missing and t.state in ('running','paused') %}
+        <span class="{{ 'found' if found }}">{{ icon('check') if found else icon('search') }}<span class="sr-only">{{ 'Found' if found else 'Required' }} · </span>{{ phrase }}</span>
+      {% endfor %}
+    </div>
+  {% endif %}
   {% if t.thread %}
     <section class="thread" aria-label="Linked conversation">
       <div class="row spread">
-        <h3>{{ icon('thread') }} Conversation</h3>
+        <h3>{{ icon('thread') }} Conversation <span class="attempt">Attempt {{ t.attempt }}</span></h3>
         <a class="mono" href="{{ url_for('work.board',company=company,project=project.id,ticket=t.id,thread=t.thread.threadId) }}#history" title="Open full conversation">Test · {{ t.thread.threadId[:8] }}</a>
       </div>
-      {% set messages = history|selectattr('kind','in',('started','paused','resumed','message','reply','sent back','failed','released','approved'))|list %}
+      {% set messages = history|selectattr('kind','in',('started','paused','resumed','message','reply','checked','sent back','failed','released','approved'))|list %}
       {% if t.state in ('review','done') %}
-        <div class="result"><div class="kicker">{{ 'Approved' if t.state == 'done' else 'Ready for review' }} · Test checklist</div>{{ t.result }}</div>
+        {% if t.required_text %}
+          <div class="result draft-result">
+            <div class="kicker">{{ icon('check') }} {{ t.required_text|length }} of {{ t.required_text|length }} phrases found</div>
+            <p>{{ t.draft }}</p>
+            <div class="check-line">Checked for {{ t.required_text|join(' · ') }}</div>
+          </div>
+          {% if t.returned %}<details class="previous"><summary>Compare with the returned draft</summary><p>{{ t.returned }}</p></details>{% endif %}
+          <p class="criteria"><strong>Done when</strong> {{ t.done_when }}</p>
+          {% if t.feedback %}<p class="criteria"><strong>Requested change</strong> {{ t.feedback }}</p>{% endif %}
+          {% for note in t.guidance %}<p class="criteria"><strong>Worker note</strong> {{ note }}</p>{% endfor %}
+        {% else %}
+          <div class="result"><div class="kicker">{{ 'Approved' if t.state == 'done' else 'Ready for review' }} · Test checklist</div>{{ t.result }}</div>
+        {% endif %}
         {% if t.state == 'review' and t.gate %}<p class="gate">{{ icon('hold') }} Dependent work waits for approval.</p>{% endif %}
       {% else %}
-        {% for m in messages[-3:] %}
+        {% if t.required_text and t.draft and (not can_act or t.state != 'running') %}
+          <div class="message"><span>Saved draft</span>{{ t.draft }}</div>
+        {% endif %}
+        {% for m in (messages[-2:] if t.required_text else messages[-3:]) %}
           <div class="message {{ 'agent' if m.actor == worker }}"><span>{{ m.actor }} · {{ m.kind }}</span>{{ m.message }}</div>
         {% endfor %}
       {% endif %}
-      {% if can_act and t.state == 'running' %}
+      {% if can_act and t.state == 'running' and ready %}
+        {% if t.required_text %}
+          <form method="post" class="draft" id="draft">
+            {{ token() }}
+            <input type="hidden" name="revision" value="{{ project.revision }}">
+            <input type="hidden" name="ticket" value="{{ t.id }}">
+            <label>Result draft<textarea name="text" required rows="2" maxlength="2000" placeholder="Write a result to test…">{{ request.form.text if error and request.form.ticket == t.id and request.form.text else t.draft or t.returned }}</textarea></label>
+            <div class="row spread">
+              <span>{{ 'Review uses the last checked text.' if t.draft else 'The local worker checks each phrase.' }}</span>
+              <button name="action" value="draft">Check draft</button>
+            </div>
+          </form>
+        {% endif %}
         <form method="post" class="row composer">{{ command('message', t.id) }}
           <input class="grow" name="note" aria-label="Message the test worker" placeholder="Add a note for this attempt…" maxlength="800" required>
           <button>Send</button>
@@ -73,9 +108,15 @@
     {% if can_act and mutable %}
       {% if t.state in ('open','claimed') and ready %}
         {{ button('start','Start test worker','primary') }}
-        {% if t.state == 'open' %}{{ button('claim','Claim') }}{% endif %}
+        {% if t.state == 'open' %}
+          {{ button('claim','Claim') }}
+          {% if is_owner and teammates %}<button command="show-modal" commandfor="assign">Assign teammate</button>{% endif %}
+        {% endif %}
       {% elif t.state == 'running' %}
-        {% if ready %}{{ button('submit','Send to review','primary') }}{% endif %}
+        {% if ready and can_submit %}
+          {% if t.required_text %}<button class="primary" form="draft" name="action" value="submit">Send to review</button>
+          {% else %}{{ button('submit','Send to review','primary') }}{% endif %}
+        {% endif %}
         {{ button('interrupt','Interrupt') }}
       {% elif t.state == 'paused' and ready %}
         {{ button('resume','Resume','primary') }}
@@ -87,6 +128,7 @@
       {% endif %}
       {% if not t.blocker and t.state != 'running' %}<button command="show-modal" commandfor="block" class="quiet">Block</button>{% endif %}
     {% endif %}
+    {% if is_owner and not can_act and t.state == 'running' %}{{ button('interrupt','Interrupt') }}{% endif %}
     {% if (can_act or is_owner) and t.state in ('claimed','paused','failed','changes') %}{{ button('release','Release','quiet') }}{% endif %}
     {% if t.state == 'review' %}
       {% if is_owner %}
