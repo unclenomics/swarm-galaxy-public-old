@@ -19,6 +19,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset } from "../ui/sidebar";
 import { Spinner } from "../ui/spinner";
+import { GalaxyBoardDictation } from "./GalaxyBoardDictation";
 import { GalaxyChatDock } from "./GalaxyChatDock";
 import { GalaxyFpsCounter } from "./GalaxyFpsCounter";
 import { GalaxyWindow, GalaxyWindowBar, useGalaxyWindows } from "./GalaxyWindows";
@@ -226,6 +227,7 @@ function BoardFrame({
     );
     return (
       <>
+        <GalaxyBoardDictation environmentId={environmentId} frameRef={iframeRef} host={host} />
         {frame}
         <GalaxyFpsCounter paused={paused} />
       </>

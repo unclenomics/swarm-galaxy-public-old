@@ -1052,6 +1052,7 @@ export function GalaxyChatView({
               void addImages(images);
             }}
             ref={textareaRef}
+            data-ge-own-dictation=""
             value={prompt}
             onChange={(event) => setPrompt(event.target.value)}
             onKeyDown={handleKeyDown}

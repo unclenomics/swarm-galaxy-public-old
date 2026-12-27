@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { resolvePostMessageOrigin } from "../../lib/gamepadNav";
+import { GalaxyFieldDictation } from "./GalaxyFieldDictation";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { GALAXY_VIEW_NAME } from "../../state/galaxy";
 import { preparePopoutDocument } from "../../threadPopoutStore";
@@ -213,6 +214,7 @@ export function GalaxyWindow({
     <OwnerWindowContext value={pane.window}>
       <PortalContainerContext value={pane.popups}>
         <SharedTooltipProvider>
+          <GalaxyFieldDictation />
           <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background text-foreground">
             <GalaxyWindowBar
               view={view}
