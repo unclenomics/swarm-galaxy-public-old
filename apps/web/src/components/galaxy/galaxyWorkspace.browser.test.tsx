@@ -33,7 +33,10 @@ function DetachedChat() {
       overlay={false}
       draftId={draftId}
       onNewChat={() => setDraftId(1)}
-      onLeaveDraft={() => setDraftId(null)}
+      onLeaveDraft={() => {
+        setDraftId(null);
+        return true;
+      }}
       onClose={() => {}}
       onDockWindow={() => {}}
     />

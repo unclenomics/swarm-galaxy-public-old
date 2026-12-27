@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import {
   ArrowLeftToLineIcon,
+  ArrowRightIcon,
   ChevronLeftIcon,
   ExternalLinkIcon,
   ListIcon,
@@ -26,6 +27,7 @@ import {
 } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { useProjects, useVisibleThreadShells } from "../../state/entities";
@@ -60,7 +62,11 @@ const VIEWPORT_MARGIN_PX = 16;
 const SNAP_DOCK_LEFT_PX = 16;
 const DRAG_THRESHOLD_PX = 5;
 const DOCKED_MAX_WIDTH_RATIO = 0.6;
+/** Board width a docked chat leaves beside it. */
+const MIN_BOARD_WIDTH_PX = 680;
 const DEFAULT_DOCK_WIDTH_PX = 400;
+/** A Chat window at least this size shows the chat list without squeezing the conversation. */
+const ROOMY_CHAT_WINDOW = "(min-width: 52rem) and (orientation: landscape), (min-height: 50rem)";
 const DEFAULT_FLOAT_OFFSET_PX = 48;
 const DEFAULT_FLOAT_HEIGHT_RATIO = 0.72;
 
@@ -166,10 +172,11 @@ function saveDockGeometry(geom: GalaxyChatDockGeometry): void {
   }
 }
 
-function maxDockedWidthFor(vw: number): number {
+function maxDockedWidthFor(vw: number, overlay: boolean): number {
   const minW = Math.min(MIN_DOCK_WIDTH_PX, vw);
   if (vw < 640) return vw;
-  return Math.max(minW, Math.min(vw - VIEWPORT_MARGIN_PX, Math.round(vw * DOCKED_MAX_WIDTH_RATIO)));
+  const room = vw - (overlay ? VIEWPORT_MARGIN_PX : MIN_BOARD_WIDTH_PX);
+  return Math.max(minW, Math.min(room, Math.round(vw * DOCKED_MAX_WIDTH_RATIO)));
 }
 
 function clampFloatingGeometry(
@@ -187,9 +194,9 @@ function clampFloatingGeometry(
   return { ...geom, float: true, x, y, w, h };
 }
 
-function clampDockedWidth(width: number, vw: number): number {
+function clampDockedWidth(width: number, vw: number, overlay: boolean): number {
   const minW = Math.min(MIN_DOCK_WIDTH_PX, vw);
-  return clamp(Math.round(width), minW, maxDockedWidthFor(vw));
+  return clamp(Math.round(width), minW, maxDockedWidthFor(vw, overlay));
 }
 
 function releaseCaptureSafely(target: HTMLElement, pointerId: number): void {
@@ -207,7 +214,8 @@ export interface GalaxyChatDockProps {
   readonly overlay: boolean;
   readonly draftId: number | null;
   readonly onNewChat: () => void;
-  readonly onLeaveDraft: () => void;
+  /** Returns false when the user already left this draft. */
+  readonly onLeaveDraft: () => boolean;
   readonly onClose: () => void;
   readonly popoutName?: string | undefined;
   readonly onDockWindow?: (() => void) | undefined;
@@ -259,9 +267,11 @@ export function GalaxyChatDock({
 
   const standalone = onDockWindow !== undefined;
   const threadListId = useId();
-  const [standaloneThreadsOpen, setStandaloneThreadsOpen] = useState(true);
+  const roomy = useMediaQuery(ROOMY_CHAT_WINDOW);
+  // Null follows the size of the window.
+  const [standaloneThreadsOpen, setStandaloneThreadsOpen] = useState<boolean | null>(null);
   const [threadListOwner, setThreadListOwner] = useState<number | null>();
-  const showThreads = standalone ? standaloneThreadsOpen : threadListOwner === draftId;
+  const showThreads = standalone ? (standaloneThreadsOpen ?? roomy) : threadListOwner === draftId;
   const setShowThreads = (show: boolean) => {
     if (standalone) setStandaloneThreadsOpen(show);
     else setThreadListOwner(show ? draftId : undefined);
@@ -273,7 +283,6 @@ export function GalaxyChatDock({
   );
   const hiddenThreads = new Set(hiddenThreadKeys);
   const draftMode = draftId !== null;
-  const [prompts, setPrompts] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [latestAssistantText, setLatestAssistantText] = useState<string | null>(null);
   const [geom, setGeom] = useState<GalaxyChatDockGeometry>(() => loadDockGeometry());
   const [snapToLeft, setSnapToLeft] = useState(false);
@@ -344,19 +353,7 @@ export function GalaxyChatDock({
     null;
   const chatEnvironmentId =
     selected?.environmentId ?? defaultProject?.environmentId ?? fallbackEnvironmentId;
-  // The editor remounts on selection. Keep unsent text in this dock, scoped to its thread or new chat's project.
-  const promptKey = selectedKey ?? JSON.stringify([chatEnvironmentId, defaultProject?.id]);
-  const setPrompt = (value: string | ((previous: string) => string)) => {
-    setPrompts((previous) => {
-      const current = previous.get(promptKey) ?? "";
-      const text = typeof value === "function" ? value(current) : value;
-      if (current === text) return previous;
-      const next = new Map(previous);
-      if (text) next.set(promptKey, text);
-      else next.delete(promptKey);
-      return next;
-    });
-  };
+  const draftKey = selectedKey ?? JSON.stringify([chatEnvironmentId, defaultProject?.id]);
   const projectSettings = resolveProjectSettings(
     environments.find((entry) => entry.environmentId === defaultProject?.environmentId)
       ?.serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS,
@@ -365,7 +362,7 @@ export function GalaxyChatDock({
   ).settings;
 
   const floatingLayout = geom.float && !onDockWindow ? clampFloatingGeometry(geom, viewport) : null;
-  const dockedWidth = clampDockedWidth(geom.w, viewport.width);
+  const dockedWidth = clampDockedWidth(geom.w, viewport.width, overlay);
 
   const handleClose = () => {
     saveDockGeometry({ ...geom, open: false });
@@ -569,7 +566,7 @@ export function GalaxyChatDock({
       ...geom,
       open: true,
       float: false,
-      w: clampDockedWidth(session.originW + dx, viewport.width),
+      w: clampDockedWidth(session.originW + dx, viewport.width, overlay),
     };
   };
 
@@ -593,9 +590,14 @@ export function GalaxyChatDock({
     saveDockGeometry(committed);
   };
 
+  const showConversation = () => {
+    if (!standalone) setShowThreads(false);
+    else if (!roomy) setStandaloneThreadsOpen(null);
+  };
+
   const handleSelectThread = (threadKey: string) => {
     onLeaveDraft();
-    if (!standalone) setShowThreads(false);
+    showConversation();
     updateView({ chatThreadKey: threadKey });
   };
 
@@ -612,8 +614,8 @@ export function GalaxyChatDock({
   };
 
   const handleThreadCreated = (threadKey: string) => {
-    onLeaveDraft();
-    if (!standalone) setShowThreads(false);
+    if (!onLeaveDraft()) return;
+    showConversation();
     updateView({ chatThreadKey: threadKey });
   };
 
@@ -622,7 +624,8 @@ export function GalaxyChatDock({
     onLatestAssistantText?.(text, selectedKey);
   };
 
-  const pairSource = selected?.environmentId ?? defaultProject?.environmentId ?? fallbackEnvironmentId;
+  const pairSource =
+    selected?.environmentId ?? defaultProject?.environmentId ?? fallbackEnvironmentId;
   const resolvedHeaderSlot =
     headerSlot !== undefined ? (
       headerSlot
@@ -659,6 +662,8 @@ export function GalaxyChatDock({
     : showThreads
       ? gt`Back to chat`
       : gt`Show chats`;
+  // Covering the board, the button names the way back to it.
+  const closeLabel = showScrim ? gt`Back to board` : gt`Close chat`;
   const canDock = isFloating || Boolean(onDockWindow);
   const toggleFloatLabel = canDock ? gt`Dock on the left` : gt`Pop out into a movable window`;
   const conversationTitle = selected ? (
@@ -703,7 +708,8 @@ export function GalaxyChatDock({
             ? // oxlint-disable-next-line shadcn/no-unknown-classes -- .ge-dock.floating selector is defined in ./galaxyTheme.css
               "floating fixed z-50"
             : overlay
-              ? "absolute inset-y-0 left-0 z-40 border-r"
+              ? // `.ge-dock` sets its own position, which would leave the board squeezed beside the chat.
+                "absolute inset-y-0 left-0 z-40 border-r sm:absolute!"
               : "relative left-0 top-0 h-full border-r",
         )}
         style={{ ...themeStyle, ...geomStyle }}
@@ -801,12 +807,12 @@ export function GalaxyChatDock({
                 {canDock ? (
                   <>
                     <ArrowLeftToLineIcon className="size-3 shrink-0" aria-hidden="true" />
-                    <span>{gt`DOCK`}</span>
+                    <span className="@max-lg:hidden">{gt`DOCK`}</span>
                   </>
                 ) : (
                   <>
                     <ExternalLinkIcon className="size-3 shrink-0" aria-hidden="true" />
-                    <span>{gt`POP OUT`}</span>
+                    <span className="@max-lg:hidden">{gt`POP OUT`}</span>
                   </>
                 )}
               </button>
@@ -815,17 +821,28 @@ export function GalaxyChatDock({
 
           <SharedTooltipTrigger
             side="bottom"
-            label={gt`Close chat`}
+            label={closeLabel}
             render={
               <button
                 type="button"
-                // oxlint-disable-next-line shadcn/no-unknown-classes -- .ge-dock-btn selector is defined in ./galaxyTheme.css
-                className="ge-dock-btn inline-flex size-7 shrink-0 items-center justify-center"
-                aria-label={gt`Close chat`}
+                className={cn(
+                  // oxlint-disable-next-line shadcn/no-unknown-classes -- .ge-dock-btn selector is defined in ./galaxyTheme.css
+                  "ge-dock-btn inline-flex h-7 shrink-0 items-center justify-center",
+                  showScrim ? "gap-1 px-1.5 text-3xs font-bold tracking-wider uppercase" : "w-7",
+                )}
+                aria-label={closeLabel}
+                data-active={showScrim ? "true" : undefined}
                 data-galaxy-dock-close=""
                 onClick={handleClose}
               >
-                <XIcon className="size-3.5" aria-hidden="true" />
+                {showScrim ? (
+                  <>
+                    <span>{gt({ context: "the Galaxy board behind the chat" })`Board`}</span>
+                    <ArrowRightIcon className="size-3 shrink-0" aria-hidden="true" />
+                  </>
+                ) : (
+                  <XIcon className="size-3.5" aria-hidden="true" />
+                )}
               </button>
             }
           />
@@ -859,8 +876,7 @@ export function GalaxyChatDock({
             <GalaxyChatView
               key={draftId === null ? selectedKey : `draft:${draftId}`}
               thread={selected}
-              prompt={prompts.get(promptKey) ?? ""}
-              setPrompt={setPrompt}
+              draftKey={draftKey}
               environmentId={chatEnvironmentId}
               defaultProjectId={defaultProject?.id ?? null}
               preferredModelSelection={projectSettings.defaultModelSelection ?? null}

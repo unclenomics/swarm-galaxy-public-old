@@ -1,6 +1,6 @@
 import { useGT } from "gt-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { createPortal, flushSync } from "react-dom";
 
 import { resolvePostMessageOrigin } from "../../lib/gamepadNav";
 import { GalaxyFieldDictation } from "./GalaxyFieldDictation";
@@ -33,7 +33,8 @@ function showTab(host: Window, tab: "galaxy" | "backlog") {
   if (origin !== "*") frame.contentWindow.postMessage({ type: "sg-workspace-show", tab }, origin);
 }
 
-export function useGalaxyWindows(enabled: boolean) {
+/** `onChatDocked` runs when losing the second monitor puts Chat back beside the board. */
+export function useGalaxyWindows(enabled: boolean, onChatDocked: () => void) {
   const [count, setCount] = useState(() => (window.desktopBridge?.onGalaxyDisplays ? 0 : 1));
   const [panes, setPanes] = useState<Panes>({});
   const controls = useRef<{
@@ -41,6 +42,7 @@ export function useGalaxyWindows(enabled: boolean) {
     raise: (view: Secondary) => boolean;
     closeChat: () => void;
   } | null>(null);
+  const handleChatDocked = useEffectEvent(onChatDocked);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bind the native display subscription and own each about:blank window for the lifetime of the board
   useEffect(() => {
@@ -94,8 +96,29 @@ export function useGalaxyWindows(enabled: boolean) {
       opening.set(view, result);
       return result;
     };
+    const closeChat = () => {
+      const chat = current.chat;
+      opening.delete("chat");
+      // Move the chat first: a closed window no longer knows where the caret was.
+      flushSync(() => chat?.dispose());
+      chat?.window.close();
+    };
+    const dockChat = () => {
+      if (!current.chat && !opening.has("chat")) return;
+      const inUse = [window, ...Object.values(current).map((pane) => pane.window)].some((host) =>
+        host.document.hasFocus(),
+      );
+      handleChatDocked();
+      closeChat();
+      // Another board window may have landed on top of the main one.
+      if (inUse) void bridge.revealWindow();
+    };
     controls.current = {
-      ensure,
+      ensure: (view) => {
+        // Popping Chat out by hand asks for its own window again.
+        if (view === "chat") autoPopOutChat = true;
+        return ensure(view);
+      },
       raise: (view) => {
         const pane = current[view];
         if (!pane || pane.window.closed) return opening.has(view);
@@ -105,13 +128,14 @@ export function useGalaxyWindows(enabled: boolean) {
       },
       closeChat: () => {
         autoPopOutChat = false;
-        opening.delete("chat");
-        current.chat?.window.close();
+        closeChat();
       },
     };
     const unsubscribe = bridge.onGalaxyDisplays((next) => {
       setCount(next);
-      // Keep the same DOM and draft on removal. The desktop moves those windows on screen.
+      // On the last monitor a separate Chat window would only cover the board. The desktop moves
+      // the Backlog window on screen, which keeps whatever is open in it.
+      if (previous >= 2 && next < 2) dockChat();
       if (autoPopOutChat && previous < 2 && next >= 2) void ensure("chat");
       if (previous < 3 && next >= 3) void ensure("backlog");
       previous = next;

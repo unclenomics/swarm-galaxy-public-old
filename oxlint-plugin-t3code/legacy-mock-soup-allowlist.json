@@ -273,6 +273,7 @@
   "apps/web/src/components/files/projectFilesQueryState.refresh.test.tsx",
   "apps/web/src/components/files/projectFilesQueryState.test.ts",
   "apps/web/src/components/files/useDirectoryEntries.browser.test.tsx",
+  "apps/web/src/components/galaxy/galaxyDisplays.browser.test.tsx",
   "apps/web/src/components/issue/IssueDetailPanel.browser.test.tsx",
   "apps/web/src/components/issue/IssuesPage.browser.test.tsx",
   "apps/web/src/components/media/AttachmentImage.browser.test.tsx",

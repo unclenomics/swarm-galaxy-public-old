@@ -499,6 +499,13 @@
     color 120ms ease;
 }
 
+/* A narrow chat keeps its header for the conversation's name; the link icon stays. */
+@container (width < 32rem) {
+  .ge-dock-btn.ge-pair-open > span {
+    display: none;
+  }
+}
+
 .ge-dock-btn:hover:not(:disabled) {
   background: var(--bg-surface-2);
   border-color: var(--line-default);

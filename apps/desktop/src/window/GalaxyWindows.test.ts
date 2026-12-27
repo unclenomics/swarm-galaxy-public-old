@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import { galaxyScreens, locateGalaxyWindow, rememberGalaxyWindow } from "./GalaxyWindows.ts";
+import {
+  fitGalaxyWindow,
+  galaxyScreens,
+  locateGalaxyWindow,
+  rememberGalaxyWindow,
+} from "./GalaxyWindows.ts";
 
 const left = { id: 47, workArea: { x: -1920, y: -80, width: 1920, height: 1040 } };
 const center = { id: 3, workArea: { x: 0, y: 0, width: 1536, height: 824 } };
@@ -44,5 +49,33 @@ describe("Galaxy desktop placement", () => {
       maximized: true,
     });
     expect(locateGalaxyWindow("backlog", [], [saved])).toBeUndefined();
+  });
+
+  it("keeps the board in view beside a Chat window on the only monitor", () => {
+    for (const workArea of [
+      { x: 0, y: 0, width: 1536, height: 816 },
+      { x: 0, y: 0, width: 1280, height: 672 },
+      { x: 0, y: 0, width: 911, height: 464 },
+    ]) {
+      const { bounds } = locateGalaxyWindow("chat", [{ id: 1, workArea }], [])!;
+      expect(bounds.x + bounds.width).toBe(workArea.width);
+      expect(bounds.height).toBe(workArea.height);
+      expect(bounds.width).toBeGreaterThanOrEqual(400);
+      expect(bounds.x).toBeGreaterThan(workArea.width / 2);
+    }
+  });
+
+  it("opens Chat on the free monitor when the board was moved to Chat's usual one", () => {
+    const screens = galaxyScreens([left, center]);
+    const board = rememberGalaxyWindow("galaxy", screens, center, center.workArea, false);
+    expect(locateGalaxyWindow("chat", screens, [board])?.bounds).toEqual(left.workArea);
+  });
+
+  it("shrinks a window that no longer fits its monitor and leaves one that fits alone", () => {
+    const laptop = { x: 0, y: 0, width: 1280, height: 672 };
+    expect(fitGalaxyWindow({ x: 300, y: 40, width: 1700, height: 1000 }, laptop)).toEqual(laptop);
+    const small = { x: 100, y: 50, width: 900, height: 600 };
+    expect(fitGalaxyWindow(small, laptop)).toEqual(small);
+    expect(fitGalaxyWindow({ ...small, x: 700 }, laptop)).toEqual({ ...small, x: 380 });
   });
 });

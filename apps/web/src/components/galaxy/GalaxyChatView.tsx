@@ -45,10 +45,10 @@ import {
   TerminalIcon,
   Volume2Icon,
 } from "lucide-react";
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { observeResize } from "../../lib/observeResize";
-import { newMessageId, newThreadId } from "../../lib/utils";
+import { newMessageId, newThreadId, randomUUID } from "../../lib/utils";
 import { useAssistantMessageText, useThreadVisibleTurnItems } from "../../state/entities";
 import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import { startComposerTurn, threadEnvironment } from "../../state/threads";
@@ -65,6 +65,13 @@ import {
 } from "./GalaxyRequests";
 import { GalaxyVoiceInput } from "./GalaxyVoiceInput";
 import { GalaxyChatOptions } from "./GalaxyChatOptions";
+import {
+  type GalaxyDraftImage,
+  rememberGalaxyCaret,
+  restoreGalaxyCaret,
+  updateGalaxyChatDraft,
+  useGalaxyChatDraft,
+} from "./galaxyChatDrafts";
 
 const ACTIVE_TURN_STATUSES = new Set(["preparing", "queued", "starting", "running"]);
 const EMPTY_PROVIDERS_ATOM = Atom.make<ReadonlyArray<ServerProvider>>(Object.freeze([])).pipe(
@@ -537,8 +544,8 @@ export interface GalaxyChatViewProps {
   readonly preferredModelSelection: ModelSelection | null;
   readonly lastModelSelection: ModelSelection | null;
   readonly focusComposer: boolean;
-  readonly prompt: string;
-  readonly setPrompt: (value: string | ((previous: string) => string)) => void;
+  /** Where this chat's unsent message is kept. */
+  readonly draftKey: string;
   readonly onThreadCreated?: ((threadKey: string) => void) | undefined;
   readonly onLatestAssistantText?: ((text: string | null) => void) | undefined;
   readonly onSpeakMessage?: ((text: string) => void) | undefined;
@@ -551,8 +558,7 @@ export function GalaxyChatView({
   preferredModelSelection,
   lastModelSelection,
   focusComposer,
-  prompt,
-  setPrompt,
+  draftKey,
   onThreadCreated,
   onLatestAssistantText,
   onSpeakMessage,
@@ -570,30 +576,25 @@ export function GalaxyChatView({
   );
   const availableModels = activeEnvironmentId !== null ? buildAvailableModelEntries(providers) : [];
 
-  const [draftModelSelectionState, setDraftModelSelectionState] = useState<{
-    readonly threadKey: string | null;
-    readonly selection: ModelSelection;
-  } | null>(null);
-  const [sending, setSending] = useState(false);
+  const { text: prompt, images: attachments, selection, sending } = useGalaxyChatDraft(draftKey);
+  const setPrompt = (value: string | ((previous: string) => string)) =>
+    updateGalaxyChatDraft(draftKey, ({ text }) => ({
+      text: typeof value === "function" ? value(text) : value,
+    }));
+  const setAttachments = (
+    change: (images: ReadonlyArray<GalaxyDraftImage>) => ReadonlyArray<GalaxyDraftImage>,
+  ) => updateGalaxyChatDraft(draftKey, ({ images }) => ({ images: change(images) }));
+  const setSending = (next: boolean) => updateGalaxyChatDraft(draftKey, () => ({ sending: next }));
+  const [threadModelSelection, setThreadModelSelection] = useState<ModelSelection | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [preparing, setPreparing] = useState(false);
-  const [attachments, setAttachments] = useState<
-    Array<{
-      type: "image";
-      id: string;
-      name: string;
-      mimeType: string;
-      sizeBytes: number;
-      dataUrl: string;
-    }>
-  >([]);
   const addImages = async (files: File[]) => {
     if (sending || preparing || !files.length) return;
     setPreparing(true);
     try {
       if (files.length + attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS)
         throw new Error(gt`Too many images. Send fewer at a time.`);
-      const batch: typeof attachments = [];
+      const batch: GalaxyDraftImage[] = [];
       for (const file of files) {
         if (!/^image\/(png|jpeg|webp|gif)$/i.test(file.type) || !file.size)
           throw new Error(gt`Choose a PNG, JPEG, WebP or GIF image.`);
@@ -603,7 +604,7 @@ export function GalaxyChatView({
         const image = prepared.file;
         batch.push({
           type: "image" as const,
-          id: crypto.randomUUID(),
+          id: randomUUID(),
           name: image.name.trim().slice(0, 255) || "screenshot.png",
           mimeType: image.type,
           sizeBytes: image.size,
@@ -630,15 +631,11 @@ export function GalaxyChatView({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const activeThreadKey = threadRef ? scopedThreadKey(threadRef) : null;
-  const draftModelSelection =
-    draftModelSelectionState?.threadKey === activeThreadKey
-      ? draftModelSelectionState.selection
-      : null;
 
   const effectiveSelection = thread
-    ? (draftModelSelection ?? thread.modelSelection)
+    ? (threadModelSelection ?? thread.modelSelection)
     : resolveGalaxyDraftModelSelection(availableModels, [
-        draftModelSelection,
+        selection,
         preferredModelSelection,
         lastModelSelection,
       ]);
@@ -647,6 +644,14 @@ export function GalaxyChatView({
   useEffect(() => {
     if (focusComposer) textareaRef.current?.focus();
   }, [focusComposer]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep typing in place when a monitor change moves Chat to another window
+  useLayoutEffect(() => {
+    const box = textareaRef.current;
+    if (!box) return;
+    restoreGalaxyCaret(draftKey, box);
+    return () => rememberGalaxyCaret(draftKey, box);
+  }, [draftKey]);
 
   const selectedModelEntry = !effectiveSelection
     ? (availableModels[0] ?? null)
@@ -698,8 +703,11 @@ export function GalaxyChatView({
   const persistModelSelection = useOrchestrationCommand(threadEnvironment.setModelSelection);
 
   const commitModelSelection = async (nextSelection: ModelSelection) => {
-    setDraftModelSelectionState({ threadKey: activeThreadKey, selection: nextSelection });
-    if (!thread) return;
+    if (!thread) {
+      updateGalaxyChatDraft(draftKey, () => ({ selection: nextSelection }));
+      return;
+    }
+    setThreadModelSelection(nextSelection);
     const result = await persistModelSelection({
       environmentId: thread.environmentId,
       input: {
@@ -750,6 +758,12 @@ export function GalaxyChatView({
       scroller.scrollTop = scroller.scrollHeight;
     }
     setSending(true);
+    const clearSent = () =>
+      updateGalaxyChatDraft(draftKey, ({ text }) => ({
+        text: text === prompt ? "" : text,
+        images: [],
+        selection: null,
+      }));
     try {
       if (thread) {
         const result = await startTurn({
@@ -777,8 +791,7 @@ export function GalaxyChatView({
           });
           return;
         }
-        setAttachments([]);
-        setPrompt((current) => (current === prompt ? "" : current));
+        clearSent();
         return;
       }
 
@@ -840,11 +853,8 @@ export function GalaxyChatView({
         });
         return;
       }
-      setAttachments([]);
-      setPrompt((current) => (current === prompt ? "" : current));
-      if (textareaRef.current) {
-        onThreadCreated?.(scopedThreadKey(scopeThreadRef(activeEnvironmentId, nextThreadId)));
-      }
+      clearSent();
+      onThreadCreated?.(scopedThreadKey(scopeThreadRef(activeEnvironmentId, nextThreadId)));
     } finally {
       setSending(false);
     }
@@ -1027,20 +1037,24 @@ export function GalaxyChatView({
               event.currentTarget.value = "";
             }}
           />
-          <button
-            type="button"
-            disabled={sending || preparing}
-            aria-label={gt`Attach image`}
-            title={gt`Attach image`}
-            className="p-2 hover:text-(--accent-65)"
-            onClick={() => picker.current?.click()}
-          >
-            {preparing ? (
-              <Loader2Icon className="size-4 animate-spin" />
-            ) : (
-              <ImagePlusIcon className="size-4" />
-            )}
-          </button>
+          <SharedTooltipTrigger
+            label={gt`Attach image`}
+            render={
+              <button
+                type="button"
+                disabled={sending || preparing}
+                aria-label={gt`Attach image`}
+                className="p-2 hover:text-(--accent-65)"
+                onClick={() => picker.current?.click()}
+              >
+                {preparing ? (
+                  <Loader2Icon className="size-4 animate-spin" />
+                ) : (
+                  <ImagePlusIcon className="size-4" />
+                )}
+              </button>
+            }
+          />
           <textarea
             readOnly={sending}
             onPaste={(event) => {
