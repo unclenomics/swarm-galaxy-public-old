@@ -1,4 +1,6 @@
 <!doctype html>
+<!-- Keep the Jinja control flow intact when formatting HTML. -->
+<!-- prettier-ignore -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -28,6 +30,7 @@
       <a href="/">Company switcher</a>
       <a href="#files">Files</a>
       {% if member.role == 'owner' %}<a href="#invitations">Invitations</a>{% endif %}
+      <a href="{{ url_for('work.projects', company=company) }}">Work board</a>
       <a href="#activity">Activity</a>
     </nav>
   </aside>

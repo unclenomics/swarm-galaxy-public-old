@@ -41,3 +41,17 @@ CREATE INDEX IF NOT EXISTS invitations_inbox ON invitations(email, expires);
 CREATE INDEX IF NOT EXISTS members_subject ON members(subject);
 CREATE INDEX IF NOT EXISTS sessions_expiration ON sessions(expires);
 CREATE INDEX IF NOT EXISTS jobs_pending ON jobs(created) WHERE completed IS NULL;
+
+CREATE TABLE IF NOT EXISTS work_projects (
+    company TEXT NOT NULL REFERENCES companies(id),
+    id TEXT NOT NULL, name TEXT NOT NULL, revision INTEGER NOT NULL, board TEXT NOT NULL,
+    PRIMARY KEY (company, id), UNIQUE (company, name)
+);
+CREATE TABLE IF NOT EXISTS work_history (
+    company TEXT NOT NULL, project TEXT NOT NULL, ticket TEXT NOT NULL,
+    revision INTEGER NOT NULL, position INTEGER NOT NULL, created BIGINT NOT NULL,
+    actor TEXT NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL,
+    PRIMARY KEY (company, project, revision, position),
+    FOREIGN KEY (company, project) REFERENCES work_projects(company, id)
+);
+CREATE INDEX IF NOT EXISTS work_timeline ON work_history(company, project, ticket, revision, position);
