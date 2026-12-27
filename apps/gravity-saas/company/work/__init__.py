@@ -53,13 +53,20 @@ def write(query, company, project, user, member, form):
     people = assignees(query, company) if form.get("action") == "assign" and member["role"] == "owner" else ()
     commands = Commands(board, user["email"], member["role"], people)
     key = commands.apply(form)
+    save(query, company, row, commands)
+    return key, board
+
+
+def save(query, company, row, commands):
+    """Commit a board and all its history as one revision, including extension commands."""
+    project, board = row["id"], commands.board
     revision = row["revision"] + 1
     changed = query(
         """UPDATE work_projects SET board=?,revision=?
            WHERE company=? AND id=? AND revision=?""",
         (json.dumps(board, ensure_ascii=False), revision, company, project, row["revision"]),
     ).rowcount
-    require(changed == 1, conflict, 409)
+    require(changed == 1, "The board changed. Reload and try your action again.", 409)
     for index, (ticket, actor, kind, message) in enumerate(commands.events):
         query(
             """INSERT INTO work_history
@@ -67,7 +74,6 @@ def write(query, company, project, user, member, form):
                VALUES (?,?,?,?,?,?,?,?,?)""",
             (company, project, ticket, revision, index, now(), actor, kind, message),
         )
-    return key, board
 
 
 def work_board(db, membership):

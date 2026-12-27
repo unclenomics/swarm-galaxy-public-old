@@ -1,4 +1,4 @@
-{% set mutable = t.state not in ('review','done') %}
+{% set mutable = not t.suspension and t.state not in ('review','done') %}
 {% set in_sprint = t.sprint and t.sprint == board.active %}
 {% set ready = in_sprint and not t.holds %}
 {% set order = board.sprints[t.sprint].order if t.sprint else [] %}
@@ -6,10 +6,17 @@
 <article id="detail" class="box detail" tabindex="-1" aria-label="Ticket details">
   <div class="row spread">
     <div class="meta">{{ type(t) }} <span>{{ t.kind }}</span>{{ status(t) }}</div>
-    {% if can_act and t.state == 'open' %}<button class="quiet small" command="show-modal" commandfor="edit">Edit ticket</button>{% endif %}
+    {% if can_act and mutable and t.state == 'open' %}<button class="quiet small" command="show-modal" commandfor="edit">Edit ticket</button>{% endif %}
   </div>
   <h2>{{ t.title }}</h2>
   {% if t.body %}<p class="body-copy">{{ t.body }}</p>{% endif %}
+  {% if t.production %}
+    {% set shot = t.production %}
+    <p class="criteria">
+      <a href="{{ url_for('content.index',company=company,project=project.id,plan=shot.plan,view='todo',shoot=shot.number,_anchor='shoot') }}">Open shoot {{ shot.number }} in Content</a>
+      · {{ shot.steps|selectattr('result')|list|length }}/6 assignments · Due {{ shot.steps[-1].due }}
+    </p>
+  {% endif %}
   <dl>
     <div><dt>Priority</dt><dd class="p{{ t.priority }}">P{{ t.priority }} · {{ priorities[t.priority-1] }}</dd></div>
     <div><dt>Owner</dt><dd>{{ t.owner or 'Unassigned' }}</dd></div>
@@ -27,7 +34,7 @@
     {% if t.blocker and can_act %}{{ button('unblock','Clear blocker','small') }}{% endif %}
   </div>
   {% endif %}
-  {% if can_act and t.state == 'open' %}
+  {% if can_act and mutable and t.state == 'open' %}
   <div class="row planning">
     <form method="post" class="row grow">{{ command('move', t.id) }}
       <select class="grow" aria-label="Move to sprint" name="sprint">{{ sprint_options(t.sprint) }}</select>
@@ -130,7 +137,7 @@
     {% endif %}
     {% if is_owner and not can_act and t.state == 'running' %}{{ button('interrupt','Interrupt') }}{% endif %}
     {% if (can_act or is_owner) and t.state in ('claimed','paused','failed','changes') %}{{ button('release','Release','quiet') }}{% endif %}
-    {% if t.state == 'review' %}
+    {% if t.state == 'review' and not t.suspension %}
       {% if is_owner %}
         {% if ready %}{{ button('approve','Approve','primary') }}{% endif %}
         <button command="show-modal" commandfor="return">Send back</button>

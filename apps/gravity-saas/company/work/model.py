@@ -62,6 +62,8 @@ def hold_map(board):
             pending[key] = [f"Waiting for {key}"]
             continue
         reasons = [ticket["blocker"]] if ticket["blocker"] else []
+        if ticket.get("suspension"):
+            reasons.append(ticket["suspension"])
         for dep in prerequisites(board, ticket):
             parent = rows.get(dep)
             if parent and parent["state"] == "review" and parent["gate"]:
@@ -77,6 +79,8 @@ def normalized(text):
 
 
 def can_submit(t):
+    if any(not step["result"] for step in t.get("production", {}).get("steps", ())):
+        return False
     return not t.get("required_text") or bool(t.get("draft") and not t.get("missing"))
 
 
@@ -213,7 +217,7 @@ class Commands:
 
     def assign_next(self):
         sid = self.board["active"]
-        if not sid or any(t["state"] in ("running", "paused") for t in self.rows.values()):
+        if not sid or any(t["state"] in ("running", "paused") and not t.get("suspension") for t in self.rows.values()):
             return ""
         pending = hold_map(self.board)
         for key in self.sprints[sid]["order"]:
@@ -256,6 +260,8 @@ class Commands:
 
     def change(self, t, action, form):
         state = t["state"]
+        require(not t.get("suspension") or action in ("block", "unblock", "release", "interrupt"),
+                "This batch is on hold. Check it in Content first.", 409)
         own = t["owner"] in ("", self.actor, WORKER)
         if action in ("approve", "send_back"):
             require(self.role == "owner", "A company owner must review this result.", 403)
@@ -274,6 +280,9 @@ class Commands:
         supervise = self.role == "owner" and action in ("release", "interrupt")
         require(own or supervise, "Already owned by " + t["owner"] + ".", 409)
         if action == "edit" and state == "open":
+            if t.get("production") and t["production"]["steps"][0]["result"]:
+                require(field(form, "title") == t["title"] and field(form, "body", 2000, required=False) == t["body"],
+                        "The completed brief is locked. Keep its original title and text.", 409)
             self.describe(t, form)
             self.record(t, "edited", "Updated the brief, priority or dependencies.")
         elif action == "move" and state == "open":
@@ -329,6 +338,9 @@ class Commands:
             self.check_draft(t, form)
         elif action == "submit" and state == "running":
             self.ready(t)
+            if t.get("production"):
+                require(all(s["result"] for s in t["production"]["steps"]),
+                        "Finish the shoot assignments in Content before sending to review.", 409)
             require(can_submit(t), "Check a draft with every required phrase before sending it to review.", 409)
             if t.get("required_text") and "text" in form:
                 submitted = field(form, "text", 2000).replace("\r\n", "\n")

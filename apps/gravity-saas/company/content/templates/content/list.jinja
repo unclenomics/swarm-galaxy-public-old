@@ -1,0 +1,46 @@
+{% set a=request.args %}
+{% if view=='ideas' %}
+  <section class="pitch">
+    <div><div class="kicker">Campaign brief{% if plan.source %} · Marketing v{{ plan.source.cutVersion }}{% endif %}</div>
+    <p>{{ plan.brief }}</p></div>
+    <div class="sub">{{ groups|length }} batches · {{ plan.capacity }} per day · {{ plan.count * 6 }} assignments</div>
+  </section>
+{% endif %}
+<div class="desk">
+  <section class="box queue" aria-label="Shoots">
+    <form class="row searchbar">
+      <input type="hidden" name="plan" value="{{ plan.id }}">
+      <input type="hidden" name="view" value="{{ view }}">
+      <input type="search" class="grow" name="q" aria-label="Search shoots" value="{{ a.get('q','') }}" placeholder="Find a shoot or blocker">
+      <select name="batch" aria-label="Batch"><option value="">All batches</option>
+        {% for group in groups %}<option value="{{ group.number }}" {{ 'selected' if a.batch==group.number|string }}>Batch {{ group.number }}</option>{% endfor %}
+      </select>
+      {% if plan.approved %}
+        <select name="status" aria-label="Status"><option value="">All states</option>
+          {% for label in statuses %}<option {{ 'selected' if label==a.status }}>{{ label }}</option>{% endfor %}
+        </select>
+        <select name="owner" aria-label="Next owner"><option value="">All owners</option>
+          {% for p in people %}<option {{ 'selected' if p==a.owner }}>{{ p }}</option>{% endfor %}
+        </select>
+      {% endif %}
+      <button>Filter</button>
+      {% if a.status or a.owner or a.batch or a.q %}<a href="{{ link() }}">Clear</a>{% endif %}
+    </form>
+    <div class="list-head"><span>{{ matches|length }} of {{ plan.count }} shoots</span><span>Drafts due</span></div>
+    <div class="scroller" tabindex="0" aria-label="Filtered shoots">
+      {% for item in matches %}
+        {% set s = item.shot %}
+        <a class="shot" href="{{ link(shoot=s.number,batch=a.batch,status=a.status,owner=a.owner,q=a.q,_anchor='shoot') }}" {% if selected==item %}aria-current="true"{% endif %}>
+          <span class="frame">{{ '%02d'|format(s.number) }}</span>
+          <div>
+            <strong>{{ item.title }}</strong>
+            <div class="sub">{{ item.ticket.id or 'Batch ' ~ s.batch }} &nbsp;·&nbsp; {{ item.step.name if item.step else 'All steps recorded' }} {% if item.step %}· {{ item.step.owner.split('@')[0] }}{% endif %}</div>
+            {% if item.holds %}<span class="warning">{{ item.holds|join(' · ') }}</span>{% endif %}
+          </div>
+          <div class="due">{{ day(item.due) }}{{ status(item.status) }}</div>
+        </a>
+      {% else %}<p class="pad">No matching shoots. <a href="{{ link() }}">Show the whole campaign</a></p>{% endfor %}
+    </div>
+  </section>
+  {% if selected %}{% include "content/shoot.jinja" %}{% endif %}
+</div>

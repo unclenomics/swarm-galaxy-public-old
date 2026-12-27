@@ -1,0 +1,16 @@
+<svg aria-hidden="true" class="horizon" width="480" height="180" viewBox="0 0 480 180" fill="none">
+  <defs>
+    <linearGradient id="sun" x2="0" y2="1"><stop stop-color="#ffe6a9"/><stop offset="1" stop-color="#f89763"/></linearGradient>
+    <linearGradient id="fade"><stop stop-color="#9ce8bd" stop-opacity="0"/><stop offset="1" stop-color="#9ce8bd"/></linearGradient>
+  </defs>
+  <circle cx="341" cy="89" r="54" fill="url(#sun)"/>
+  <circle cx="341" cy="89" r="62" stroke="#ffdd9b" stroke-opacity=".45"/>
+  <path d="M45 172 297 80l75 32 70-44 48 17v110H0" fill="#21483e"/>
+  <path d="M20 180 265 99l66 36L480 81v110" fill="#102e27"/>
+  {% for i in range(13) %}
+    <path d="M0 {{ 154+5*i }} Q144 {{ 16+10*i }} 263 {{ 105+5*i }} T490 {{ 52+8*i }}" stroke="url(#fade)" stroke-opacity=".65"/>
+  {% endfor %}
+  <path d="M188 89C288 -18 490 5 441 61S193 160 188 89Z" stroke="#bceaba" stroke-opacity=".5"/>
+  <circle cx="253" cy="41" r="4" fill="#d9f6aa"/>
+  <path d="m413 15 2 8 8 2-8 2-2 8-2-8-8-2 8-2zM165 51l2 6 6 2-6 2-2 6-2-6-6-2 6-2z" fill="#c9f1ca"/>
+</svg>

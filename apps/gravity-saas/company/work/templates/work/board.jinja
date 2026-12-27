@@ -29,6 +29,7 @@
 <div class="heading">
   <div><div class="kicker">{{ project.name }} &nbsp; / &nbsp; {{ member.role }}</div><h1>Work board</h1></div>
   <div class="actions">
+    <a href="{{ url_for('content.index',company=company,project=project.id) }}">Content</a>
     {% if is_owner %}
     <button command="show-modal" commandfor="mode" class="secondary">Assignment <strong>{{ board.mode|capitalize }} ▾</strong></button>
     {% else %}<span class="muted">{{ board.mode|capitalize }} assignment</span>{% endif %}

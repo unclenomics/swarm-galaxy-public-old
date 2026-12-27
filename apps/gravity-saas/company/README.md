@@ -59,6 +59,27 @@ Use the project ID with the ticket ID when linking back to the board through
 up to five current sprint, held or review tickets using the shared queue panel.
 Each link opens the original ticket in its filtered view.
 
+### Content
+
+Open a project on the Work board and choose **Content**. A company owner can
+write a brief or start from an approved Marketing brief when the campaign
+extension is installed. Set the daily shoot capacity, batch size, destinations
+and USD budget in Ideas. The first launch is the first destination date.
+A preview is private to the company. It creates no tickets until approved.
+
+Approval puts one ticket per shoot in the project backlog. In **To-do**,
+open a shoot to edit assignments or expand its source to edit each cut and
+its destination drafts. The assigned teammate or a company owner records
+each result in order. Finishing the edit locks the drafts. Once all six
+results are in, use the Work link for the usual sprint and review flow.
+Blockers are shared. Reload to see a teammate’s changes.
+
+**Calendar** moves all pending dates or just one batch. Pause keeps the batch
+on hold until resumed. Resume an interrupted worker from Work. Cancellation
+permanently holds unfinished shoots and removes them from sprints. Recorded
+results, original planned spend and completed tickets stay visible. No channel
+is connected and finishing Posting never publishes anything.
+
 Run `python -B -m unittest -v` for the route, invitation, role, logout,
 cache-header, worker and SQLite restore checks. Set `TEST_GE_POSTGRES` to a
 fresh disposable loopback PostgreSQL database named `ge027_*` to rerun the

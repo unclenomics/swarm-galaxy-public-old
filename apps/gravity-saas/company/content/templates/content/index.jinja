@@ -1,0 +1,84 @@
+{% extends "work/base.jinja" %}
+{% block title %}Content{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ url_for('content.style',company=company,project=project.id) }}">{% endblock %}
+{% block content %}
+{% macro command(action) %}
+  {{ token() }}
+  <input type="hidden" name="revision" value="{{ project.revision }}">
+  <input type="hidden" name="action" value="{{ action }}">
+  {% if plan %}<input type="hidden" name="plan" value="{{ plan.id }}">{% endif %}
+{% endmacro %}
+{% macro crew(index, chosen) %}
+  <select name="owner{{ index }}" aria-label="{{ stages[index][0] }} owner" required>
+    {% for person in people %}<option {{ 'selected' if chosen==person }}>{{ person }}</option>{% endfor %}
+  </select>
+{% endmacro %}
+{% macro status(s) %}<span class="flag {{ s|lower|replace(' ','-') }}">{{ s }}</span>{% endmacro %}
+{% macro close(dialog) %}<button class="quiet square" aria-label="Close" type="button" commandfor="{{ dialog }}" command="close">{{ icon('close') }}</button>{% endmacro %}
+
+<div class="studio">
+  <div class="heading">
+    <div class="row"><h1>Content</h1><span class="eyebrow">Production desk</span></div>
+    <div class="actions">
+      <a class="back" href="{{ work }}">Work board ↗</a>
+      {% if plans %}
+        <details class="switch"><summary>{{ plan.name if plan and not creating else 'Campaigns' }} ▾</summary>
+          <div>{% for p in plans.values() %}<a href="{{ link(plan=p.id,view='todo' if p.approved else 'ideas') }}">{{ p.name }} · {{ 'Approved' if p.approved else 'Preview' }}</a>{% endfor %}</div>
+        </details>
+        {% if is_owner %}<a class="cta" href="{{ link(view='ideas',new=1) }}">{{ icon('plus') }} New plan</a>{% endif %}
+      {% endif %}
+    </div>
+  </div>
+  {% for note in get_flashed_messages() %}<div role="status" class="saved">{{ icon('check') }} {{ note }}</div>{% endfor %}
+  {% if creating %}
+    {% include "content/ideas.jinja" %}
+  {% else %}
+    <section class="strip" aria-label="Campaign totals">
+      {% include "content/horizon.jinja" %}
+      <div class="film-title">
+        <div class="kicker">{{ 'Approved plan' if plan.approved else 'Preview · no tickets yet' }} &nbsp; / &nbsp; Launch {{ day(plan.launch) }} {{ plan.launch[:4] }}</div>
+        <h2>{{ plan.name }}</h2>
+        <p>{{ plan.channels|join('  ·  ') }}</p>
+      </div>
+      <div class="numbers">
+        {% for n,l in [(plan.count,'Shoots'),(total_cuts,'Cuts'),(total_drafts,'Destination drafts'),('$' + '{:,.2f}'.format(plan.cents/100),'Budget')] %}
+          <div><strong>{{ n }}</strong><span>{{ l }}</span></div>
+        {% endfor %}
+      </div>
+    </section>
+    <div class="bar">
+      <nav class="views" aria-label="Content views">
+        {% for v,name in [('ideas','Ideas'),('todo','To-do'),('calendar','Calendar')] %}
+          <a href="{{ link(view=v) }}" {{ 'aria-current=page' if view==v }}>{{ name }}
+            {% if v=='todo' %}<span>{{ plan.count if plan.approved else 0 }}</span>{% endif %}
+          </a>
+        {% endfor %}
+      </nav>
+      <div class="actions">
+        {% if held %}<a class="danger" href="{{ link(view='todo',status='Held') }}">{{ held }} held</a>{% endif %}
+        {% if is_owner %}
+          <button class="small" command="show-modal" commandfor="launch">Move launch</button>
+          <dialog id="launch" aria-labelledby="launch-title">
+            <div class="row spread"><h2 id="launch-title">Move launch</h2>{{ close('launch') }}</div>
+            <p>Shift pending assignments by the same number of days. Completed work and cancelled shoots keep their dates.</p>
+            <form class="stack" method="post">{{ command('replan') }}
+              <label>New launch date<input name="launch" type="date" required value="{{ plan.launch }}"></label>
+              <button class="primary">Move pending work</button>
+            </form>
+          </dialog>
+          {% if not plan.approved %}
+            <form method="post">{{ command('approve') }}<button class="primary">Approve {{ plan.count }} shoots</button></form>
+          {% endif %}
+        {% endif %}
+      </div>
+    </div>
+    {% if view=='calendar' %}
+      {% include "content/calendar.jinja" %}
+    {% elif view=='todo' and not plan.approved %}
+      <section class="box pad"><h2>No tickets yet</h2><p>Check the assignments in <a href="{{ link(view='ideas') }}">Ideas</a>. Approval adds one ticket to Work for each shoot.</p></section>
+    {% else %}
+      {% include "content/list.jinja" %}
+    {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

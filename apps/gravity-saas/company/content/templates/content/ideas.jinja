@@ -1,0 +1,50 @@
+<section class="strip intro">
+  {% include "content/horizon.jinja" %}
+  <div class="film-title">
+    <div class="kicker">Ideas &nbsp; / &nbsp; New campaign</div>
+    <h2>Plan a month of shoots</h2>
+    <p>Review a schedule before adding tickets. Each shoot keeps its cuts and destination drafts together.</p>
+  </div>
+</section>
+{% if is_owner %}
+{% set v=request.form if error and request.form.action=='preview' else {} %}
+{% if marketing %}
+  <form class="row import" method="get">
+    <input type="hidden" name="new" value="1">
+    <label class="grow">Start from Marketing
+      <select name="source"><option value="">Write a new brief</option>
+        {% for id,ref in briefs.items() %}<option value="{{ id }}" {{ 'selected' if source==ref }}>{{ ref.name }} · {{ ref.title }} · v{{ ref.link.cutVersion }}</option>{% endfor %}
+      </select>
+    </label>
+    <button>Use brief</button><a href="{{ url_for('marketing',company=company) }}">Open Marketing ↗</a>
+  </form>
+{% endif %}
+<form class="creator" method="post">
+  {{ command('preview') }}
+  {% if source %}<input type="hidden" name="source" value="{{ source.link.cut }}">{% endif %}
+  <section class="box pad stack">
+    <div class="row spread"><h2>Creative brief</h2><span class="kicker">01 / Direction</span></div>
+    <label>Campaign name<input name="name" required maxlength="72" placeholder="Name this launch" value="{{ v.get('name',source.name if source else '') }}"></label>
+    <label>Brief<textarea name="brief" rows="5" maxlength="2000" required placeholder="Who is it for? What should each shoot prove?">{{ v.get('brief',source.brief if source else '') }}</textarea></label>
+    {% if source %}<p>Approved version {{ source.link.cutVersion }} · {{ source.call }}</p>{% endif %}
+    <label>Destinations, separated by commas<input name="channels" maxlength="300" required placeholder="Shorts, Reels, TikTok" value="{{ v.get('channels',source.channels if source else '') }}"></label>
+    <div class="pair">
+      <label>First launch<input type="date" name="launch" required value="{{ v.get('launch',source.launch if source else '') }}"></label>
+      <label>Total budget (USD)<input type="number" name="budget" min="0" max="99999999.99" step="0.01" required value="{{ v.get('budget',source.budget if source else '') }}"></label>
+    </div>
+  </section>
+  <section class="box pad stack">
+    <div class="row spread"><h2>Production rhythm</h2><span class="kicker">02 / Capacity</span></div>
+    <div class="pair">
+    {% for key,label,default,limit in [('shoots','Shoots',30,31),('cuts','Cuts per shoot',4,8),('capacity','Shoots per day',1,7),('batch','Shoots per batch',6,31)] %}
+      <label>{{ label }}<input type="number" name="{{ key }}" required min="1" max="{{ limit }}" value="{{ v.get(key,default) }}"></label>
+    {% endfor %}
+    </div>
+    <p>Briefs start six days before launch. Each assignment waits for the previous one.</p>
+    <div class="pair">
+      {% for stage in stages %}<label>{{ stage[0] }}{{ crew(loop.index0,v.get('owner' ~ loop.index0,user.email)) }}</label>{% endfor %}
+    </div>
+    <button class="primary">Preview schedule →</button>
+  </section>
+</form>
+{% else %}<p>A company owner can create the first campaign. Approved shoots will appear here.</p>{% endif %}

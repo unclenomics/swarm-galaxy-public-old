@@ -17,6 +17,7 @@ from flask import (
 from .identity import LocalIdentity, Supabase, email_address
 from .store import Database, create_company, event, invite, new_id, now
 from .work import work_board
+from .content import content_board
 
 DEMO_ACCOUNTS = {
     "owner@alder.example": "alder-owner", "owen@alder.example": "alder-operator",
@@ -108,6 +109,7 @@ def create_app(db, identity, origin, secret, *, local=False):
 
     # Company templates, including .jinja partials, always render HTML.
     app.jinja_env.autoescape = True
+    app.register_blueprint(content_board(db, membership))
     app.register_blueprint(work_board(db, membership))
 
     @app.get("/health")
