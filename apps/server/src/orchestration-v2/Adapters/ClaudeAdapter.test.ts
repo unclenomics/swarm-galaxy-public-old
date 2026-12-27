@@ -475,6 +475,8 @@ type ClaudeHarness = Effect.Success<ReturnType<typeof makeClaudeHarness>>;
 it.effect("records Claude's SDK boundary without changing its request", () =>
   Effect.gen(function* () {
     const cwd = yield* makeRequestEvidenceFixture();
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
     const plain = yield* makeClaudeHarness();
     const traced = yield* makeClaudeHarness();
     const recorder = testEvidence("claude");
@@ -502,6 +504,83 @@ it.effect("records Claude's SDK boundary without changing its request", () =>
       ],
     });
     assertNoFixtureMarkers(tracedOffer);
+    const plainOptions = plain.claude.latestOptions();
+    const tracedOptions = traced.claude.latestOptions();
+    assert.deepEqual(tracedOptions?.systemPrompt, plainOptions?.systemPrompt);
+    assert.deepEqual(tracedOptions?.tools, plainOptions?.tools);
+    assert.deepEqual(tracedOptions?.settingSources, plainOptions?.settingSources);
+    const hook = tracedOptions?.hooks?.InstructionsLoaded?.[0]?.hooks[0];
+    const sessionId = tracedOptions?.sessionId;
+    if (hook === undefined || sessionId === undefined)
+      throw new Error("Missing Claude load callback");
+    const promptId = traced.claude.promptUuid(0);
+    const parentPath = path.join(cwd, "CLAUDE.md");
+    const importedPath = path.join(cwd, "imported.md");
+    const onLoad = {
+      hook_event_name: "InstructionsLoaded",
+      session_id: sessionId,
+      transcript_path: path.join(cwd, "planted-secret-transcript.jsonl"),
+      prompt_id: promptId,
+      cwd,
+      file_path: parentPath,
+      memory_type: "Project",
+      load_reason: "nested_traversal",
+    } as const;
+    yield* Effect.promise(async () => {
+      const options = { signal: new AbortController().signal };
+      assert.deepEqual(await hook(onLoad, undefined, options), {});
+      assert.deepEqual(
+        await hook(
+          {
+            ...onLoad,
+            file_path: importedPath,
+            load_reason: "include",
+            parent_file_path: parentPath,
+          },
+          undefined,
+          options,
+        ),
+        {},
+      );
+      await hook({ ...onLoad, prompt_id: "a-different-prompt" }, undefined, options);
+      await hook({ ...onLoad, agent_id: "a-native-subagent" }, undefined, options);
+    });
+    const afterLoad = recorder.snapshot("adapter-returned");
+    const loads = afterLoad.observations.flatMap(({ providerEvent }) =>
+      providerEvent ? [providerEvent] : [],
+    );
+    assert.deepEqual(loads, [
+      {
+        kind: "claude-instructions-loaded",
+        file: "CLAUDE.md",
+        scope: "Project",
+        reason: "nested_traversal",
+        attribution: "prompt",
+      },
+      {
+        kind: "claude-instructions-loaded",
+        file: "other",
+        scope: "Project",
+        reason: "include",
+        attribution: "prompt",
+      },
+    ]);
+    assert.equal(afterLoad.observations.at(-1)?.text[1]?.fingerprint, fingerprint(parentPath));
+    assert.notInclude(JSON.stringify(afterLoad), importedPath);
+    assert.notInclude(JSON.stringify(afterLoad), "planted-secret-transcript");
+    const resultText = yield* fs.readFileString(path.join(cwd, "assignments.md"));
+    yield* traced.claude.emitAndWait(
+      F.toolResult({ toolUseId: "read-assignments-185", content: resultText }),
+    );
+    const later = recorder.snapshot("adapter-returned").observations.at(-1);
+    assert.equal(later?.providerEvent?.kind, "claude-tool-result");
+    assert.equal(later?.text[0]?.fingerprint, fingerprint(resultText));
+    assert.isFalse(
+      record.observations.some(({ text }) =>
+        text.some((block) => block.fingerprint === fingerprint(resultText)),
+      ),
+    );
+    assert.notInclude(JSON.stringify(later), resultText);
   }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
 );
 

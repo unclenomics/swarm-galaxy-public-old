@@ -17,11 +17,11 @@ operation may have reached its adapter boundary before the error.
 
 ## What the worker can observe
 
-| Adapter                    | Evidence                                                                                                                                                             |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude                     | SDK query options with T3-supplied instruction text measured at query open. Prompt and steer text blocks before T3 offers them to the SDK.                           |
-| Codex                      | Text inputs and T3 additional context at `turn/start` and `turn/steer`. Explicit history at `thread/inject_items` and explicit compaction at `thread/compact/start`. |
-| All other enabled adapters | Run outcome and attribution, with request content marked unavailable.                                                                                                |
+| Adapter                    | Evidence                                                                                                                                                                                                                   |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude                     | T3 instruction, prompt and steer text at the SDK handoff. The SDK's `InstructionsLoaded` hook reports file scope, reason and import parent. Live user tool-result frames and compaction boundaries add later observations. |
+| Codex                      | Text and context at the app-server handoff, including explicit history and compaction requests. App-server completion notifications add tool results, hook context and compaction observations.                            |
+| All other enabled adapters | Run outcome and attribution, with request content marked unavailable.                                                                                                                                                      |
 
 The downstream field remains `unknown`. The SDK or app server can load user and
 workspace rules, follow imports, rehydrate and compact history, invoke tools or
@@ -31,8 +31,14 @@ When Codex reports instruction sources as part of opening, resuming or forking
 a session, later start evidence carries the report's time and file categories.
 This is a report about that session load. It cannot establish which file
 contents entered a later model request.
-Native callbacks, tool replies, internal context changes and provider-created
-turns outside those adapter calls have no content evidence here.
+A `provider.report` observation follows the provider's event stream. The
+observation order is the order T3 received the events. A Claude instruction
+load without a prompt identifier carries session attribution. A load with
+an identifier is only recorded when T3 can match it to the active prompt.
+A report describes which file the provider loaded. An import links to its
+parent by keyed path fingerprint, with the path itself omitted.
+Reports are scoped to tracked T3 turns. Provider-internal child turns,
+hidden requests, and events without safe correlation remain unavailable.
 
 Stored text evidence consists of the source category, exact UTF-8 byte count,
 recognized rule-file references and a keyed fingerprint. The key lives only
@@ -59,8 +65,10 @@ vp test run --maxWorkers=1 \
 These fixtures make no model calls. They compare T3's outgoing SDK and app-server
 requests with tracing on and off. The nested rule files, imported file and
 referenced-only assignments file use separate markers. Their contents are
-absent at the observed boundary in these fixtures. The simulated later tool
-result appears in a steer, and the original start omits it. The checks also
+absent at the observed boundary in these fixtures. Simulated native load,
+hook and tool events show up only when the provider reports them. The later
+tool result also appears in a separate steer test, and the original start
+omits it. The checks also
 cover resumed and compacted context, a failed native request, linked parent
 identity, an opaque recorder, a file edit after capture, and access control.
 The planted secret is absent from the database record and the authenticated

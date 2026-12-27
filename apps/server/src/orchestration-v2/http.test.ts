@@ -503,6 +503,19 @@ it.effect("serves safe request evidence from a delegated worker's run", () =>
     expect(capture).toBeDefined();
     capture!.observe("claude.query.offer", [{ source: "message", text: secret }], 0);
     yield* capture!.persist("adapter-returned");
+    yield* capture!.report(
+      {
+        kind: "claude-instructions-loaded",
+        file: "other",
+        scope: "Project",
+        reason: "include",
+        attribution: "session",
+      },
+      [{ source: "provider-instruction-path", text: `/workspace/${secret}/imported.md` }],
+    );
+    yield* capture!.report({ kind: "claude-tool-result" }, [
+      { source: "provider-tool-result", text: secret },
+    ]);
     const response = yield* Effect.promise(() =>
       handler(
         new Request(
@@ -522,10 +535,23 @@ it.effect("serves safe request evidence from a delegated worker's run", () =>
         projectId: thread.projectId,
         runId: rolledBackRun.id,
         parent,
+        status: "adapter-returned",
         downstream: "unknown",
-        observations: [{ text: [{ utf8Bytes: Buffer.byteLength(secret) }] }],
+        observations: [
+          { text: [{ utf8Bytes: Buffer.byteLength(secret) }] },
+          { providerEvent: { kind: "claude-instructions-loaded", reason: "include" } },
+          {
+            providerEvent: { kind: "claude-tool-result" },
+            text: [{ utf8Bytes: Buffer.byteLength(secret) }],
+          },
+        ],
       },
     ]);
+    const sql = Context.get(services, SqlClient.SqlClient);
+    const stored = yield* sql<{ evidence: string }>`SELECT evidence FROM provider_request_evidence`;
+    expect(stored).toHaveLength(1);
+    expect(stored[0]?.evidence).not.toContain(secret);
+    expect(stored[0]?.evidence).not.toContain("imported.md");
   }).pipe(Effect.scoped),
 );
 

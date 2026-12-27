@@ -761,6 +761,7 @@ export const ProviderRequestEvidenceOperation = Schema.Literals([
   "codex.turn/steer",
   "codex.thread/compact/start",
   "codex.thread/inject_items",
+  "provider.report",
 ]);
 
 export const ProviderRequestEvidenceSource = Schema.Literals([
@@ -768,6 +769,35 @@ export const ProviderRequestEvidenceSource = Schema.Literals([
   "t3-query-instructions",
   "t3-additional-context",
   "t3-history",
+  "provider-tool-result",
+  "provider-hook-context",
+  "provider-instruction-path",
+  "provider-parent-instruction-path",
+]);
+
+export const ProviderRequestReportedEvent = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("claude-instructions-loaded"),
+    file: Schema.Literals(["AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", "assignments.md", "other"]),
+    scope: Schema.Literals(["User", "Project", "Local", "Managed"]),
+    reason: Schema.Literals([
+      "session_start",
+      "nested_traversal",
+      "path_glob_match",
+      "include",
+      "compact",
+    ]),
+    attribution: Schema.Literals(["prompt", "session"]),
+  }),
+  Schema.Struct({
+    kind: Schema.Literals([
+      "claude-tool-result",
+      "claude-context-compacted",
+      "codex-tool-result",
+      "codex-hook-context",
+      "codex-context-compacted",
+    ]),
+  }),
 ]);
 
 export const ProviderInstructionSourceReport = Schema.Struct({
@@ -798,6 +828,7 @@ export const ProviderRequestEvidenceV1 = Schema.Struct({
       operation: ProviderRequestEvidenceOperation,
       attachmentCount: Schema.Number,
       providerReportedSources: Schema.optional(ProviderInstructionSourceReport),
+      providerEvent: Schema.optional(ProviderRequestReportedEvent),
       text: Schema.Array(
         Schema.Struct({
           source: ProviderRequestEvidenceSource,

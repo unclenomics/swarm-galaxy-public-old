@@ -665,16 +665,23 @@ export interface ProviderAdapterEnsureThreadInput {
   readonly forceNewNativeThread?: boolean;
 }
 
+export interface ProviderAdapterRequestEvidenceText {
+  readonly source: (typeof import("@t3tools/contracts/environmentHttp").ProviderRequestEvidenceSource)["Type"];
+  readonly text: string;
+}
+
 export interface ProviderAdapterRequestEvidence {
   readonly observe: (
     operation: (typeof import("@t3tools/contracts/environmentHttp").ProviderRequestEvidenceOperation)["Type"],
-    blocks: ReadonlyArray<{
-      readonly source: (typeof import("@t3tools/contracts/environmentHttp").ProviderRequestEvidenceSource)["Type"];
-      readonly text: string;
-    }>,
+    blocks: ReadonlyArray<ProviderAdapterRequestEvidenceText>,
     attachmentCount: number,
     providerReportedSources?: (typeof import("@t3tools/contracts/environmentHttp").ProviderInstructionSourceReport)["Type"],
   ) => void;
+  readonly report: (
+    event: (typeof import("@t3tools/contracts/environmentHttp").ProviderRequestReportedEvent)["Type"],
+    blocks?: ReadonlyArray<ProviderAdapterRequestEvidenceText>,
+    attachmentCount?: number,
+  ) => Effect.Effect<void>;
 }
 
 export interface ProviderAdapterTurnInput {

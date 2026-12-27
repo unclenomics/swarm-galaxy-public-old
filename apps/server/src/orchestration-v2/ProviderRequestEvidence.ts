@@ -1,7 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import -- the adapter observer is synchronous and hashes text before it can leave the process.
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 
-import { ProviderRequestEvidenceV1 } from "@t3tools/contracts/environmentHttp";
+import {
+  ProviderRequestEvidenceV1,
+  ProviderRequestReportedEvent,
+} from "@t3tools/contracts/environmentHttp";
 import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderAdapterRequestEvidence } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
@@ -9,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
@@ -37,6 +41,7 @@ const MAX_FINGERPRINT_BYTES = 1024 * 1024;
 // A process-local key prevents offline guessing of short or sensitive text from the stored evidence.
 let fingerprintKey: Buffer | undefined;
 const decodeEvidence = Schema.decodeUnknownEffect(Schema.fromJsonString(ProviderRequestEvidenceV1));
+const isProviderEvent = Schema.is(ProviderRequestReportedEvent);
 
 export function makeRequestEvidence(
   identity: Identity,
@@ -47,21 +52,23 @@ export function makeRequestEvidence(
   const observations: Array<Evidence["observations"][number]> = [];
   let observationsOmitted = 0;
   let textBlocks = 0;
-  const observe: ProviderAdapterRequestEvidence["observe"] = (
-    operation,
-    blocks,
-    attachmentCount,
-    providerReportedSources,
-  ) => {
+  const observe = (
+    operation: Parameters<ProviderAdapterRequestEvidence["observe"]>[0],
+    blocks: NonNullable<Parameters<ProviderAdapterRequestEvidence["report"]>[1]>,
+    attachmentCount: number,
+    providerReportedSources?: Parameters<ProviderAdapterRequestEvidence["observe"]>[3],
+    providerEvent?: Parameters<ProviderAdapterRequestEvidence["report"]>[0],
+  ): boolean => {
     if (observations.length === MAX_OBSERVATIONS || textBlocks + blocks.length > MAX_TEXT_BLOCKS) {
       observationsOmitted++;
-      return;
+      return observationsOmitted === 1;
     }
     try {
       observations.push({
         operation,
         attachmentCount,
         ...(providerReportedSources === undefined ? {} : { providerReportedSources }),
+        ...(providerEvent === undefined ? {} : { providerEvent }),
         text: blocks.map(({ source, text }) => {
           const utf8Bytes = Buffer.byteLength(text);
           return {
@@ -78,12 +85,25 @@ export function makeRequestEvidence(
         }),
       });
       textBlocks += blocks.length;
+      return true;
     } catch {
       observationsOmitted++;
+      return observationsOmitted === 1;
     }
   };
+  const recordReport = (
+    event: Parameters<ProviderAdapterRequestEvidence["report"]>[0],
+    blocks: NonNullable<Parameters<ProviderAdapterRequestEvidence["report"]>[1]> = [],
+    attachmentCount = 0,
+  ) =>
+    isProviderEvent(event) && observe("provider.report", blocks, attachmentCount, undefined, event);
   return {
     observe,
+    recordReport,
+    report: (...args: Parameters<typeof recordReport>) =>
+      Effect.sync(() => {
+        recordReport(...args);
+      }),
     snapshot: (status: Evidence["status"]): Evidence => ({
       ...identity,
       version: 1,
@@ -124,10 +144,13 @@ export const openRequestEvidence = Effect.fn("ProviderRequestEvidence.open")(
               threadId: parentThreadId,
             },
     });
-    const persist = (status: Evidence["status"]) =>
-      Effect.suspend(() =>
-        writeRequestEvidence(sql.value, capture.snapshot(status), Date.now()),
-      ).pipe(
+    let status: Evidence["status"] = "pending";
+    const writer = yield* Semaphore.make(1);
+    const save = writer
+      .withPermits(1)(
+        Effect.suspend(() => writeRequestEvidence(sql.value, capture.snapshot(status), Date.now())),
+      )
+      .pipe(
         Effect.catchCause((cause) =>
           Cause.hasInterrupts(cause)
             ? Effect.interrupt
@@ -137,6 +160,10 @@ export const openRequestEvidence = Effect.fn("ProviderRequestEvidence.open")(
               }),
         ),
       );
+    const persist = (next: Evidence["status"]) =>
+      Effect.sync(() => {
+        status = next;
+      }).pipe(Effect.andThen(save));
     const complete = (exit: Exit.Exit<unknown, unknown>) =>
       persist(
         Exit.isSuccess(exit)
@@ -145,7 +172,9 @@ export const openRequestEvidence = Effect.fn("ProviderRequestEvidence.open")(
             ? "interrupted"
             : "failed",
       );
-    return { observe: capture.observe, persist, complete };
+    const report: ProviderAdapterRequestEvidence["report"] = (...args) =>
+      Effect.suspend(() => (capture.recordReport(...args) ? save : Effect.void));
+    return { observe: capture.observe, report, persist, complete };
   },
   (effect, input) =>
     effect.pipe(

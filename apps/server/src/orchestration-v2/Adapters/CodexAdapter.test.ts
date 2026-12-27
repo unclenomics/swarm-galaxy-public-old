@@ -994,9 +994,43 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
   it.effect("records Codex handoff text without changing turn/start", () =>
     Effect.gen(function* () {
       const cwd = yield* makeRequestEvidenceFixture();
-      const plain = yield* openCodexHarness();
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const resultText = yield* fs.readFileString(path.join(cwd, "assignments.md"));
+      const hookText = "Codex hook context marker LIME-TOWER-185";
+      const onTurnStart: FakeCodexClientOptions["onTurnStart"] = ({
+        threadId,
+        turnId,
+        controller,
+      }) =>
+        Effect.gen(function* () {
+          yield* controller.emitItem({
+            phase: "completed",
+            threadId,
+            turnId,
+            item: {
+              type: "hookPrompt",
+              id: "hook-context-185",
+              fragments: [{ hookRunId: "hook-185", text: hookText }],
+            },
+          });
+          yield* controller.emitItem({
+            phase: "completed",
+            threadId,
+            turnId,
+            item: {
+              type: "functionCallOutput",
+              id: "later-tool-output-185",
+              name: "read",
+              output: resultText,
+            },
+          });
+          yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+        });
+      const plain = yield* openCodexHarness({ client: { onTurnStart } });
       const traced = yield* openCodexHarness({
         client: {
+          onTurnStart,
           onRequest: (method, _params, _controller, fallback) =>
             method === "thread/start" || method === "thread/resume"
               ? fallback().pipe(
@@ -1031,19 +1065,31 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assertNoFixtureMarkers(tracedRequest.params);
       const record = recorder.snapshot("adapter-returned");
       assert.equal(record.downstream, "unknown");
-      const sourceReport = record.observations.at(-1)?.providerReportedSources;
+      const start = record.observations.find(({ operation }) => operation === "codex.turn/start");
+      const sourceReport = start?.providerReportedSources;
       assert.deepEqual(sourceReport?.names, ["AGENTS.md", "AGENTS.override.md"]);
       assert.notInclude(JSON.stringify(record), "private-fixture");
       assert.deepEqual(
         traced.controller.requests().map(({ method }) => method),
         plain.controller.requests().map(({ method }) => method),
       );
-      assert.deepEqual(record.observations.at(-1)?.text.at(-1), {
+      assert.deepEqual(start?.text.at(-1), {
         source: "message",
         utf8Bytes: Buffer.byteLength(prompt),
         fingerprint: fingerprint(prompt),
         references: ["assignments.md"],
       });
+      assert.deepEqual(
+        record.observations
+          .filter(({ providerEvent }) => providerEvent)
+          .map(({ providerEvent, text }) => [providerEvent?.kind, text[0]?.fingerprint]),
+        [
+          ["codex-hook-context", fingerprint(hookText)],
+          ["codex-tool-result", fingerprint(resultText)],
+        ],
+      );
+      assert.notInclude(JSON.stringify(record), hookText);
+      assert.notInclude(JSON.stringify(record), resultText);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -2843,6 +2889,10 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       ]);
       assert.equal(evidence.snapshot("adapter-returned").downstream, "unknown");
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.equal(
+        evidence.snapshot("adapter-returned").observations.at(-1)?.providerEvent?.kind,
+        "codex-context-compacted",
+      );
       const items = harness
         .eventsOf("turn_item.updated")
         .flatMap((event) => (event.turnItem.type === "compaction" ? [event.turnItem] : []));

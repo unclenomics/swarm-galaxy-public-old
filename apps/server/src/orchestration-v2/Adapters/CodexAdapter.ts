@@ -673,6 +673,69 @@ function codexDynamicToolOutput(
   return item.success === false ? { success: false } : undefined;
 }
 
+function reportCodexCompletedItem(
+  evidence: ProviderAdapter.ProviderAdapterRequestEvidence,
+  item: CodexSchema.V2ThreadItem,
+): Effect.Effect<void> {
+  switch (item.type) {
+    case "contextCompaction":
+      return evidence.report({ kind: "codex-context-compacted" });
+    case "hookPrompt":
+      return evidence.report(
+        { kind: "codex-hook-context" },
+        item.fragments.map(({ text }) => ({ source: "provider-hook-context", text })),
+      );
+    case "functionCallOutput":
+      return typeof item.output === "string"
+        ? evidence.report({ kind: "codex-tool-result" }, [
+            { source: "provider-tool-result", text: item.output },
+          ])
+        : evidence.report(
+            { kind: "codex-tool-result" },
+            item.output.flatMap((part) =>
+              part.type === "input_text"
+                ? [{ source: "provider-tool-result", text: part.text }]
+                : [],
+            ),
+            item.output.filter((part) => part.type === "input_image" || part.type === "input_audio")
+              .length,
+          );
+    case "commandExecution":
+      return evidence.report(
+        { kind: "codex-tool-result" },
+        item.aggregatedOutput == null
+          ? []
+          : [{ source: "provider-tool-result", text: item.aggregatedOutput }],
+      );
+    case "dynamicToolCall":
+      return evidence.report(
+        { kind: "codex-tool-result" },
+        item.contentItems?.flatMap((part) =>
+          part.type === "inputText" ? [{ source: "provider-tool-result", text: part.text }] : [],
+        ) ?? [],
+        item.contentItems?.filter((part) => part.type !== "inputText").length ?? 0,
+      );
+    case "mcpToolCall": {
+      const content = item.result?.content ?? [];
+      return evidence.report(
+        { kind: "codex-tool-result" },
+        content.flatMap((part) =>
+          part !== null &&
+          typeof part === "object" &&
+          "type" in part &&
+          part.type === "text" &&
+          "text" in part &&
+          typeof part.text === "string"
+            ? [{ source: "provider-tool-result", text: part.text }]
+            : [],
+        ),
+      );
+    }
+    default:
+      return Effect.void;
+  }
+}
+
 const projectCodexDynamicToolItem = Effect.fn("CodexAdapter.projectDynamicToolItem")(function* (
   item: CodexDynamicToolItem,
 ): Effect.fn.Return<CodexDynamicToolProjection, never, Digest.Digest> {
@@ -7187,6 +7250,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               return;
             }
             const { context, settled } = resolved;
+
+            if (
+              !settled &&
+              context.subagent === null &&
+              context.input.requestEvidence !== undefined
+            ) {
+              yield* reportCodexCompletedItem(context.input.requestEvidence, payload.item);
+            }
 
             // A non-streaming reply may carry its first text only on completion.
             if (

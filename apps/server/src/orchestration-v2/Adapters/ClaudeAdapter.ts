@@ -2927,6 +2927,7 @@ export function makeClaudeQueryOptions(input: {
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
   readonly onElicitation?: ClaudeQueryOptions["onElicitation"];
   readonly onStop?: HookCallback;
+  readonly onInstructionsLoaded?: HookCallback;
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
   readonly appendSystemPromptFileText?: string;
@@ -3107,7 +3108,10 @@ export function makeClaudeQueryOptions(input: {
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || browserInstructions || input.onStop !== undefined
+    ...(deviceInstructions ||
+    browserInstructions ||
+    input.onStop !== undefined ||
+    input.onInstructionsLoaded !== undefined
       ? {
           hooks: {
             ...(deviceInstructions || browserInstructions
@@ -3129,6 +3133,9 @@ export function makeClaudeQueryOptions(input: {
                 }
               : {}),
             ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
+            ...(input.onInstructionsLoaded === undefined
+              ? {}
+              : { InstructionsLoaded: [{ hooks: [input.onInstructionsLoaded] }] }),
           },
         }
       : {}),
@@ -13394,6 +13401,32 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             return;
           }
+          const evidence = context.input.requestEvidence;
+          if (
+            evidence !== undefined &&
+            !input.replayed &&
+            context === (yield* Ref.get(activeTurn)) &&
+            parentToolUseIdFromSdkMessage(message) === null
+          ) {
+            if (message.type === "system" && message.subtype === "compact_boundary") {
+              yield* evidence.report({ kind: "claude-context-compacted" });
+            }
+            for (const result of claudeToolResultBlocksFromUserMessage(message)) {
+              if (result.type !== "tool_result") continue;
+              const content = result.content;
+              const parts =
+                typeof content === "string"
+                  ? [{ type: "text", text: content } as const]
+                  : (content ?? []);
+              yield* evidence.report(
+                { kind: "claude-tool-result" },
+                parts.flatMap((part) =>
+                  part.type === "text" ? [{ source: "provider-tool-result", text: part.text }] : [],
+                ),
+                parts.filter((part) => part.type === "image" || part.type === "document").length,
+              );
+            }
+          }
           if (message.type === "stream_event") {
             if (
               !message.parent_tool_use_id &&
@@ -16565,6 +16598,62 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : claudeSdkLaunchArgSettings(launchArgSettings),
             mcpOverrides.sdkSettings,
           );
+          let queryInstalled = false;
+          const onInstructionsLoaded: HookCallback = async (event) => {
+            if (event.hook_event_name !== "InstructionsLoaded" || event.agent_id !== undefined) {
+              return {};
+            }
+            await runPromise(
+              Effect.gen(function* () {
+                const live = yield* Ref.get(queryContext);
+                const active = yield* Ref.get(activeTurn);
+                const ownsHook =
+                  live?.options.hooks?.InstructionsLoaded?.[0]?.hooks.includes(
+                    onInstructionsLoaded,
+                  );
+                if (queryInstalled && (!ownsHook || live?.nativeThreadId !== event.session_id))
+                  return;
+                const scopedTurn =
+                  ownsHook && active?.nativeThreadId === event.session_id ? active : null;
+                if (event.prompt_id !== undefined && scopedTurn?.promptUuid !== event.prompt_id)
+                  return;
+                const evidence =
+                  scopedTurn?.input.requestEvidence ??
+                  (scopedTurn === null && (!queryInstalled || live?.lastTurn === null)
+                    ? turnInput.requestEvidence
+                    : undefined);
+                if (evidence === undefined) return;
+                const name = event.file_path.split(/[/\\]/u).at(-1);
+                yield* evidence.report(
+                  {
+                    kind: "claude-instructions-loaded",
+                    file:
+                      name === "CLAUDE.md" ||
+                      name === "CLAUDE.local.md" ||
+                      name === "AGENTS.md" ||
+                      name === "assignments.md"
+                        ? name
+                        : "other",
+                    scope: event.memory_type,
+                    reason: event.load_reason,
+                    attribution: event.prompt_id === undefined ? "session" : "prompt",
+                  },
+                  [
+                    { source: "provider-instruction-path", text: event.file_path },
+                    ...(event.parent_file_path === undefined
+                      ? []
+                      : [
+                          {
+                            source: "provider-parent-instruction-path" as const,
+                            text: event.parent_file_path,
+                          },
+                        ]),
+                  ],
+                );
+              }).pipe(Effect.ignoreCause),
+            );
+            return {};
+          };
           const queryOptions = makeClaudeQueryOptions({
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,
@@ -16615,6 +16704,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             onUserDialog,
             onElicitation,
             onStop,
+            ...(turnInput.requestEvidence === undefined ? {} : { onInstructionsLoaded }),
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
@@ -16773,6 +16863,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             return context;
           });
+          queryInstalled = true;
           if (shouldResume) {
             yield* markOpenedNativeThread(nativeThreadId);
           }
