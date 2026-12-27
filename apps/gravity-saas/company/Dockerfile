@@ -4,5 +4,6 @@ COPY company/requirements.txt /tmp/company-requirements.txt
 RUN pip install --no-cache-dir -r /tmp/company-requirements.txt
 COPY styles.css .
 COPY company ./company
+COPY script_jobs ./script_jobs
 USER 10000:10000
 CMD ["gunicorn", "--bind=0.0.0.0:8080", "--workers=2", "company.app:hosted()"]

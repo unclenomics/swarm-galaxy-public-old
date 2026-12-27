@@ -2,6 +2,8 @@
 from graphlib import CycleError, TopologicalSorter
 from uuid import uuid4
 
+from ..validation import Refused, require
+
 STATES = {
     "open": "Open", "claimed": "Claimed", "running": "Running", "paused": "Paused",
     "failed": "Failed", "changes": "Changes requested", "review": "In review", "done": "Approved",
@@ -10,17 +12,6 @@ KINDS = ("Ticket", "Bug", "Epic")
 PRIORITIES = ("First", "Soon", "Normal", "Later")
 VIEWS = ("All work", "Sprint", "Backlog", "Held", "Review", "Approved")
 WORKER = "Test worker"
-
-
-class Refused(ValueError):
-    def __init__(self, message, status=400):
-        self.status = status
-        super().__init__(message)
-
-
-def require(condition, message, status=400):
-    if not condition:
-        raise Refused(message, status)
 
 
 def field(form, name, limit=120, *, required=True):

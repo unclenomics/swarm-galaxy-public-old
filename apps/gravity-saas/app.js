@@ -1,3 +1,4 @@
+import { scriptJobs } from "./script_jobs/screen.js";
 import { registry } from "./contracts.js";
 import { element, heading, panel } from "./components.js";
 import { workspaces } from "./fixtures.js";
@@ -112,6 +113,7 @@ const extensions = registry([
     actions: [{ id: "save-preference", run: (value) => request("/api/preferences", "PUT", value) }],
   },
   marketing,
+  scriptJobs,
 ]);
 
 /** @type {readonly import('./contracts.js').Workspace[]} */

@@ -34,6 +34,39 @@ if the route supplies an opaque review-artifact reference. Host paths, raw error
 and queue files stay inside the transport. The preview ships the adapter and
 fixture tests with zero configured film routes. There are no outside integrations.
 
+## Script Jobs
+
+Open Marketing → Content → Script Jobs in a writable preview, or start with a
+company work project. The company view links back to the project’s own tickets.
+For legacy IDs that differ, an owner can match a project ticket in Original
+review. The source ID stays intact. Editors can reorder, write direction and
+review takes. Viewers can inspect them. All takes start in private QA. An owner
+can record or revoke clearance on a checked original. No release action exists.
+
+Prepare a **copy** offline. Pass the script and matching reel or Deck manifests
+explicitly. The converter keeps the original identifiers and revisions and
+replaces paths and URLs with opaque references. It omits raw notes and errors.
+Inspect the identifiers before sharing a file. From this directory run
+
+```sh
+python -B -m script_jobs.importer --sequence 1 copy.json reel.manifest.json > import.json
+```
+
+Choose **Import copy**. Each project accepts one full v1 snapshot series, up to
+256 KB per command. Use a higher sequence for a new snapshot with all previous
+IDs. Missing IDs, changed pins and mismatched manifests stop the import. A
+repeated snapshot preserves edits. The source totals exclude new draft shots.
+The sample in `test_script_jobs.sample(1)` uses fictional data. Its second
+snapshot, `sample(2)`, has no outstanding original reservations.
+
+**Queue handoff** rehearses control of the copy only. Wait for a fresh snapshot
+with no original reservations before transferring. Retry a failed shot or
+reserve a batch, then finish each simulated take and transfer back. Stale
+commands cannot start another take. The shared FilmTransport fixture returns
+simulation receipts only. No worker, asset download or live queue is connected.
+A real cutover would require a separately coordinated freeze and reconciliation
+at the queue owner. Never use this preview as a live lock.
+
 ## Checks
 
 From this directory run:

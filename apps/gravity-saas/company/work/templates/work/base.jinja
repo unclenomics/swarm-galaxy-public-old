@@ -33,7 +33,10 @@
   <nav aria-label="Breadcrumb">
     <a href="{{ url_for('workspace', company=company) }}">{{ member.name }}</a>
     <span>/</span><a href="{{ url_for('work.projects', company=company) }}">Projects</a>
-    {% if project %}<span>/</span><strong>{{ project.name }}</strong>{% endif %}
+    {% if project %}
+      <span>/</span><strong>{{ project.name }}</strong>
+      <span>/</span><a href="{{ url_for('studio.studio', company=company, project=project.id) }}">Script Jobs</a>
+    {% endif %}
   </nav>
   <span class="demo">{{ 'Local demo · ' if local }}Simulated worker</span>
   <form method="post" action="/sign-out">{{ token() }}<button class="quiet">Sign out</button></form>

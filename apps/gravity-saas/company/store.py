@@ -48,6 +48,8 @@ class Database:
             for statement in SCHEMA.read_text(encoding="utf-8").split(";"):
                 if statement.strip():
                     query(statement)
+            from script_jobs.model import SCHEMA as SCRIPT_SCHEMA
+            query(SCRIPT_SCHEMA)
 
     def run_job(self):
         with self.transaction() as query:

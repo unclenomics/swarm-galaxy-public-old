@@ -1,5 +1,6 @@
 """Loopback-only launcher for the devsaas preview."""
 import argparse
+from script_jobs import routes as scripts
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
@@ -10,6 +11,7 @@ import time
 ROOT = Path(__file__).resolve().parent
 PROFILE = json.loads((ROOT / "profile.json").read_text(encoding="utf-8"))
 ASSETS = {
+    **{"/script_jobs/" + k: ("script_jobs/" + k, v) for k, v in scripts.FILES.items()},
     "/": ("index.html", "text/html"),
     "/app.js": ("app.js", "text/javascript"),
     "/contracts.js": ("contracts.js", "text/javascript"),
@@ -110,6 +112,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local():
             return
+        if self.path in scripts.PATHS:
+            return scripts.preview(self)
         if self.path in ASSETS:
             path, mime = ASSETS[self.path]
             self.respond(200, (ROOT / path).read_bytes(), mime)
@@ -122,6 +126,10 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404, {"error": "Unknown preview route"})
 
     def do_PUT(self):
+        if self.path in scripts.PATHS:
+            if self.local():
+                scripts.preview(self, write=True)
+            return
         self.write_preferences("/api/preferences", reset=False)
 
     def do_POST(self):

@@ -8,6 +8,7 @@
     <div class="kicker">Batch {{ s.batch }} &nbsp; / &nbsp; Shoot {{ '%02d'|format(s.number) }} &nbsp; / &nbsp; {{ r.done }} of 6</div>
     {% if t %}<a class="work-link" href="{{ work }}?ticket={{ t.id }}#selection">{{ t.id }} · Work board ↗</a>{% else %}{{ status('Preview') }}{% endif %}
   </div>
+  {% if t %}<a class="work-link" href="{{ url_for('studio.studio',company=company,project=project.id,ticket=t.id) }}">Open shot in Script Jobs ↗</a>{% endif %}
   <h2>{{ r.title }}</h2>
   <p class="copy">{{ r.brief }}</p>
   <div class="row spread">

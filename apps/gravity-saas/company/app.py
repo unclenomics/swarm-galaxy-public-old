@@ -63,6 +63,9 @@ def create_app(db, identity, origin, secret, *, local=False):
             expected = session.get("csrf", "")
             if request.headers.get("Origin") != origin or not expected:
                 abort(403)
+            # Multipart decoding reads up to 64 KB before separating file and form data.
+            if request.endpoint == "studio.data":
+                request.max_form_memory_size = 262_144
             if not hmac.compare_digest(expected.encode(), request.form.get("csrf", "").encode()):
                 abort(403)
 
@@ -71,7 +74,8 @@ def create_app(db, identity, origin, secret, *, local=False):
         response.headers.update({
             "Cache-Control": "private, no-store",
             "Content-Security-Policy": "default-src 'none'; style-src 'self'; "
-            "form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+            "form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+            + ("; script-src 'self'; connect-src 'self'" if request.endpoint == "studio.studio" else ""),
             "X-Content-Type-Options": "nosniff",
             "Referrer-Policy": "same-origin",
         })
@@ -106,6 +110,9 @@ def create_app(db, identity, origin, secret, *, local=False):
         if member is None:
             abort(404)
         return user, member
+
+    from script_jobs.routes import company_extension
+    app.register_blueprint(company_extension(db, membership))
 
     # Company templates, including .jinja partials, always render HTML.
     app.jinja_env.autoescape = True

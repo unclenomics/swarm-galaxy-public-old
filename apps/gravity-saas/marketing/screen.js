@@ -243,6 +243,11 @@ function render({ preferences }) {
       </div>
     </div>
     <p class="mk-foot">Fictional studio · Sep 12, 2026 at 12:00 UTC · No connected accounts or charges. Changes reset on exit or when switching samples.</p>`;
+  const jobs = document.createElement("a");
+  jobs.textContent = "Script Jobs";
+  jobs.className = "mk-jobs";
+  jobs.href = document.querySelector("main[data-campaigns]") ? "./script-jobs" : "#script-jobs";
+  root.querySelector(".mk-tools").prepend(jobs);
   const find = (selector) => root.querySelector(selector);
   const search = find("input[type=search]");
   const map = find(".mk-map");
@@ -271,6 +276,7 @@ function render({ preferences }) {
     root.classList.toggle("mk-compact", compact);
     for (const tab of root.querySelectorAll("[role=tab]")) {
       const active = tab.id === (posting ? "mk-Posting" : "mk-Content");
+      jobs.hidden = posting;
       tab.setAttribute("aria-selected", String(active));
       tab.tabIndex = active ? 0 : -1;
       if (active) find("#mk-panel").setAttribute("aria-labelledby", tab.id);
