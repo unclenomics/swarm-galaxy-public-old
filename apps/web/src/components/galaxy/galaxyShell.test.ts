@@ -329,6 +329,7 @@ describe("Galaxy postMessage parsing and trust checks", () => {
       chatOpen: false,
       setChatOpen: () => opened.push("unexpected"),
       openSettings: () => opened.push("unexpected"),
+      openUsage: () => opened.push("unexpected"),
       openNewChat: () => opened.push("unexpected"),
       openThread: ({ environmentId, threadId }) => opened.push(`${environmentId}:${threadId}`),
     });
@@ -340,69 +341,29 @@ describe("Galaxy postMessage parsing and trust checks", () => {
     }
   });
 
-  it("dispatches sg-shell-open targets to chat dock (toggle + explicit) and settings", () => {
+  it("dispatches board requests to the chat dock or the requested modal", () => {
     const calls: string[] = [];
-
-    applyGalaxyShellOpenMessage(
-      { type: "sg-shell-open", target: "chat" },
-      {
-        chatOpen: false,
-        setChatOpen: (open) => calls.push(`chat:${open}`),
-        openSettings: () => calls.push("settings"),
-        openNewChat: () => calls.push("new-chat"),
-        openThread: ({ threadId }) => calls.push(`thread:${threadId}`),
-      },
-    );
-    applyGalaxyShellOpenMessage(
-      { type: "sg-shell-open", target: "chat" },
-      {
-        chatOpen: true,
-        setChatOpen: (open) => calls.push(`chat:${open}`),
-        openSettings: () => calls.push("settings"),
-        openNewChat: () => calls.push("new-chat"),
-        openThread: ({ threadId }) => calls.push(`thread:${threadId}`),
-      },
-    );
-    applyGalaxyShellOpenMessage(
-      { type: "sg-shell-open", target: "chat", open: true },
-      {
-        chatOpen: true,
-        setChatOpen: (open) => calls.push(`chat:${open}`),
-        openSettings: () => calls.push("settings"),
-        openNewChat: () => calls.push("new-chat"),
-        openThread: ({ threadId }) => calls.push(`thread:${threadId}`),
-      },
-    );
-    applyGalaxyShellOpenMessage(
-      { type: "sg-shell-open", target: "chat", open: false },
-      {
-        chatOpen: true,
-        setChatOpen: (open) => calls.push(`chat:${open}`),
-        openSettings: () => calls.push("settings"),
-        openNewChat: () => calls.push("new-chat"),
-        openThread: ({ threadId }) => calls.push(`thread:${threadId}`),
-      },
-    );
-    applyGalaxyShellOpenMessage(
-      { type: "sg-shell-open", target: "settings" },
-      {
-        chatOpen: false,
-        setChatOpen: () => calls.push("unexpected-chat"),
-        openSettings: () => calls.push("settings"),
-        openNewChat: () => calls.push("new-chat"),
-        openThread: ({ threadId }) => calls.push(`thread:${threadId}`),
-      },
-    );
-
-    const message = parseGalaxyShellOpenMessage({ type: "sg-shell-open", target: "new-chat" });
-    if (!message) throw new Error("Expected a valid new chat request");
-    applyGalaxyShellOpenMessage(message, {
+    const handlers = {
       chatOpen: true,
-      setChatOpen: () => calls.push("unexpected-chat"),
-      openSettings: () => calls.push("unexpected-settings"),
+      setChatOpen: (open: boolean) => calls.push(`chat:${open}`),
+      openSettings: () => calls.push("settings"),
+      openUsage: () => calls.push("usage"),
       openNewChat: () => calls.push("new-chat"),
-      openThread: ({ threadId }) => calls.push(`thread:${threadId}`),
+      openThread: ({ threadId }: { readonly threadId: string }) => calls.push(`thread:${threadId}`),
+    };
+    const chat = { type: "sg-shell-open", target: "chat" } as const;
+    applyGalaxyShellOpenMessage(chat, {
+      ...handlers,
+      chatOpen: false,
     });
+    applyGalaxyShellOpenMessage(chat, handlers);
+    applyGalaxyShellOpenMessage({ ...chat, open: true }, handlers);
+    applyGalaxyShellOpenMessage({ ...chat, open: false }, handlers);
+    for (const target of ["settings", "new-chat", "usage"]) {
+      const message = parseGalaxyShellOpenMessage({ type: "sg-shell-open", target });
+      if (!message) throw new Error(`Expected a valid ${target} request`);
+      applyGalaxyShellOpenMessage(message, handlers);
+    }
 
     expect(calls).toEqual([
       "chat:true",
@@ -411,6 +372,7 @@ describe("Galaxy postMessage parsing and trust checks", () => {
       "chat:false",
       "settings",
       "new-chat",
+      "usage",
     ]);
   });
 });

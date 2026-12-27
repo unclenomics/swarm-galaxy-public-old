@@ -267,6 +267,34 @@
   -webkit-font-smoothing: antialiased;
 }
 
+/* The usage dialog is portaled outside the dock, but follows the same board palette. */
+[data-galaxy-usage] {
+  --appearance-contrast-target: var(--n-100);
+  --icon-muted: var(--n-64);
+  --secondary-label: var(--ink-secondary);
+  --muted-foreground: var(--ink-secondary);
+  --muted: var(--line-default);
+  --border: var(--line-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-galaxy-usage] > header {
+  font-family: var(--ge-font-display);
+  background: linear-gradient(180deg, var(--bg-surface), var(--bg-deck));
+}
+
+[data-galaxy-usage] [data-slot="toggle"][data-pressed] {
+  --background: var(--accent-80);
+  --contrast-input: var(--accent-80);
+  --contrast-foreground: var(--n-12);
+}
+
+[data-galaxy-usage] h2 {
+  font-family: var(--ge-font-display);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
 .ge-theme-root ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

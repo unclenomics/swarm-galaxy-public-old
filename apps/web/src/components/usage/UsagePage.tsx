@@ -10,7 +10,13 @@ import {
   type UsageProviderKind,
   type UsageSummaryInput,
 } from "@t3tools/contracts/usage";
-import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "lucide-react";
+import {
+  CircleAlertIcon,
+  ChevronDownIcon,
+  GaugeIcon,
+  InfoIcon,
+  SlidersHorizontalIcon,
+} from "lucide-react";
 import { T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
 import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
@@ -79,6 +85,8 @@ import {
 import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { AppRouteModal, AppRouteModalClose } from "../AppRouteModal";
+import { buildGalaxyThemeStyle, useGalaxyTheme } from "../galaxy/galaxyTheme";
+import "../galaxy/galaxyTheme.css";
 import { Skeleton } from "../ui/skeleton";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -190,6 +198,7 @@ function UsageModelDialogHost({
 }
 
 export function UsagePage() {
+  const theme = useGalaxyTheme();
   const [preferences, setPreferences] = useState(readUsagePagePreferences);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const hour12 = usePrimarySettings((settings) => resolveHour12(settings.timestampFormat));
@@ -400,7 +409,9 @@ export function UsagePage() {
     <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 @4xl/usage-header:flex">
       <WorkspaceBreadcrumb ariaLabel={gt`Usage breadcrumb`} className="min-w-0">
         <WorkspaceBreadcrumbItem>
-          <h1>
+          <h1 className="flex items-center gap-2 text-sm font-bold tracking-wider text-primary uppercase">
+            <GaugeIcon className="hidden size-4 sm:block" aria-hidden="true" />
+            <span className="hidden sm:inline">T3</span>
             <T>Usage</T>
           </h1>
         </WorkspaceBreadcrumbItem>
@@ -540,8 +551,12 @@ export function UsagePage() {
 
   return (
     <AppRouteModal label={gt`Usage`} actionsRef={modalActionsRef}>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="@container/usage-header flex min-h-12 shrink-0 items-center gap-1 border-b ps-5 pe-2">
+      <div
+        data-galaxy-usage=""
+        style={buildGalaxyThemeStyle(theme)}
+        className="ge-theme-root flex min-h-0 min-w-0 flex-1 flex-col bg-background"
+      >
+        <header className="@container/usage-header flex min-h-12 shrink-0 items-center gap-1 border-b border-t-2 border-t-primary bg-card ps-3 pe-2 sm:ps-5">
           {topbarContent}
           <AppRouteModalClose />
         </header>
@@ -705,12 +720,12 @@ function UsageOverview({
           {message}
         </p>
       ))}
-      <section className="grid gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
+      <section className="grid gap-6 rounded-lg border border-border bg-card p-4 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-5">
           <div className="flex flex-col gap-1">
             <p
               className={cn(
-                "text-4xl font-semibold text-foreground tabular-nums",
+                "text-4xl font-semibold text-primary tabular-nums",
                 figureClass(loadingPartial),
               )}
             >
