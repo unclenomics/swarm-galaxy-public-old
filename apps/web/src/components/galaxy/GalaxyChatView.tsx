@@ -1,3 +1,12 @@
+import {
+  getProviderAttachmentLimitError,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+} from "@t3tools/contracts/chatAttachment";
+import { useAssetUrls } from "~/assets/assetUrls";
+import { isImageAttachment } from "../../types";
+import { prepareImageForAttachment, readFileAsDataUrl } from "../../lib/imageCompression";
+
 import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -29,6 +38,7 @@ import { useGT } from "gt-react";
 import {
   AlertCircleIcon,
   BotIcon,
+  ImagePlusIcon,
   Loader2Icon,
   SendHorizontalIcon,
   SquareIcon,
@@ -330,6 +340,36 @@ function AssistantMessageRow({
   );
 }
 
+function SentScreenshots({
+  environmentId,
+  item,
+}: {
+  environmentId: EnvironmentId;
+  item: Extract<OrchestrationV2ProjectedTurnItem["item"], { type: "user_message" }>;
+}) {
+  const images = item.attachments.filter(isImageAttachment);
+  const urls = useAssetUrls(
+    environmentId,
+    images.map((image) => ({ _tag: "attachment" as const, attachmentId: image.id })),
+  );
+  return (
+    <>
+      {images.map((image, index) =>
+        urls[index] ? (
+          <img
+            key={image.id}
+            src={urls[index]}
+            alt={image.name}
+            className="max-h-48 max-w-full object-contain"
+          />
+        ) : (
+          <span key={image.id}>{image.name}</span>
+        ),
+      )}
+    </>
+  );
+}
+
 function TurnItemRow({
   threadRef,
   projected,
@@ -350,6 +390,9 @@ function TurnItemRow({
             data-ge-msg="user"
             className="max-w-[88%] rounded-xs border border-(--accent-55) border-r-2 border-r-(--accent-65) bg-(--accent-20) px-3 py-2 font-(family-name:--ge-font-ui) text-xs leading-relaxed text-(--ink-primary)"
           >
+            {item.attachments.length > 0 && (
+              <SentScreenshots environmentId={threadRef.environmentId} item={item} />
+            )}
             <div className="whitespace-pre-wrap break-words">{item.text}</div>
           </div>
         </div>
@@ -478,6 +521,54 @@ export function GalaxyChatView({
     readonly selection: ModelSelection;
   } | null>(null);
   const [sending, setSending] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+  const [preparing, setPreparing] = useState(false);
+  const [attachments, setAttachments] = useState<
+    Array<{
+      type: "image";
+      id: string;
+      name: string;
+      mimeType: string;
+      sizeBytes: number;
+      dataUrl: string;
+    }>
+  >([]);
+  const addImages = async (files: File[]) => {
+    if (sending || preparing || !files.length) return;
+    setPreparing(true);
+    try {
+      if (files.length + attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS)
+        throw new Error(gt`Too many images. Send fewer at a time.`);
+      const batch: typeof attachments = [];
+      for (const file of files) {
+        if (!/^image\/(png|jpeg|webp|gif)$/i.test(file.type) || !file.size)
+          throw new Error(gt`Choose a PNG, JPEG, WebP or GIF image.`);
+        const prepared = await prepareImageForAttachment(file, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES);
+        if (!prepared.ok)
+          throw new Error(gt`Could not prepare this image. Try a smaller screenshot.`);
+        const image = prepared.file;
+        batch.push({
+          type: "image" as const,
+          id: crypto.randomUUID(),
+          name: image.name.trim().slice(0, 255) || "screenshot.png",
+          mimeType: image.type,
+          sizeBytes: image.size,
+          dataUrl: await readFileAsDataUrl(image),
+        });
+        const limit = getProviderAttachmentLimitError([...attachments, ...batch]);
+        if (limit) throw new Error(limit);
+      }
+      setAttachments((current) => [...current, ...batch]);
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not attach image`,
+        description: String(error),
+      });
+    } finally {
+      setPreparing(false);
+    }
+  };
   const [interrupting, setInterrupting] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const messageListRef = useRef<HTMLDivElement | null>(null);
@@ -593,7 +684,7 @@ export function GalaxyChatView({
 
   const handleSend = async () => {
     const trimmed = prompt.trim();
-    if (!trimmed || sending) return;
+    if ((!trimmed && !attachments.length) || sending || preparing) return;
     if (activeEnvironmentId === null) {
       toastManager.add({ type: "error", title: gt`No environment connected` });
       return;
@@ -615,7 +706,7 @@ export function GalaxyChatView({
               messageId: newMessageId(),
               role: "user",
               text: trimmed,
-              attachments: [],
+              attachments,
             },
             ...(effectiveSelection ? { modelSelection: effectiveSelection } : {}),
             runtimeMode: thread.runtimeMode,
@@ -632,6 +723,7 @@ export function GalaxyChatView({
           });
           return;
         }
+        setAttachments([]);
         setPrompt((current) => (current === prompt ? "" : current));
         return;
       }
@@ -664,7 +756,7 @@ export function GalaxyChatView({
             messageId: newMessageId(),
             role: "user",
             text: trimmed,
-            attachments: [],
+            attachments,
           },
           modelSelection: effectiveSelection,
           titleSeed,
@@ -694,6 +786,7 @@ export function GalaxyChatView({
         });
         return;
       }
+      setAttachments([]);
       setPrompt((current) => (current === prompt ? "" : current));
       if (textareaRef.current) {
         onThreadCreated?.(scopedThreadKey(scopeThreadRef(activeEnvironmentId, nextThreadId)));
@@ -829,9 +922,71 @@ export function GalaxyChatView({
           onOptionChange={handleOptionChange}
         />
 
+        {attachments.length > 0 && (
+          <div className="flex gap-2 overflow-x-auto">
+            {attachments.map((image) => (
+              <button
+                type="button"
+                key={image.id}
+                disabled={sending}
+                className="relative shrink-0"
+                aria-label={gt`Remove ${{ name: image.name }}`}
+                onClick={() =>
+                  setAttachments((current) => current.filter((other) => other.id !== image.id))
+                }
+              >
+                <img
+                  src={image.dataUrl}
+                  alt={image.name}
+                  className="h-14 w-20 rounded object-contain"
+                />
+                <span
+                  aria-hidden
+                  className="absolute top-0 right-0 rounded bg-black px-1 text-white"
+                >
+                  ×
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
         {/* Message input + Voice + Send / Stop */}
         <div data-galaxy-chat-input="" className="flex items-end gap-1.5">
+          <input
+            hidden
+            multiple
+            type="file"
+            ref={picker}
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            onChange={(event) => {
+              void addImages(Array.from(event.currentTarget.files ?? []));
+              event.currentTarget.value = "";
+            }}
+          />
+          <button
+            type="button"
+            disabled={sending || preparing}
+            aria-label={gt`Attach image`}
+            title={gt`Attach image`}
+            className="p-2 hover:text-(--accent-65)"
+            onClick={() => picker.current?.click()}
+          >
+            {preparing ? (
+              <Loader2Icon className="size-4 animate-spin" />
+            ) : (
+              <ImagePlusIcon className="size-4" />
+            )}
+          </button>
           <textarea
+            readOnly={sending}
+            onPaste={(event) => {
+              const images = Array.from(event.clipboardData.files).filter((file) =>
+                file.type.startsWith("image/"),
+              );
+              if (!images.length) return;
+              event.preventDefault();
+              void addImages(images);
+            }}
             ref={textareaRef}
             value={prompt}
             onChange={(event) => setPrompt(event.target.value)}
@@ -865,7 +1020,12 @@ export function GalaxyChatView({
             <button
               type="button"
               aria-label={gt`Send message`}
-              disabled={sending || prompt.trim().length === 0 || activeEnvironmentId === null}
+              disabled={
+                sending ||
+                preparing ||
+                (!attachments.length && prompt.trim().length === 0) ||
+                activeEnvironmentId === null
+              }
               onClick={() => void handleSend()}
               data-galaxy-send=""
               style={GE_BEVEL_STYLE}
