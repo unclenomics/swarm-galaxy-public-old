@@ -3,6 +3,7 @@ import {
   isListedThreadLineage,
   isOlderSettledThreadShell,
   ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2GetShellSnapshotError,
   type OrchestrationV2OlderSettledCursor,
   type OrchestrationV2OlderSettledThreadsPage,
   type OrchestrationV2SearchThreadsInput,
@@ -271,21 +272,29 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
   const pageReadAtom = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:orchestration:older-settled-page",
     staleTimeMs: Number.POSITIVE_INFINITY,
-    // A collapsed shelf keeps no read alive, as an idle one runs again when a reconnect replaces
-    // the session.
-    idleTtlMs: 0,
+    // Bridge the synchronous handoff between successive page subscriptions. Without this
+    // the new page is requested, cancelled, then requested again as its rows mount.
+    idleTtlMs: 1,
     execute: Effect.fn("OlderSettledThreads.readPage")(function* (input: {
       readonly generation: number;
       readonly projectIds: ReadonlyArray<ProjectId> | null;
       readonly before: OrchestrationV2OlderSettledCursor;
     }) {
-      return yield* request(ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads, {
+      const page = yield* request(ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads, {
         before: input.before,
         ...(input.projectIds === null ? {} : { projectIds: input.projectIds }),
         limit: OLDER_SETTLED_PAGE_SIZE,
         compactShell: true,
         compactIds: true,
-      });
+      }).pipe(Effect.timeout("15 seconds"));
+      // A repeated cursor would keep growing the shelf forever. Fail this read so Retry
+      // starts at the last good cursor, preserving all earlier pages and their order.
+      if (page.threads.some((thread) => atOrAboveCursor(thread, input.before))) {
+        return yield* Effect.fail(
+          new OrchestrationV2GetShellSnapshotError({ message: "Older chats did not advance." }),
+        );
+      }
+      return page;
     }),
   });
 

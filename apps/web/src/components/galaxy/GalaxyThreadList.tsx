@@ -278,6 +278,12 @@ export function GalaxyThreadList({
   const [groupBy, setGroupBy] = useState<"none" | "group" | "environment">("none");
   const [settledOpened, setSettledOpened] = useState(false);
   const [settledLimit, setSettledLimit] = useState(SHELF_PAGE_SIZE);
+  const [searchAllSettled, setSearchAllSettled] = useState(false);
+  // Hidden is an opt-in so hiding a chat removes it from the default list.
+  const all = filters.length === 0;
+  const showSettled = all || filters.includes("settled");
+  const settledQuery = showSettled && query.trim().length > 0;
+  const readingOlder = visible && settledQuery && searchAllSettled;
   const [pendingKey, setPendingKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -289,11 +295,14 @@ export function GalaxyThreadList({
       projectIds: null,
     })),
     expanded: settledOpened,
-    visibleCount: settledLimit,
+    // One page at a time, using the existing cursor and retry logic. No extra reads
+    // while typing, in other views or after the user stops the search.
+    visibleCount: readingOlder
+      ? threads.length + 1
+      : visible && showSettled && !settledQuery
+        ? settledLimit
+        : 0,
   });
-  // Hidden is an opt-in so hiding a chat removes it from the default list.
-  const all = filters.length === 0;
-  const showSettled = all || filters.includes("settled");
   const listedSettled =
     settledOpened || (visible && showSettled)
       ? threads.filter((thread) => thread.settledOverride === "settled" && shelf.isListed(thread))
@@ -321,9 +330,22 @@ export function GalaxyThreadList({
   const summary = filters.includes("working")
     ? summarizeGalaxyThreadStatuses(visibleThreads)
     : null;
-  const moreSettled = showSettled && (capped || shelf.unloadedCount(threads) > 0);
+  // Counts can lag arrivals and removals. Follow the same per-device cursors as shelf
+  // growth, including the final empty read when the last page was exactly full.
+  const sources = showSettled ? [...shelf.environments.values()] : [];
+  const hasNextPage = sources.some(({ pages }) => pages.frontier !== null);
+  // A cached snapshot with a cut but no page reader cannot prove a search is complete.
+  const unavailable =
+    sources.length === 0 ||
+    sources.some(
+      ({ older, pages }) => older !== null && pages.frontier === null && pages.reads.length === 0,
+    );
+  const moreSettled = showSettled && !settledQuery && (capped || hasNextPage);
+  const canReadOlder = hasNextPage || shelf.loading || shelf.failed;
+  const incompleteSearch = settledQuery && (canReadOlder || unavailable);
 
   const updateQuery = (value: string) => {
+    setSearchAllSettled(false);
     setQuery(value);
     listRef.current?.scrollTo(0, 0);
   };
@@ -337,6 +359,7 @@ export function GalaxyThreadList({
           ? filters.filter((item) => item !== view)
           : [...filters, view],
     );
+    setSearchAllSettled(false);
     setError(null);
     listRef.current?.scrollTo(0, 0);
   };
@@ -564,6 +587,41 @@ export function GalaxyThreadList({
             {summary.error > 0 && <span>{gt`${{ count: summary.error }} failed`}</span>}
           </div>
         )}
+        {settledQuery && (
+          <div className="grid gap-1 text-xs text-(--ink-secondary)">
+            <span role="status">
+              {shelf.failed
+                ? gt`Some older chats could not load. Results are incomplete.`
+                : canReadOlder
+                  ? readingOlder
+                    ? gt`Looking through older settled chats…`
+                    : gt`Results cover loaded chats only.`
+                  : unavailable
+                    ? gt`Some devices are unavailable. Results cover loaded chats only.`
+                    : gt`Searched all settled titles and latest messages.`}
+            </span>
+            {canReadOlder && (
+              <button
+                type="button"
+                data-galaxy-search-all-settled=""
+                className={cn(ACTION_CLASS, "border border-(--line-default)")}
+                onClick={() => {
+                  setSettledOpened(true);
+                  if (shelf.failed) {
+                    setSearchAllSettled(true);
+                    shelf.retry();
+                  } else setSearchAllSettled(!readingOlder);
+                }}
+              >
+                {shelf.failed
+                  ? gt`Retry loading older chats`
+                  : readingOlder
+                    ? gt`Stop searching older chats`
+                    : gt`Search all settled chats`}
+              </button>
+            )}
+          </div>
+        )}
         <div id={helpId} hidden={!showHelp} className="text-xs text-(--ink-muted)">
           <p className="mt-1">
             {gt`Settle puts a chat in Settled and keeps its messages. It clears its pin, snooze, automatic resume, and pull request watches. Choose Restore to bring it back to Working.`}
@@ -580,7 +638,7 @@ export function GalaxyThreadList({
       </div>
 
       <div ref={listRef} className="min-h-24 flex-1 overflow-y-auto p-2">
-        {visibleThreads.length === 0 && !(showSettled && shelf.loading) && (
+        {visibleThreads.length === 0 && !(showSettled && shelf.loading) && !incompleteSearch && (
           <p
             role="status"
             className="rounded-xs border border-(--line-default) bg-(--bg-surface) px-3 py-5 text-center text-xs text-(--ink-muted)"
@@ -723,7 +781,7 @@ export function GalaxyThreadList({
             </ul>
           </div>
         ))}
-        {showSettled && (moreSettled || olderFailed || shelf.loading) && (
+        {showSettled && !settledQuery && (moreSettled || olderFailed || shelf.loading) && (
           <button
             type="button"
             className={cn(ACTION_CLASS, "mt-2 w-full border border-(--line-default)")}
@@ -734,7 +792,7 @@ export function GalaxyThreadList({
                 setSettledOpened(true);
                 setSettledLimit(
                   (limit) =>
-                    Math.max(limit, query.trim() ? listedSettled.length : 0) + SHELF_PAGE_SIZE,
+                    limit + SHELF_PAGE_SIZE,
                 );
               }
             }}
