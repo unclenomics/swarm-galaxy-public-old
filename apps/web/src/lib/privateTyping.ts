@@ -19,6 +19,24 @@ const cutOff = new WeakSet<Document>();
  */
 export const privateTypingWasCutOff = (doc: Document) => cutOff.has(doc);
 
+/** A private field that is only switched off while its answer is on its way. */
+export const isPrivateFieldOnHold = (element: Element) =>
+  element.isConnected &&
+  element.matches(":disabled") &&
+  element.closest(PRIVATE_FORM_SELECTOR) !== null;
+
+/**
+ * After a failed answer the typed value is back in its field, and so is the caret, unless the
+ * user went on somewhere else. Takes the field that had focus when the answer was sent.
+ */
+export function returnToPrivateField(field: Element | null) {
+  if (field === null || !isElementOfAnyWindow(field) || !field.isConnected) return;
+  const doc = field.ownerDocument;
+  if (doc.activeElement === doc.body && field.matches("input, textarea")) {
+    (field as HTMLInputElement).focus({ preventScroll: true });
+  }
+}
+
 /**
  * Holds back the rest of a password when its form expires, is answered elsewhere or is cancelled
  * while the user types. A form the user sent is not cut off.

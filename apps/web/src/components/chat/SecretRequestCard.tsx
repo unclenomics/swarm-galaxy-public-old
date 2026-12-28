@@ -52,6 +52,7 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
+import { returnToPrivateField } from "~/lib/privateTyping";
 import { textDirection } from "~/textDirection";
 
 import { useNowSecond } from "../../hooks/useNowSecond";
@@ -320,16 +321,21 @@ function PendingSecretRequestForm(props: {
     // A password field that leaves the page with text in it can prompt to save a login,
     // so the card is emptied before it closes; a failed answer puts the values back.
     const typed = values;
+    const focused = formRef.current?.ownerDocument.activeElement ?? null;
     setValues({});
     const result = await answer({ environmentId: props.environmentId, input }).finally(() => {
       inFlight.current = false;
-      setSubmitting(false);
     });
     if (result._tag === "Success") {
+      setSubmitting(false);
       setReference("");
       return;
     }
-    setValues(typed);
+    flushSync(() => {
+      setSubmitting(false);
+      setValues(typed);
+    });
+    returnToPrivateField(focused);
     if (!isAtomCommandInterrupted(result)) {
       Function.pipe(
         squashAtomCommandFailure(result),

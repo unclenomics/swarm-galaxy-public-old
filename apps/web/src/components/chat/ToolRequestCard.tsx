@@ -38,6 +38,8 @@ import {
   LogInIcon,
 } from "lucide-react";
 import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { returnToPrivateField } from "~/lib/privateTyping";
 
 import { textDirection } from "~/textDirection";
 import { formatProviderDriverKindLabel } from "../../providerModels";
@@ -210,6 +212,7 @@ export function ToolFormCard(props: {
     // A password field that leaves the page with text in it can prompt to save a login, so the
     // hidden fields are emptied before the card closes; a failed answer puts them back.
     const typed = values;
+    const focused = formRef.current?.ownerDocument.activeElement ?? null;
     const secretIds = new Set(questions.filter(({ secret }) => secret).map(({ id }) => id));
     setValues(Object.fromEntries(Object.entries(typed).filter(([id]) => !secretIds.has(id))));
     const sent = await send(
@@ -224,7 +227,9 @@ export function ToolFormCard(props: {
         }),
       describe,
     );
-    if (!sent) setValues(typed);
+    if (sent) return;
+    flushSync(() => setValues(typed));
+    returnToPrivateField(focused);
   };
   const decline = () =>
     send(

@@ -3,7 +3,7 @@ import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { dismissContextMenu } from "../contextMenuFallback";
 import { useRightPanelStore } from "../rightPanelStore";
 import { threadPopoutWindow } from "../threadPopoutStore";
-import { privateTypingWasCutOff, watchPrivateTyping } from "./privateTyping";
+import { isPrivateFieldOnHold, privateTypingWasCutOff, watchPrivateTyping } from "./privateTyping";
 import { isInSideChatPane } from "./sideChatPane";
 import {
   isElementOfAnyWindow,
@@ -369,6 +369,7 @@ export function createWorkspaceFocusController(doc: Document) {
         if (busy) lost.focus({ preventScroll: true });
         return;
       }
+      if (isPrivateFieldOnHold(lost)) return;
       const remounted = Array.from(doc.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
         (element) =>
           !wasPrivate &&

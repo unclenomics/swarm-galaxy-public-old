@@ -534,3 +534,62 @@ it("leads typing back to the message box after a key is saved", async () => {
   await userEvent.keyboard("Thanks");
   await expect.element(composer(thread)).toHaveTextContent("Thanks");
 });
+
+it("leaves the message box alone on return from another window after its form closed", async () => {
+  await page.viewport(1000, 900);
+  const { thread, item } = privateForm("private-other-window");
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await using stack = new AsyncDisposableStack();
+  stack.defer(startWorkspaceFocus(app.router));
+  const field = page.getByLabelText("PRACTICE_KEY", { exact: true });
+  await expect.element(field, opened).toBeVisible();
+  await userEvent.click(field);
+  window.dispatchEvent(new Event("blur"));
+  closed(item, { secretStatus: "cancelled" });
+  await vi.waitFor(() => expect(field.query()).toBeNull());
+  const now = performance.now.bind(performance);
+  using _later = vi.spyOn(performance, "now").mockImplementation(() => now() + 5_000);
+  using focus = vi.spyOn(composer(thread).element() as HTMLElement, "focus");
+  {
+    // The app waits two frames before it answers a window's return.
+    using _frames = vi.spyOn(window, "requestAnimationFrame").mockImplementation((run) => {
+      run(now());
+      return 0;
+    });
+    window.dispatchEvent(new Event("focus"));
+  }
+  expect(focus).not.toHaveBeenCalled();
+  await userEvent.keyboard(SECOND_HALF);
+  expect(composer(thread).element().textContent.includes("exam")).toBe(false);
+});
+
+it("puts the caret back into the field when saving a key fails", async () => {
+  await page.viewport(1000, 900);
+  const { thread } = privateForm("private-save-refused");
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  const refusal = Promise.withResolvers<void>();
+  using _answer = answerRpc(WS_METHODS.secretsAnswerRequest, () =>
+    Effect.promise(() => refusal.promise).pipe(
+      Effect.andThen(Effect.fail(new SecretRequestError({ reason: "store_failed" }))),
+    ),
+  );
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await using stack = new AsyncDisposableStack();
+  stack.defer(startWorkspaceFocus(app.router));
+  const field = page.getByLabelText("PRACTICE_KEY", { exact: true });
+  await expect.element(field, opened).toBeVisible();
+  await userEvent.click(field);
+  await userEvent.keyboard(FIRST_HALF);
+  await userEvent.keyboard("{Enter}");
+  // The field is switched off while the answer is on its way, which drops the focus.
+  await vi.waitFor(() => expect(document.activeElement).toBe(document.body));
+  refusal.resolve();
+  await expect.element(page.getByRole("alert")).toBeVisible();
+  await expect.element(field).toHaveFocus();
+  await userEvent.keyboard(SECOND_HALF);
+  expect((field.element() as HTMLInputElement).value.length).toBe(
+    FIRST_HALF.length + SECOND_HALF.length,
+  );
+  expect(composer(thread).element().textContent.includes("exam")).toBe(false);
+});
