@@ -444,7 +444,8 @@ it.effect("exports full history with size, scope, and missing-thread checks", ()
   }),
 );
 
-it.effect("serves safe request evidence from a delegated worker's run", () =>
+// The request handler reads the wall clock, so the records have to be written by it too.
+it.live("serves safe request evidence from a delegated worker's run", () =>
   Effect.gen(function* () {
     const { services, eventSink, handler } = yield* serveOrchestrationHttp(
       () => true,

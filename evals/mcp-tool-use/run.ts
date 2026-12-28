@@ -3820,6 +3820,7 @@ const main = Effect.gen(function* () {
                 question.environmentId,
                 question.threadId,
                 question.requestId,
+                false,
               ),
         expect: flags.arm === "raw" ? (testCase.expectRaw ?? testCase.expect) : testCase.expect,
         setup: {
