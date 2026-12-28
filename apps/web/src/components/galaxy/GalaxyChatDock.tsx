@@ -6,6 +6,7 @@ import { useGT, useMessages } from "gt-react";
 import {
   ArrowLeftToLineIcon,
   ExternalLinkIcon,
+  GaugeIcon,
   ListIcon,
   Maximize2Icon,
   MonitorIcon,
@@ -219,6 +220,7 @@ export function GalaxyChatDock({
   canStayBeside,
   ticketNames,
   onNewChat,
+  onOpenUsage,
   onModeChange,
   onClose,
   onPopOut,
@@ -236,6 +238,7 @@ export function GalaxyChatDock({
   readonly canStayBeside: boolean;
   readonly ticketNames: ReadonlyMap<string, string> | undefined;
   readonly onNewChat: () => void;
+  readonly onOpenUsage: () => void;
   readonly onModeChange: (mode: "beside" | "cover") => void;
   readonly onClose: () => void;
   /** Moves the chats to their own window, or back. */
@@ -435,6 +438,16 @@ export function GalaxyChatDock({
           >
             <PlusIcon className="size-3.5" aria-hidden="true" />
             <span className="@max-5xl:hidden">{gt`New chat`}</span>
+          </BarButton>
+          <BarButton
+            label={gt`Usage`}
+            onClick={onOpenUsage}
+            aria-haspopup="dialog"
+            data-galaxy-header-usage=""
+            // Only where the rest of the bar leaves room. The board has the same button.
+            className={beside ? "@max-[26rem]:hidden!" : "@max-3xl:hidden!"}
+          >
+            <GaugeIcon className="size-3.5" aria-hidden="true" />
           </BarButton>
           {onPopOut ? (
             <BarButton

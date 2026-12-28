@@ -3091,6 +3091,7 @@ export function makeClaudeQueryOptions(input: {
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
   readonly onElicitation?: ClaudeQueryOptions["onElicitation"];
   readonly onStop?: HookCallback;
+  readonly onInstructionsLoaded?: HookCallback;
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
   readonly appendSystemPromptFileText?: string;
@@ -3271,7 +3272,10 @@ export function makeClaudeQueryOptions(input: {
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || browserInstructions || input.onStop !== undefined
+    ...(deviceInstructions ||
+    browserInstructions ||
+    input.onStop !== undefined ||
+    input.onInstructionsLoaded !== undefined
       ? {
           hooks: {
             ...(deviceInstructions || browserInstructions
@@ -3293,6 +3297,9 @@ export function makeClaudeQueryOptions(input: {
                 }
               : {}),
             ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
+            ...(input.onInstructionsLoaded === undefined
+              ? {}
+              : { InstructionsLoaded: [{ hooks: [input.onInstructionsLoaded] }] }),
           },
         }
       : {}),
@@ -3924,6 +3931,25 @@ function isSupportedClaudeImageMimeType(
   mimeType: string,
 ): mimeType is SupportedClaudeImageMimeType {
   return supportedClaudeImageMimeTypes.has(mimeType);
+}
+
+function observeClaudePrompt(
+  evidence: ProviderAdapter.ProviderAdapterRequestEvidence,
+  operation: "claude.query.offer" | "claude.query.steer",
+  userMessage: SDKUserMessage,
+) {
+  const content = userMessage.message.content;
+  evidence.observe(
+    operation,
+    typeof content === "string"
+      ? [{ source: "message", text: content }]
+      : content.flatMap((block) =>
+          block.type === "text" ? [{ source: "message" as const, text: block.text }] : [],
+        ),
+    typeof content === "string"
+      ? 0
+      : content.filter((block) => block.type === "image" || block.type === "document").length,
+  );
 }
 
 export function makeClaudeUserMessage(input: {
@@ -13972,6 +13998,32 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             return;
           }
+          const evidence = context.input.requestEvidence;
+          if (
+            evidence !== undefined &&
+            !input.replayed &&
+            context === (yield* Ref.get(activeTurn)) &&
+            parentToolUseIdFromSdkMessage(message) === null
+          ) {
+            if (message.type === "system" && message.subtype === "compact_boundary") {
+              yield* evidence.report({ kind: "claude-context-compacted" });
+            }
+            for (const result of claudeToolResultBlocksFromUserMessage(message)) {
+              if (result.type !== "tool_result") continue;
+              const content = result.content;
+              const parts =
+                typeof content === "string"
+                  ? [{ type: "text", text: content } as const]
+                  : (content ?? []);
+              yield* evidence.report(
+                { kind: "claude-tool-result" },
+                parts.flatMap((part) =>
+                  part.type === "text" ? [{ source: "provider-tool-result", text: part.text }] : [],
+                ),
+                parts.filter((part) => part.type === "image" || part.type === "document").length,
+              );
+            }
+          }
           if (message.type === "stream_event") {
             if (
               !message.parent_tool_use_id &&
@@ -17397,6 +17449,62 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : claudeSdkLaunchArgSettings(launchArgSettings),
             mcpOverrides.sdkSettings,
           );
+          let queryInstalled = false;
+          const onInstructionsLoaded: HookCallback = async (event) => {
+            if (event.hook_event_name !== "InstructionsLoaded" || event.agent_id !== undefined) {
+              return {};
+            }
+            await runPromise(
+              Effect.gen(function* () {
+                const live = yield* Ref.get(queryContext);
+                const active = yield* Ref.get(activeTurn);
+                const ownsHook =
+                  live?.options.hooks?.InstructionsLoaded?.[0]?.hooks.includes(
+                    onInstructionsLoaded,
+                  );
+                if (queryInstalled && (!ownsHook || live?.nativeThreadId !== event.session_id))
+                  return;
+                const scopedTurn =
+                  ownsHook && active?.nativeThreadId === event.session_id ? active : null;
+                if (event.prompt_id !== undefined && scopedTurn?.promptUuid !== event.prompt_id)
+                  return;
+                const evidence =
+                  scopedTurn?.input.requestEvidence ??
+                  (scopedTurn === null && (!queryInstalled || live?.lastTurn === null)
+                    ? turnInput.requestEvidence
+                    : undefined);
+                if (evidence === undefined) return;
+                const name = event.file_path.split(/[/\\]/u).at(-1);
+                yield* evidence.report(
+                  {
+                    kind: "claude-instructions-loaded",
+                    file:
+                      name === "CLAUDE.md" ||
+                      name === "CLAUDE.local.md" ||
+                      name === "AGENTS.md" ||
+                      name === "assignments.md"
+                        ? name
+                        : "other",
+                    scope: event.memory_type,
+                    reason: event.load_reason,
+                    attribution: event.prompt_id === undefined ? "session" : "prompt",
+                  },
+                  [
+                    { source: "provider-instruction-path", text: event.file_path },
+                    ...(event.parent_file_path === undefined
+                      ? []
+                      : [
+                          {
+                            source: "provider-parent-instruction-path" as const,
+                            text: event.parent_file_path,
+                          },
+                        ]),
+                  ],
+                );
+              }).pipe(Effect.ignoreCause),
+            );
+            return {};
+          };
           const queryOptions = makeClaudeQueryOptions({
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,
@@ -17447,6 +17555,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             onUserDialog,
             onElicitation,
             onStop,
+            ...(turnInput.requestEvidence === undefined ? {} : { onInstructionsLoaded }),
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
@@ -17475,8 +17584,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // Read right before opening so an update during startup counts too.
           const openQueryRuntime = reportStartupPhase(openPhase).pipe(
             Effect.andThen(readProgram),
-            Effect.flatMap((program) =>
-              queryRunner
+            Effect.flatMap((program) => {
+              const instruction = queryOptions.systemPrompt;
+              turnInput.requestEvidence?.observe(
+                "claude.query.open",
+                typeof instruction === "string"
+                  ? [{ source: "t3-query-instructions", text: instruction }]
+                  : instruction && "append" in instruction && instruction.append !== undefined
+                    ? [{ source: "t3-query-instructions", text: instruction.append }]
+                    : [],
+                0,
+              );
+              return queryRunner
                 .open({
                   threadId: turnInput.threadId,
                   providerSessionId: input.providerSessionId,
@@ -17494,8 +17613,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 .pipe(
                   Effect.map((querySession) => ({ program, querySession })),
                   Effect.ensuring(Effect.suspend(() => reportStartupPhase(openPhase))),
-                ),
-            ),
+                );
+            }),
           );
           // The SDK spawns the CLI when a query opens, so only the open waits for a provider update.
           const { program, querySession } = yield* (
@@ -17602,6 +17721,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             return context;
           });
+          queryInstalled = true;
           if (shouldResume) {
             yield* markOpenedNativeThread(nativeThreadId);
           }
@@ -18214,11 +18334,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 ? Effect.void
                 : Effect.suspend(() => startUserTurnForWakeReports(context.nativeThreadId)).pipe(
                     Effect.andThen(
-                      Effect.uninterruptibleMask((restore) =>
-                        restore(querySession.query.offer(userMessage, commitOffer)).pipe(
+                      Effect.uninterruptibleMask((restore) => {
+                        if (turnInput.requestEvidence !== undefined) {
+                          observeClaudePrompt(
+                            turnInput.requestEvidence,
+                            "claude.query.offer",
+                            userMessage,
+                          );
+                        }
+                        return restore(querySession.query.offer(userMessage, commitOffer)).pipe(
                           Effect.tap(() => Effect.sync(commitOffer)),
-                        ),
-                      ),
+                        );
+                      }),
                     ),
                   );
             if (userMessage !== null && !turnInput.resume) {
@@ -18707,6 +18834,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               yield* emitSteerStatus(currentTurn, messageId, "pending");
               const command = claudeCommandName(userMessage);
               if (command !== undefined && hookSkills.has(command)) existing.hasSkillHooks = true;
+              if (turnInput.requestEvidence !== undefined) {
+                observeClaudePrompt(turnInput.requestEvidence, "claude.query.steer", userMessage);
+              }
               yield* existing.query.offer(userMessage, commitOffer);
             }).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, Number.POSITIVE_INFINITY));
             yield* Effect.uninterruptibleMask((restore) =>

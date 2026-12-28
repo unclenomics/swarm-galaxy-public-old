@@ -2,7 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { MessagesSquareIcon, PlusIcon, RotateCwIcon, SettingsIcon } from "lucide-react";
+import { GaugeIcon, MessagesSquareIcon, PlusIcon, RotateCwIcon, SettingsIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { openCommandPalette } from "../../commandPaletteBus";
@@ -116,11 +116,12 @@ function postShellVisibilityToFrame(iframe: HTMLIFrameElement | null, hidden: bo
   }
 }
 
-function announceNewChatSupport(frame: HTMLIFrameElement | null) {
-  frame?.contentWindow?.postMessage(
-    { type: "sg-shell-new-chat-ready" },
-    resolvePostMessageOrigin(frame.src, window.location.href),
-  );
+function announceShellSupport(frame: HTMLIFrameElement | null) {
+  if (!frame?.contentWindow) return;
+  const origin = resolvePostMessageOrigin(frame.src, window.location.href);
+  if (origin === "*") return;
+  frame.contentWindow.postMessage({ type: "sg-shell-new-chat-ready" }, origin);
+  frame.contentWindow.postMessage({ type: "sg-shell-usage-ready" }, origin);
 }
 
 function BoardFrame({
@@ -176,8 +177,11 @@ function BoardFrame({
       const frame = iframeRef.current;
       if (!isTrustedGalaxyFrameEvent(event, frame, window.location.href)) return;
       if (receiveNeedsYouBoardMessage(event.data, frame, () => openNeedsYou())) return;
-      if (event.data?.type === "sg-shell-new-chat-support") {
-        announceNewChatSupport(frame);
+      if (
+        event.data?.type === "sg-shell-new-chat-support" ||
+        event.data?.type === "sg-shell-usage-support"
+      ) {
+        announceShellSupport(frame);
         return;
       }
       const shellMessage = parseGalaxyShellOpenMessage(event.data);
@@ -231,7 +235,7 @@ function BoardFrame({
         allow="clipboard-write; fullscreen; microphone; autoplay"
         onLoad={() => {
           postThemeRequestToFrame(iframeRef.current);
-          announceNewChatSupport(iframeRef.current);
+          announceShellSupport(iframeRef.current);
           if (paused) {
             postShellVisibilityToFrame(iframeRef.current, true);
           }
@@ -363,6 +367,10 @@ export function GalaxyPage({
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves text saved by the chat this one replaced, once
   useEffect(moveOldUnsentText, []);
+  const openUsage = () => {
+    if (displays.multiple || displays.chat) void window.desktopBridge?.revealWindow();
+    void navigate({ to: "/usage" });
+  };
   const setChatOpen = (open: boolean) => {
     if (open) {
       chats.show();
@@ -392,6 +400,7 @@ export function GalaxyPage({
       chatOpen,
       setChatOpen,
       openSettings,
+      openUsage,
       openNewChat: () => openNewChat(),
       openThread: openThreadChat,
     });
@@ -424,6 +433,7 @@ export function GalaxyPage({
       canStayBeside={!overlay}
       ticketNames={ticketNames}
       onNewChat={() => openNewChat(null)}
+      onOpenUsage={openUsage}
       onModeChange={(mode) => updateView({ chatCovers: mode === "cover" })}
       onClose={() => setChatOpen(false)}
       onPopOut={
@@ -517,6 +527,16 @@ export function GalaxyPage({
           <Button
             size="icon-sm"
             variant="outline"
+            aria-label={gt`Usage`}
+            aria-haspopup="dialog"
+            data-galaxy-shell-toggle="usage"
+            onClick={openUsage}
+          >
+            <GaugeIcon />
+          </Button>
+          <Button
+            size="icon-sm"
+            variant="outline"
             aria-label={gt`Settings`}
             data-galaxy-shell-toggle="settings"
             onClick={openSettings}
@@ -555,6 +575,7 @@ export function GalaxyPage({
                 canStayBeside={false}
                 ticketNames={ticketNames}
                 onNewChat={() => openNewChat(id)}
+                onOpenUsage={openUsage}
                 onModeChange={() => undefined}
                 onClose={() => displays.close(`chat:${id}`)}
                 onPopOut={() => {
