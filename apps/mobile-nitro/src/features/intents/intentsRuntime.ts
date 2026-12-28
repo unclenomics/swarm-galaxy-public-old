@@ -27,6 +27,7 @@ import {
   environmentThreadShells,
   sendMessage,
 } from "../../state/threads.ts";
+import { privateFormIsOpen } from "../thread/privateFormGuard.ts";
 import { buildIntentCatalog, type IntentCatalogSource } from "./intentCatalog.ts";
 
 const CATALOG_PUBLISH_DELAY_MS = 1_000;
@@ -138,13 +139,24 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
         };
       }
       if (expired()) return expiredReply();
+      // Siri and Shortcuts can't ask first, so the message waits instead of closing the form.
+      const keepsForm = privateFormIsOpen(ref);
       const outcome = await sendMessage({
         ...ref,
         text: request.text,
         canSteer: readThreadCanSteer(ref),
+        ...(keepsForm ? { followUp: "queue" as const } : {}),
       });
       if (outcome?._tag === "Failure") {
         return { ok: false, message: atomCommandFailureMessage(outcome, m) };
+      }
+      if (keepsForm) {
+        return {
+          ok: true,
+          message: m(
+            msg`Queued in ${{ title: threadTitle(ref) }}. The agent there is waiting for you to fill in a private form.`,
+          ),
+        };
       }
       return { ok: true, message: m(msg`Sent to ${{ title: threadTitle(ref) }}.`) };
     }

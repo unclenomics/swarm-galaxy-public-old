@@ -382,6 +382,38 @@ describe("CodexAdapter runtime policy", () => {
 });
 
 describe("CodexAdapter native protocol logging", () => {
+  it.effect("logs no answer to a question or a tool's form", () =>
+    Effect.gen(function* () {
+      const writes: unknown[] = [];
+      const protocolLogger = CodexAdapter.makeCodexAppServerProtocolLogger({
+        nativeEventLogger: {
+          filePath: "/tmp/events.log",
+          write: (event) => Effect.sync(() => void writes.push(event)),
+          close: () => Effect.void,
+        },
+        providerSessionId: ProviderSessionId.make("provider-session-1"),
+      })!;
+      const typed = "practice-key-for-tests-only-9137";
+      // Long enough that a shortened frame would no longer parse.
+      const padding = "x".repeat(200_000);
+      for (const result of [
+        { answers: { key: { answers: [typed] }, note: { answers: [padding] } } },
+        { action: "accept", content: { key: typed, note: padding } },
+      ]) {
+        const payload = { id: 7, result };
+        yield* protocolLogger({ direction: "outgoing", stage: "decoded", payload });
+        yield* protocolLogger({
+          direction: "outgoing",
+          stage: "raw",
+          payload: `${JSON.stringify(payload)}\n`,
+        });
+      }
+      assert.isNotEmpty(writes);
+      assert.isFalse(JSON.stringify(writes).includes(typed), "the log holds the answer");
+      assert.include(JSON.stringify(writes), "[REDACTED]");
+    }),
+  );
+
   it.effect("logs decoded app-server frames once with credentials redacted", () =>
     Effect.gen(function* () {
       const writes: Array<{
@@ -1154,6 +1186,269 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         yield* turn.respond({ requestId: request.id, decision: "cancel" });
         yield* turn.awaitTerminal();
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // Full access answers a yes or no by itself. It cannot fill in a form or follow a link.
+  it.effect.each([
+    {
+      choice: "answers",
+      respond: { answers: { name: "Sample", guests: "2", code: "made-up" } },
+      reply: { action: "accept", content: { name: "Sample", guests: 2, code: "made-up" } },
+    },
+    { choice: "decline", respond: { decision: "decline" }, reply: { action: "decline" } },
+    { choice: "cancel", respond: { decision: "cancel" }, reply: { action: "cancel" } },
+  ] as const)("asks for a tool's form in full access and returns $choice", (test) =>
+    Effect.gen(function* () {
+      let reply: unknown;
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: `mcp-form-${test.choice}`,
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              reply = yield* controller.sendServerRequest("mcpServer/elicitation/request", {
+                threadId,
+                turnId,
+                serverName: "booking",
+                mode: "form",
+                message: "The booking tool needs a few details.",
+                requestedSchema: {
+                  type: "object",
+                  properties: {
+                    name: { type: "string", title: "Name" },
+                    guests: { type: "integer", title: "Guests", default: 4 },
+                    code: { type: "string", title: "Member code", format: "password" },
+                  },
+                  required: ["name", "guests"],
+                },
+              } as never);
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Book a table.", {
+        runtimePolicy: { runtimeMode: "full-access" },
+      });
+      const request = yield* turn.awaitRequest();
+      assert.equal(request.kind, "user_input");
+      const card = harness.turnItems().findLast((item) => item.type === "user_input_request");
+      assert.deepInclude(card, {
+        requestId: request.id,
+        toolForm: { server: "booking", message: "The booking tool needs a few details." },
+      });
+      assert.deepInclude(card?.type === "user_input_request" ? card.questions[2] : undefined, {
+        id: "code",
+        secret: true,
+      });
+      yield* turn.respond({ requestId: request.id, ...test.respond });
+      yield* turn.awaitTerminal();
+      assert.deepEqual(reply, test.reply);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { decision: "accept", action: "accept" },
+    { decision: "decline", action: "decline" },
+    { decision: "cancel", action: "cancel" },
+  ] as const)("shows a tool's link in full access and returns $action", ({ decision, action }) =>
+    Effect.gen(function* () {
+      const url = "https://auth.example.com/start?state=1";
+      const replies: unknown[] = [];
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: `mcp-link-${action}`,
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              for (const page of ["javascript:alert(1)", url]) {
+                replies.push(
+                  yield* controller.sendServerRequest("mcpServer/elicitation/request", {
+                    threadId,
+                    turnId,
+                    serverName: "calendar",
+                    mode: "url",
+                    message: "Sign in to your calendar.",
+                    url: page,
+                    elicitationId: "elicitation-1",
+                  }),
+                );
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Sign in.", {
+        runtimePolicy: { runtimeMode: "full-access" },
+      });
+      const request = yield* turn.awaitRequest();
+      assert.deepInclude(
+        harness.turnItems().findLast((item) => item.type === "approval_request"),
+        { requestId: request.id, link: { url }, reason: url, appName: "calendar" },
+      );
+      yield* turn.respond({ requestId: request.id, decision });
+      yield* turn.awaitTerminal();
+      assert.deepEqual(replies, [{ action: "cancel" }, { action }]);
+      assert.isTrue(
+        harness
+          .turnItems()
+          .some(
+            (item) => item.type === "system_notice" && item.message.startsWith("calendar asked"),
+          ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("marks a question whose answer is a secret and returns what was typed", () =>
+    Effect.gen(function* () {
+      let reply: unknown;
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "secret-question",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              reply = yield* controller.sendServerRequest("item/tool/requestUserInput", {
+                threadId,
+                turnId,
+                itemId: "ask-1",
+                questions: [
+                  { id: "key", header: "Key", question: "Which key?", isSecret: true },
+                  { id: "region", header: "Region", question: "Which region?" },
+                ],
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Deploy.");
+      const request = yield* turn.awaitRequest();
+      const card = harness.turnItems().findLast((item) => item.type === "user_input_request");
+      assert.deepEqual(
+        card?.type === "user_input_request" ? card.questions.map(({ secret }) => secret) : [],
+        [true, undefined],
+      );
+      yield* turn.respond({ requestId: request.id, answers: { key: "made-up", region: "East" } });
+      yield* turn.awaitTerminal();
+      assert.deepEqual(reply, {
+        answers: { key: { answers: ["made-up"] }, region: { answers: ["East"] } },
+      });
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // Codex tells the client that it dropped a request, and the client interrupts its handler.
+  it.effect.each([
+    {
+      asks: "form",
+      method: "mcpServer/elicitation/request",
+      params: {
+        serverName: "booking",
+        mode: "form",
+        message: "The booking tool needs a few details.",
+        requestedSchema: {
+          type: "object",
+          properties: { code: { type: "string", title: "Member code", format: "password" } },
+          required: ["code"],
+        },
+      },
+    },
+    {
+      asks: "link",
+      method: "mcpServer/elicitation/request",
+      params: {
+        serverName: "calendar",
+        mode: "url",
+        message: "Sign in to your calendar.",
+        url: "https://auth.example.com/start",
+        elicitationId: "elicitation-1",
+      },
+    },
+    {
+      asks: "question",
+      method: "item/tool/requestUserInput",
+      params: {
+        itemId: "ask-1",
+        questions: [{ id: "key", header: "Key", question: "Which key?", isSecret: true }],
+      },
+    },
+    {
+      asks: "command approval",
+      method: "item/commandExecution/requestApproval",
+      params: { itemId: "command-1", command: "ls", cwd: "/repo", startedAtMs: 0 },
+      runtimeMode: "approval-required" as const,
+    },
+    {
+      asks: "file change approval",
+      method: "item/fileChange/requestApproval",
+      params: { itemId: "change-1", startedAtMs: 0 },
+      runtimeMode: "approval-required" as const,
+    },
+  ])("closes the card of a $asks Codex drops in the middle of a turn", (test) =>
+    Effect.gen(function* () {
+      const drop = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: `dropped-${test.asks}`,
+        ...(test.runtimeMode === undefined
+          ? {}
+          : { runtimePolicy: { runtimeMode: test.runtimeMode } }),
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              const handler = yield* controller
+                .sendServerRequest(test.method, { threadId, turnId, ...test.params })
+                .pipe(Effect.forkChild);
+              yield* Deferred.await(drop);
+              yield* Fiber.interrupt(handler);
+              yield* controller.emitNotification("serverRequest/resolved", {
+                threadId,
+                requestId: 7,
+              });
+              yield* Deferred.await(finish);
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Book a table.");
+      const request = yield* turn.awaitRequest();
+      yield* Deferred.succeed(drop, undefined);
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        ({ turnItem }) =>
+          "requestId" in turnItem &&
+          turnItem.requestId === request.id &&
+          turnItem.status === "cancelled",
+      );
+      assert.equal(
+        harness.requests().findLast((candidate) => candidate.id === request.id)?.status,
+        "cancelled",
+      );
+      assert.isEmpty(harness.terminals());
+      yield* Deferred.succeed(finish, undefined);
+      yield* turn.awaitTerminal();
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("turns a question down by returning no answers", () =>
+    Effect.gen(function* () {
+      let reply: unknown;
+      const { thread } = yield* openCodexHarness({
+        scenario: "declined-question",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              reply = yield* controller.sendServerRequest("item/tool/requestUserInput", {
+                threadId,
+                turnId,
+                itemId: "ask-1",
+                questions: [{ id: "region", header: "Region", question: "Which region?" }],
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Deploy.");
+      const request = yield* turn.awaitRequest();
+      yield* turn.respond({ requestId: request.id, decision: "decline" });
+      yield* turn.awaitTerminal();
+      assert.deepEqual(reply, { answers: {} });
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("remembers a built-in tool across Codex sessions and asks again after revocation", () =>

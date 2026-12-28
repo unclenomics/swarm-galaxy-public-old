@@ -44,7 +44,8 @@ function canEdit(field: Field) {
 
 function isCandidate(field: Element): field is Field {
   if (
-    field.matches("[readonly], [aria-readonly=true]") ||
+    // A select keeps its value in a hidden text field.
+    field.matches("[readonly], [aria-readonly=true], [aria-hidden=true]") ||
     field.closest("[data-ge-own-dictation]")
   ) {
     return false;
@@ -264,7 +265,7 @@ function NativeFieldDictation({ environmentId }: { environmentId: EnvironmentId 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reflects the recording service's current state on DOM-owned mic buttons
   useEffect(() => {
     sync();
-  }, [speech.state, speech.available, speech.busyElsewhere, browser.state]);
+  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers controls for native DOM fields, including dynamically mounted dialogs
   useEffect(() => {
@@ -303,17 +304,26 @@ function NativeFieldDictation({ environmentId }: { environmentId: EnvironmentId 
     scan(document.body);
     sync();
     const observer = new MutationObserver((records) => {
+      const known = controls.size;
+      let attributes = false;
       for (const record of records) {
         if (record.type === "attributes") {
+          attributes = true;
           if (isElementOfAnyWindow(record.target) && record.target.matches(FIELD_SELECTOR))
             add(record.target);
         } else {
           record.addedNodes.forEach(scan);
         }
       }
+      let changed = attributes || controls.size !== known;
       for (const [field, button] of controls) {
-        if (!field.isConnected || !button.isConnected || !isCandidate(field)) remove(field, button);
+        // Chats that are being written change the page many times a second, never the fields.
+        if (!field.isConnected || !button.isConnected || (attributes && !isCandidate(field))) {
+          remove(field, button);
+          changed = true;
+        }
       }
+      if (!changed) return;
       if (current.current && !canEdit(current.current.field)) cancel();
       sync();
     });
@@ -371,7 +381,10 @@ function NativeFieldDictation({ environmentId }: { environmentId: EnvironmentId 
     };
   }, [document, host]);
 
-  return <div className="galaxy-field-mic-status" ref={notice} role="status" />;
+  return (
+    // oxlint-disable-next-line shadcn/no-unknown-classes -- .galaxy-field-mic-status is defined in ./galaxyFieldDictation.css
+    <div className="galaxy-field-mic-status" ref={notice} role="status" />
+  );
 }
 
 export function GalaxyFieldDictation() {

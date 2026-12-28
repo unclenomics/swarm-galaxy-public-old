@@ -13168,6 +13168,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND json_extract(item.payload_json, '$.requestId') = request.runtime_request_id
                 WHERE request.thread_id = ${threadId} AND request.status = 'pending'
                   AND item.thread_id = ${threadId}
+                UNION ALL
+                -- An open private form has no runtime request. A message to the running turn closes
+                -- it, so clients must know of it. The status IN term must match active_run_idx.
+                SELECT secret.payload_json
+                FROM orchestration_v2_projection_runs AS secret_run
+                  INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+                CROSS JOIN orchestration_v2_projection_turn_items AS secret
+                  INDEXED BY orchestration_v2_projection_turn_items_active_run_idx
+                WHERE secret_run.thread_id = ${threadId}
+                  AND secret_run.status IN ('preparing', 'starting', 'running', 'waiting')
+                  AND secret.thread_id = ${threadId} AND secret.run_id = secret_run.run_id
+                  AND secret.status IN ('pending', 'running', 'waiting')
+                  AND secret.type = 'secret_request' AND secret.status = 'waiting'
               `,
             )).filter((item) => !retainedIds.has(item.id));
             const windowProjection =

@@ -262,6 +262,12 @@ export interface FakeThread {
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
   readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
+  /** What the server says of the thread in its list, over what the rest makes of it. */
+  readonly shell?: Partial<OrchestrationV2ThreadShell>;
+  /** Parts of the thread's own records that nothing above makes. */
+  readonly projection?: Partial<Pick<OrchestrationV2ThreadProjection, "messages" | "plans">> & {
+    readonly thread?: Partial<OrchestrationV2ThreadProjection["thread"]>;
+  };
 }
 
 /** A thread of `turns` user prompts, each answered in markdown with a list and inline code. */
@@ -338,6 +344,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     lastVisitedAt: AT,
     deletedAt: null,
     ...(thread.woke ? { snoozedAt: AT, snoozedUntil: WOKE_AT } : {}),
+    ...thread.shell,
   };
 }
 
@@ -377,6 +384,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       settledAt: shell.settledAt,
       lastVisitedAt: AT,
       deletedAt: thread.deleted ? AT : null,
+      ...thread.projection?.thread,
     },
     runs: [...thread.runs],
     attempts: [],
@@ -386,8 +394,8 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
     providerThreads: [...(thread.providerThreads ?? [])],
     providerTurns: [],
     runtimeRequests: [...(thread.runtimeRequests ?? [])],
-    messages: [],
-    plans: [],
+    messages: thread.projection?.messages ?? [],
+    plans: thread.projection?.plans ?? [],
     turnItems: [...thread.items],
     checkpointScopes: [],
     checkpoints: [],
@@ -513,7 +521,16 @@ const handlers: Record<string, RpcHandler> = {
     ),
   [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: { readonly threadId: ThreadId }) => {
     const thread = threads.find((candidate) => candidate.id === input.threadId);
-    if (!thread) return Stream.never;
+    // A thread the app is starting: its history follows once a test announces it.
+    if (!thread) {
+      return subscribe<OrchestrationV2ThreadStreamItem>([], (queue) => {
+        threadSubscribers.set(input.threadId, queue);
+        return () => {
+          if (threadSubscribers.get(input.threadId) === queue)
+            threadSubscribers.delete(input.threadId);
+        };
+      });
+    }
     return subscribe<OrchestrationV2ThreadStreamItem>(
       [
         { kind: "snapshot", snapshotSequence: sequence, projection: projectionOf(thread) },
@@ -630,12 +647,14 @@ export function installFakeEnvironment(
     readonly scratchWorkspaceRoot?: string;
     /** Serves a Swarm Galaxy board, which opens the Galaxy page. */
     readonly galaxyBoard?: boolean;
+    /** What this server can do beyond the default one. */
+    readonly capabilities?: Record<string, unknown>;
     /** Groups the project with its copy on another machine. */
     readonly repositoryIdentity?: OrchestrationProjectShell["repositoryIdentity"];
   },
 ): Disposable {
   threads = fixtures;
-  baseServerConfig = {
+  const config = {
     ...makeServerConfig(
       options?.providers ?? [CODEX_PROVIDER],
       fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
@@ -644,6 +663,13 @@ export function installFakeEnvironment(
       options?.galaxyBoard,
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+  };
+  baseServerConfig = {
+    ...config,
+    environment: {
+      ...config.environment,
+      capabilities: { ...config.environment.capabilities, ...options?.capabilities },
+    },
   };
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;
@@ -688,6 +714,34 @@ export function installFakeEnvironment(
       publishSnapshots();
     },
   };
+}
+
+/** Adds a project and announces it, as the server does once a folder is added. */
+export function announceProject(added: Pick<OrchestrationProjectShell, "id" | "title">): void {
+  projects = [...projects, { ...project, ...added, workspaceRoot: `/workspace/${added.title}` }];
+  publishSnapshots();
+}
+
+/** Adds a thread, or changes it, and announces it, as the server does once a launch is accepted. */
+export function announceThread(thread: FakeThread): void {
+  threads = [...threads.filter((other) => other.id !== thread.id), thread];
+  sequence += 1;
+  const waiting = threadSubscribers.get(thread.id);
+  if (waiting !== undefined) {
+    Queue.offerUnsafe(waiting, {
+      kind: "snapshot",
+      snapshotSequence: sequence,
+      projection: projectionOf(thread),
+    });
+    Queue.offerUnsafe(waiting, { kind: "synchronized" });
+  }
+  if (shellSubscriber === null) return;
+  Queue.offerUnsafe(shellSubscriber, {
+    kind: "thread.updated",
+    sequence,
+    location: "active",
+    thread: shellOf(thread),
+  });
 }
 
 /** Answers the oldest unanswered command with the server's rejection. */

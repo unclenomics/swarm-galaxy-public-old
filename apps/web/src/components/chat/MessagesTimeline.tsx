@@ -26,6 +26,7 @@ import { MarkdownFindContext } from "./markdownFindContext";
 import { ChatCanvasTimelineContext } from "./ChatCanvasContext";
 import { WorkLogBlock, WorkLogRow } from "./WorkLog";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
+import { ThreadToolRequests } from "./ToolRequestCard";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import {
   type EnvironmentId,
@@ -110,6 +111,7 @@ import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection
 import type { ShortcutMatchContext } from "~/keybindings";
 import { type AssistantCitationRequest } from "./AssistantCitationSource";
 import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
+import { isOpenPrivateForm } from "@t3tools/client-runtime/secret-request";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { resolveCitationPhase, type CitedHistory } from "./citationProcedure";
 import {
@@ -1025,6 +1027,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
     ...(firstMessageRow ? [firstMessageRow.id] : []),
     ...(lastMessageRow && lastMessageRow !== firstMessageRow ? [lastMessageRow.id] : []),
     ...(citationAlwaysRender?.keys ?? []),
+    // What is typed into a private form lives only in its fields, which a scroll must not empty.
+    ...rows.flatMap((row) =>
+      row.kind === "event" &&
+      row.projectedItem.visibility === "local" &&
+      isOpenPrivateForm(row.projectedItem.item)
+        ? [row.id]
+        : [],
+    ),
     ...(fullscreenAppRowId === null ? [] : [fullscreenAppRowId]),
     ...new Set(
       [...playingAudioRows].filter(([audio]) => audio.isConnected).map(([, rowId]) => rowId),
@@ -1884,6 +1894,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       </div>
       {gapControls(null)}
       {footer}
+      <ThreadToolRequests threadRef={citationThreadRef} />
       {unmatchedPendingApprovals.length > 0 ? (
         <TimelineRowCtx value={sharedState}>
           <div className="messages-timeline-row-frame">

@@ -4124,6 +4124,10 @@ const layerWsRpc = (
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(secretRequests.answer(input)),
             ),
+          [WS_METHODS.secretsExtendRequest]: (input) =>
+            Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+              Effect.andThen(secretRequests.extend(input)),
+            ),
           [WS_METHODS.secretsStorePasted]: (input) =>
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(random.uuidV4().pipe(Effect.orDie)),
@@ -4187,6 +4191,14 @@ const layerWsRpc = (
                 acpRegistryRuntimeCoordinator
                   .acceptUrlAuthentication(input)
                   .pipe(Effect.map((accepted) => ({ accepted }))),
+              ),
+            ),
+          [WS_METHODS.serverDeclineAcpRegistryUrlAuth]: (input) =>
+            Effect.annotateCurrentSpan({ "provider.instance_id": input.instanceId }).pipe(
+              Effect.andThen(
+                acpRegistryRuntimeCoordinator
+                  .declineUrlAuthentication(input)
+                  .pipe(Effect.map((declined) => ({ declined }))),
               ),
             ),
           [WS_METHODS.serverListAcpRegistrySessions]: (input) =>

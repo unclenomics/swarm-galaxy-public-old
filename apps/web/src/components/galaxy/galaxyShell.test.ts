@@ -9,6 +9,7 @@ import {
   isTrustedGalaxyFrameEvent,
   parseGalaxyBoardStatusMessage,
   parseGalaxyShellOpenMessage,
+  parseGalaxyTicketNames,
   resolveIndexGalaxyLanding,
   type GalaxyCapabilityEnvironment,
 } from "./galaxyShell";
@@ -316,6 +317,29 @@ describe("Galaxy postMessage parsing and trust checks", () => {
     ).toBe(false);
   });
 
+  it("opens the chat a trusted board names, and ignores a request without one", () => {
+    const opened: string[] = [];
+    const message = parseGalaxyShellOpenMessage({
+      type: "sg-shell-open",
+      target: "thread",
+      environmentId: "env-1",
+      threadId: "thread-1",
+    });
+    applyGalaxyShellOpenMessage(message!, {
+      chatOpen: false,
+      setChatOpen: () => opened.push("unexpected"),
+      openSettings: () => opened.push("unexpected"),
+      openNewChat: () => opened.push("unexpected"),
+      openThread: ({ environmentId, threadId }) => opened.push(`${environmentId}:${threadId}`),
+    });
+    expect(opened).toEqual(["env-1:thread-1"]);
+    for (const ids of [{}, { environmentId: "env-1" }, { environmentId: "", threadId: "t" }]) {
+      expect(
+        parseGalaxyShellOpenMessage({ type: "sg-shell-open", target: "thread", ...ids }),
+      ).toBeNull();
+    }
+  });
+
   it("dispatches sg-shell-open targets to chat dock (toggle + explicit) and settings", () => {
     const calls: string[] = [];
 
@@ -326,6 +350,7 @@ describe("Galaxy postMessage parsing and trust checks", () => {
         setChatOpen: (open) => calls.push(`chat:${open}`),
         openSettings: () => calls.push("settings"),
         openNewChat: () => calls.push("new-chat"),
+        openThread: ({ threadId }) => calls.push(`thread:${threadId}`),
       },
     );
     applyGalaxyShellOpenMessage(
@@ -335,6 +360,7 @@ describe("Galaxy postMessage parsing and trust checks", () => {
         setChatOpen: (open) => calls.push(`chat:${open}`),
         openSettings: () => calls.push("settings"),
         openNewChat: () => calls.push("new-chat"),
+        openThread: ({ threadId }) => calls.push(`thread:${threadId}`),
       },
     );
     applyGalaxyShellOpenMessage(
@@ -344,6 +370,7 @@ describe("Galaxy postMessage parsing and trust checks", () => {
         setChatOpen: (open) => calls.push(`chat:${open}`),
         openSettings: () => calls.push("settings"),
         openNewChat: () => calls.push("new-chat"),
+        openThread: ({ threadId }) => calls.push(`thread:${threadId}`),
       },
     );
     applyGalaxyShellOpenMessage(
@@ -353,6 +380,7 @@ describe("Galaxy postMessage parsing and trust checks", () => {
         setChatOpen: (open) => calls.push(`chat:${open}`),
         openSettings: () => calls.push("settings"),
         openNewChat: () => calls.push("new-chat"),
+        openThread: ({ threadId }) => calls.push(`thread:${threadId}`),
       },
     );
     applyGalaxyShellOpenMessage(
@@ -362,6 +390,7 @@ describe("Galaxy postMessage parsing and trust checks", () => {
         setChatOpen: () => calls.push("unexpected-chat"),
         openSettings: () => calls.push("settings"),
         openNewChat: () => calls.push("new-chat"),
+        openThread: ({ threadId }) => calls.push(`thread:${threadId}`),
       },
     );
 
@@ -372,6 +401,7 @@ describe("Galaxy postMessage parsing and trust checks", () => {
       setChatOpen: () => calls.push("unexpected-chat"),
       openSettings: () => calls.push("unexpected-settings"),
       openNewChat: () => calls.push("new-chat"),
+      openThread: ({ threadId }) => calls.push(`thread:${threadId}`),
     });
 
     expect(calls).toEqual([
@@ -382,5 +412,16 @@ describe("Galaxy postMessage parsing and trust checks", () => {
       "settings",
       "new-chat",
     ]);
+  });
+});
+
+describe("parseGalaxyTicketNames", () => {
+  it("keeps named tickets and drops everything else", () => {
+    const names = { "AB-012": " The flooded cellar ", "AB-013": "", "AB-014": 3, other: "No" };
+    expect([...parseGalaxyTicketNames({ type: "sg-ticket-names", names })!]).toEqual([
+      ["AB-012", "The flooded cellar"],
+    ]);
+    expect(parseGalaxyTicketNames({ type: "sg-shell-open", names })).toBeNull();
+    expect(parseGalaxyTicketNames({ type: "sg-ticket-names" })).toBeNull();
   });
 });

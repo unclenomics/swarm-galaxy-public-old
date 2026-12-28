@@ -209,6 +209,11 @@ export const ThreadSearchScope = Schema.Struct({
   ),
   environmentLabels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   titlesOnly: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Searches archived threads instead. Older servers answer with listed ones, so callers keep
+   * only the threads they know to be archived.
+   */
+  archived: Schema.optionalKey(Schema.Boolean),
 });
 export type ThreadSearchScope = typeof ThreadSearchScope.Type;
 
@@ -297,9 +302,10 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
       let failures = 0;
 
       for (const environmentId of environmentIds) {
-        const before = options.olderSettledBefore
-          ? get(options.olderSettledBefore(environmentId))
-          : null;
+        const before =
+          options.olderSettledBefore && scope.archived !== true
+            ? get(options.olderSettledBefore(environmentId))
+            : null;
         if (!searchMessages && before === null) continue;
         const label = scope.environmentLabels?.[environmentId];
         const envProjectIds = scope.projectIdsByEnvironment?.[environmentId];
@@ -310,6 +316,7 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
           options.getSearchAtom(environmentId, {
             query,
             ...(envProjectIds === undefined ? {} : { projectIds: envProjectIds }),
+            ...(scope.archived === true ? { archived: true } : {}),
             ...(before === null
               ? {}
               : {

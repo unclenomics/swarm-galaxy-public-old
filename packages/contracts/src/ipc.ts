@@ -1115,6 +1115,9 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+/** The main Chat window of Swarm Galaxy, or another one by its id. */
+export type GalaxyChatView = "chat" | `chat:${string}`;
+
 export interface DesktopBridge {
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;
@@ -1152,6 +1155,13 @@ export interface DesktopBridge {
   /** Replays the current number of Galaxy displays, limited to three. */
   onGalaxyDisplays?: (listener: (count: number) => void) => () => void;
   revealThreadPopout: (name: string) => Promise<void>;
+  /**
+   * Gives a Chat window, as `chat` or `chat:<id>`, the places on the monitors that another one
+   * has. Older desktop apps do not have it.
+   */
+  copyGalaxyPlacements?: (
+    copies: ReadonlyArray<readonly [from: GalaxyChatView, to: GalaxyChatView]>,
+  ) => Promise<void>;
   /**
    * The OS locale as a BCP-47 tag, which the renderer cannot read for itself:
    * the packaged app ships only the `en-US` Chromium locale pak, so

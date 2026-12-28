@@ -82,6 +82,7 @@ import {
   MonitorIcon,
   PinIcon,
   PinOffIcon,
+  LayoutDashboardIcon,
   OrbitIcon,
   PlugIcon,
   SquarePenIcon,
@@ -90,6 +91,13 @@ import {
   WorkflowIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
+import {
+  galaxyLayouts,
+  LAYOUT_BEFORE,
+  type LayoutRequest,
+  useGalaxyLayouts,
+} from "./galaxy/galaxyLayouts";
+import { chatsOpenInGalaxy } from "./galaxy/useChatsInGalaxy";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
@@ -431,6 +439,8 @@ function OpenCommandPaletteDialog(props: {
   const messages = useMessages();
   const router = useRouter();
   const navigate = useNavigate();
+  const chatLayouts = useGalaxyLayouts((state) => state.layouts);
+  const hasEarlierChats = useGalaxyLayouts((state) => state.before !== null);
   const pathname = useLocation({ select: (location) => location.pathname });
   const { openChildSearch, setOpen } = props;
   const { environments } = useEnvironments();
@@ -2063,6 +2073,59 @@ function OpenCommandPaletteDialog(props: {
       await navigate({ to: "/galaxy" });
     },
   });
+
+  if (chatsOpenInGalaxy()) {
+    const askLayout = async (request: LayoutRequest) => {
+      galaxyLayouts.ask(request);
+      // The page is under Settings and the like, and shows the chats by itself.
+      if (!useGalaxyLayouts.getState().ready) await navigate({ to: "/galaxy" });
+    };
+    const layoutItems: ReadonlyArray<{
+      readonly key: string;
+      readonly title: string;
+      readonly request: LayoutRequest;
+    }> = [
+      ...chatLayouts.map(({ id, name }) => ({
+        key: id,
+        title: gt`Open chat layout “${{ name }}”`,
+        request: { do: "open", id } as const,
+      })),
+      {
+        key: "pinned",
+        title: gt`Fill chats with the pinned ones`,
+        request: { do: "fill", fill: { kind: "pinned" } },
+      },
+      {
+        key: "needs-you",
+        title: gt`Fill chats with the ones that need you`,
+        request: { do: "fill", fill: { kind: "needs-you" } },
+      },
+      {
+        key: "sprint",
+        title: gt`Fill chats with the workers running in the current sprint`,
+        request: { do: "fill", fill: { kind: "sprint" } },
+      },
+      ...(hasEarlierChats
+        ? [
+            {
+              key: LAYOUT_BEFORE,
+              title: gt`Go back to the chats that were open before`,
+              request: { do: "open", id: LAYOUT_BEFORE } as const,
+            },
+          ]
+        : []),
+    ];
+    for (const { key, title, request } of layoutItems) {
+      actionItems.push({
+        kind: "action",
+        value: `action:chat-layout:${key}`,
+        searchTerms: ["layout", "arrangement", "windows", "panes", "chats", title],
+        title,
+        icon: <LayoutDashboardIcon className={ITEM_ICON_CLASS} />,
+        run: () => askLayout(request),
+      });
+    }
+  }
 
   actionItems.push({
     kind: "action",

@@ -56,6 +56,8 @@ import {
   LinkIcon,
 } from "lucide-react";
 import { Button } from "../ui/button";
+import { GalaxyMessageActions } from "../galaxy/GalaxyMessageActions";
+import { AssistantCitationSource } from "./AssistantCitationSource";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { FreshSessionRow, useModelSwitchNote } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
@@ -1171,6 +1173,11 @@ function UserTimelineRow({
             variant="ghost"
           />
         )}
+        <GalaxyMessageActions
+          threadRef={ctx.threadRef}
+          messageId={row.message.id}
+          text={copyText ? plainText : ""}
+        />
       </div>
     </div>
   );
@@ -1401,14 +1408,23 @@ function UserTimelineRow({
               ) : null}
               {fileCardsOnly || audioOnly ? null : (
                 <div onCopyCapture={onBodyCopyCapture}>
-                  <CollapsibleUserMessageBody
-                    text={body.text}
-                    quotes={body.quotes}
-                    renderContextReference={renderContextReference}
-                    skills={ctx.skills}
-                    markdownCwd={ctx.markdownCwd}
-                    collapsible={!folded}
-                  />
+                  <AssistantCitationSource
+                    messageId={row.message.id}
+                    {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+                    itemKey={row.id}
+                    request={ctx.citationRequest}
+                    listRef={ctx.listRef}
+                    linkOnly
+                  >
+                    <CollapsibleUserMessageBody
+                      text={body.text}
+                      quotes={body.quotes}
+                      renderContextReference={renderContextReference}
+                      skills={ctx.skills}
+                      markdownCwd={ctx.markdownCwd}
+                      collapsible={!folded}
+                    />
+                  </AssistantCitationSource>
                 </div>
               )}
             </div>

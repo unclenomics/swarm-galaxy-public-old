@@ -1,4 +1,8 @@
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
+  canExtendSecretRequest,
+  requestSecondsLeft,
+  requestTimeLeft,
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
@@ -45,6 +49,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
+import { useVisibleSecondClock } from "./use-visible-second-clock";
 
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
 const PRIVATE_SYMBOL: AppSymbolName = { ios: "checkmark.shield", android: "lock" };
@@ -94,6 +99,53 @@ export function SecretRequestCard(props: {
       <Text className="flex-1 font-sans text-sm text-foreground-muted" numberOfLines={2}>
         {`${textDirectionIsolate(item.label)}${item.label}${POP_DIRECTIONAL_ISOLATE} · ${display.label}`}
       </Text>
+    </View>
+  );
+}
+
+/** How long the form stays open by the server's clock, and the button that moves it. */
+function PrivateFormTime(props: {
+  readonly environmentId: EnvironmentId;
+  readonly item: SecretRequestItem;
+  readonly onError: (message: string | null) => void;
+}) {
+  const { environmentId, item, onError } = props;
+  const gt = useGT();
+  const m = useMessages();
+  const extend = useAtomCommand(serverEnvironment.extendSecretRequest, {
+    label: "keep a private form open",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const [extending, setExtending] = useState(false);
+  const nowMs = useVisibleSecondClock(item.expiresAt !== undefined);
+  const secondsLeft = requestSecondsLeft(item.expiresAt, toServerClock(environmentId, nowMs));
+  if (secondsLeft === null) return null;
+  const giveMoreTime = async () => {
+    setExtending(true);
+    onError(null);
+    const result = await extend({
+      environmentId,
+      input: { threadId: item.threadId, turnItemId: item.id },
+    });
+    setExtending(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      onError(secretRequestFailureMessage(squashAtomCommandFailure(result), m));
+    }
+  };
+  return (
+    <View className="flex-row items-center justify-between gap-2">
+      <Text className="font-sans text-xs text-warning-foreground">
+        {gt`Closes in ${{ time: requestTimeLeft(secondsLeft) }}`}
+      </Text>
+      {canExtendSecretRequest(item) ? (
+        <Button
+          label={gt`Give me longer`}
+          tone="text"
+          disabled={extending}
+          onPress={() => void giveMoreTime()}
+        />
+      ) : null}
     </View>
   );
 }
@@ -202,6 +254,7 @@ function PendingSecretRequestForm(props: {
 
   return (
     <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
+      <PrivateFormTime environmentId={props.environmentId} item={item} onError={setError} />
       <View className="gap-1">
         <Text
           className="font-t3-bold text-base text-foreground"

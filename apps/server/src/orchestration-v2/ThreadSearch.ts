@@ -110,6 +110,8 @@ const SearchRequest = Schema.Struct({
   projectIds: Schema.NullOr(TokenList),
   /** Threads the caller already lists, left out before the hit limit. */
   excludedThreadIds: TokenList,
+  /** Reads archived threads only. The indexes leave those out, so this scans their messages. */
+  archived: Schema.optionalKey(Schema.Boolean),
 });
 const SearchRow = Schema.Struct({
   messageId: MessageId,
@@ -216,7 +218,7 @@ function buildMessageSearch(
   query: string,
   hasIndex: boolean,
   hasCjkIndex: boolean,
-): Omit<typeof SearchRequest.Type, "projectIds" | "excludedThreadIds"> | null {
+): Omit<typeof SearchRequest.Type, "projectIds" | "excludedThreadIds" | "archived"> | null {
   const { long, short, words, exact } = messageSearchTokens(query);
   if (long.length === 0) return null;
   const quoted = (tokens: ReadonlyArray<string>) =>
@@ -484,8 +486,10 @@ export const messageHitsQuery = (
     hitLimit,
     projectIds,
     excludedThreadIds,
+    archived = false,
   }: typeof SearchRequest.Encoded,
 ) => {
+  const searchedThreads = archived ? "archived" : "listed";
   const index = sql.literal(
     cjkMatch === null ? "orchestration_v2_message_search" : "orchestration_v2_message_cjk_search",
   );
@@ -515,7 +519,7 @@ export const messageHitsQuery = (
     FROM orchestration_v2_projection_threads AS threads
     CROSS JOIN projection_projects AS projects
       ON projects.project_id = threads.project_id
-    WHERE ${searchableThreadCondition(sql, "threads")}
+    WHERE ${searchableThreadCondition(sql, "threads", searchedThreads)}
       AND projects.deleted_at IS NULL
       ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
       AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
@@ -570,11 +574,22 @@ export const messageHitsQuery = (
             messages.created_at AS "messageCreatedAt"
           FROM orchestration_v2_projection_messages AS messages
           INNER JOIN eligible ON eligible.thread_id = messages.thread_id
-          WHERE ${indexedMessageCondition(sql)}
+          WHERE ${indexedMessageCondition(sql, "messages", searchedThreads)}
             -- A scan reads every message it passes, so it stops at the newest ones.
-            AND messages.rowid > (
-              SELECT coalesce(max(rowid), 0) FROM orchestration_v2_projection_messages
-            ) - ${MESSAGE_SCAN_LIMIT}
+            AND ${
+              archived
+                ? sql`messages.rowid IN (
+                    SELECT candidates.rowid
+                    FROM eligible AS archived_threads
+                    CROSS JOIN orchestration_v2_projection_messages AS candidates
+                      ON candidates.thread_id = archived_threads.thread_id
+                    ORDER BY candidates.rowid DESC
+                    LIMIT ${MESSAGE_SCAN_LIMIT}
+                  )`
+                : sql`messages.rowid > (
+                    SELECT coalesce(max(rowid), 0) FROM orchestration_v2_projection_messages
+                  ) - ${MESSAGE_SCAN_LIMIT}`
+            }
         `
         : sql`,
           fts_hits AS (
@@ -688,7 +703,7 @@ export class ThreadSearch extends Context.Service<
     /** Message text matches, for clients that rank their own thread list. */
     readonly search: (
       input: OrchestrationSearchThreadsInput &
-        Pick<OrchestrationV2SearchThreadsInput, "projectIds">,
+        Pick<OrchestrationV2SearchThreadsInput, "projectIds" | "archived">,
     ) => Effect.Effect<OrchestrationSearchThreadsResult, ThreadSearchError>;
     /**
      * Title, branch, pull request, and project matches ranked as the command
@@ -982,6 +997,7 @@ export const make = Effect.gen(function* () {
       readonly excludedThreadIds?: ReadonlySet<ThreadId>;
       /** Off for an agent's search, which has no use for the user's picks. */
       readonly picks?: boolean;
+      readonly archived?: boolean;
     },
   ) {
     // One message per thread: the best word match, then what the user wrote,
@@ -1004,14 +1020,15 @@ export const make = Effect.gen(function* () {
         const has = (name: string) => indexes.some((index) => index.name === name);
         const messageSearch = buildMessageSearch(
           input.query,
-          has("orchestration_v2_message_search"),
-          has("orchestration_v2_message_cjk_search"),
+          input.archived !== true && has("orchestration_v2_message_search"),
+          input.archived !== true && has("orchestration_v2_message_cjk_search"),
         );
         if (messageSearch === null) return [];
         return yield* searchRows({
           ...messageSearch,
           projectIds: input.projectIds,
           excludedThreadIds: [...(input.excludedThreadIds ?? [])],
+          ...(input.archived === true ? { archived: true } : {}),
         });
       }),
     );

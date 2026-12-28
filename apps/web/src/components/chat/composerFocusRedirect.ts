@@ -69,7 +69,7 @@ export function eventPathContainsSelector(event: Event, selector: string): boole
     : false;
 }
 
-const SECRET_REQUEST_SELECTOR = '[data-v2-item-type="secret_request"]';
+const SECRET_REQUEST_SELECTOR = '[data-v2-item-type="secret_request"], [data-tool-request="form"]';
 const SURFACE_LAUNCHER_KEYS_ATTRIBUTE = "data-surface-launcher-keys";
 const PENDING_USER_INPUT_OPTIONS_ATTRIBUTE = "data-pending-user-input-options";
 

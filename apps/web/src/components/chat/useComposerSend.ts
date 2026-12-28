@@ -112,6 +112,7 @@ import {
 } from "../../lib/composerContextRecords";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { askBeforeClosingPrivateForm, privateFormIsOpen } from "./privateFormGuard";
 import { startComposerTurn, threadEnvironment } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
 import { runMobileComposerTransition } from "./draftHeroTransition";
@@ -1132,29 +1133,58 @@ export function useComposerSend(input: ComposerSendInput) {
       }
     }
     const plainProjectBaseBranch = readWorktreeBaseBranch(activeProject);
+    const planTurn = (mode: ComposerDispatchMode) =>
+      planComposerTurn({
+        messageText: messageTextForSend,
+        sendQueuesBehindSetup,
+        isServerThread,
+        activeMessageCount,
+        sendEnvMode,
+        worktreePath: activeThread.worktreePath,
+        activeThreadBranch,
+        projectIsGitRepo,
+        plainProjectBaseBranch,
+        isScratchProject: activeProjectIsScratch,
+        resumeCompactionTokens,
+        keepFullHistory,
+        phase,
+        dispatchMode: mode,
+        freshContext: freshArm !== undefined,
+      });
+    let turnPlan = planTurn(dispatchMode);
+    if (
+      turnPlan.turnDispatchMode !== "queue" &&
+      privateFormIsOpen(scopeThreadRef(environmentId, activeThread.id))
+    ) {
+      const draftBeforeAsking = useComposerDraftStore
+        .getState()
+        .getComposerDraft(composerDraftTarget);
+      sendInFlightRef.current = true;
+      const choice = await askBeforeClosingPrivateForm(m).finally(() => {
+        sendInFlightRef.current = false;
+      });
+      if (choice === "dismissed") return;
+      if (
+        composerDraftContentChanged(
+          draftBeforeAsking,
+          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+        )
+      ) {
+        setThreadError(
+          threadIdForSend,
+          m(msg("Draft changed while preparing this message. Review it and send again.")),
+        );
+        return;
+      }
+      if (choice === "keep") turnPlan = planTurn("queue");
+    }
     const {
       missingWorktreeBaseBranch,
       baseBranchForWorktree,
       compactBeforeSend,
       turnDispatchMode,
       shouldQueueBehindActiveRun,
-    } = planComposerTurn({
-      messageText: messageTextForSend,
-      sendQueuesBehindSetup,
-      isServerThread,
-      activeMessageCount,
-      sendEnvMode,
-      worktreePath: activeThread.worktreePath,
-      activeThreadBranch,
-      projectIsGitRepo,
-      plainProjectBaseBranch,
-      isScratchProject: activeProjectIsScratch,
-      resumeCompactionTokens,
-      keepFullHistory,
-      phase,
-      dispatchMode,
-      freshContext: freshArm !== undefined,
-    });
+    } = turnPlan;
     if (missingWorktreeBaseBranch) {
       setThreadError(
         threadIdForSend,
@@ -1570,7 +1600,7 @@ export function useComposerSend(input: ComposerSendInput) {
       streaming: false,
       ...(shouldQueueBehindActiveRun
         ? { inputIntent: "queued_turn" as const }
-        : phase === "running" && dispatchMode === "steer"
+        : phase === "running" && turnDispatchMode === "steer"
           ? { inputIntent: "steer" as const }
           : {}),
     };

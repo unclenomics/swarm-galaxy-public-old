@@ -40,6 +40,14 @@ model.
   read needs `providers:manage` on top of its method's scope, whether the reference is saved in
   settings or used once, as in a secret request answered with a reference. Typed values need only
   the method's scope. Clients hide the secret provider picker from sessions without it.
+- **A secret answer never enters a thread.** Clients send the answer to a question marked `secret`
+  through `secrets.answerRequest`, not as a thread command. The server holds it in its secret store
+  for one use and at most a day, records a mask in the thread, and swaps the value in just before
+  the provider's adapter answers the agent or tool. Commands with a raw secret answer are refused;
+  one from an older client is stored the same way before it is dispatched. Each attempt stores its
+  value under its own name, so a losing answer never replaces or deletes the winner's.
+- **Only a person answers a secret question or a tool's form.** The server refuses an answer from
+  an agent, on this computer or a linked one, and tells it to leave the question to the user.
 - **Project scripts need `orchestration:operate`.** The host runs a saved project script itself,
   on worktree creation and on settle, so saving one needs `orchestration:operate` on top of
   `settings:write`, whether it arrives in a settings patch or a project update. A scheduled

@@ -69,6 +69,7 @@ import {
   threadEnvironment,
 } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { mayClosePrivateForm } from "./privateFormGuard";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import type { ChatComposerHandle } from "./ChatComposer";
 import {
@@ -627,6 +628,7 @@ export function useQueuedRunEdit(input: {
     ) {
       return;
     }
+    if (!(await mayClosePrivateForm({ environmentId, threadId: edited.threadId }, m))) return;
     await promoteQueuedRun({
       environmentId,
       input: {

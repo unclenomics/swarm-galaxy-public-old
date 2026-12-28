@@ -101,6 +101,17 @@ export function dropThreadContext(
   return true;
 }
 
+/** Puts a chat in the message being written inside `container`. False when there is none. */
+export function addThreadContextInside(
+  container: Element | null,
+  thread: ThreadContextDropRef,
+): boolean {
+  const target = container?.querySelector(`[${DROP_TARGET_ATTRIBUTE}]`);
+  if (!target) return false;
+  target.dispatchEvent(new CustomEvent(THREAD_CONTEXT_DROP_EVENT, { detail: [thread] }));
+  return true;
+}
+
 export function threadContextDropTargetProps() {
   return { [DROP_TARGET_ATTRIBUTE]: "true" } as const;
 }

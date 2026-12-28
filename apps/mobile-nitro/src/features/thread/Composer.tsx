@@ -158,7 +158,7 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { environmentThreadDetails, sendMessage } from "../../state/threads.ts";
+import { environmentThreadDetails, messageDispatchMode, sendMessage } from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -213,6 +213,7 @@ import {
 import { resolveComposerSendPresentation } from "./sendPresentation.ts";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
+import { askBeforeClosingPrivateForm, privateFormIsOpen } from "./privateFormGuard.ts";
 import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
 import { useBarLineBeside } from "../../ui/bottomInsets.ts";
 
@@ -1230,7 +1231,7 @@ export const Composer = memo(function Composer(props: {
 
   // Attachments upload with their progress in the strip, then leave the draft with the text.
   const performSend = async (
-    followUp: ActiveTurnComposerAction | undefined,
+    pickedFollowUp: ActiveTurnComposerAction | undefined,
     sending: typeof attachments,
     typed: string,
     text: string,
@@ -1341,6 +1342,18 @@ export const Composer = memo(function Composer(props: {
         return;
       }
       references = uploaded.references;
+    }
+    let followUp = approvals.length > 0 ? ("steer" as const) : pickedFollowUp;
+    if (
+      props.onSend === undefined &&
+      !sideChat &&
+      messageDispatchMode({ ...props.threadRef, followUp, canSteer: controls?.canSteer }) !==
+        "queue" &&
+      privateFormIsOpen(props.threadRef)
+    ) {
+      const choice = await askBeforeClosingPrivateForm(m);
+      if (choice === "dismissed") return;
+      if (choice === "keep") followUp = "queue";
     }
     const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
     // Only a message can wait. The outbox keeps a new chat, and a side chat fails at once.
@@ -1465,7 +1478,7 @@ export const Composer = memo(function Composer(props: {
       text: reviewComments.text,
       attachments: references,
       ...(mergedRecords.length > 0 ? { context: { version: 1, records: mergedRecords } } : {}),
-      ...(approvals.length > 0 ? { followUp: "steer" as const } : followUp ? { followUp } : {}),
+      ...(followUp ? { followUp } : {}),
       ...(controls ? { canSteer: controls.canSteer } : {}),
       ...(freshContext ? { freshContext: true } : {}),
       ...(compactFirst ? { compactFirst: true } : {}),

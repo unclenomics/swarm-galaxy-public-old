@@ -3,6 +3,7 @@ import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { dismissContextMenu } from "../contextMenuFallback";
 import { useRightPanelStore } from "../rightPanelStore";
 import { threadPopoutWindow } from "../threadPopoutStore";
+import { isInSideChatPane } from "./sideChatPane";
 import {
   isElementOfAnyWindow,
   isHTMLElementOfAnyWindow,
@@ -229,9 +230,10 @@ export function createWorkspaceFocusController(doc: Document) {
     return false;
   };
   const focus = (name: string, restore = true, selector?: string, keepScroll = false) => {
-    const areas = Array.from(doc.querySelectorAll<HTMLElement>(AREA_SELECTOR)).filter(
-      isWorkspaceElementVisible,
-    );
+    const areas = Array.from(doc.querySelectorAll<HTMLElement>(AREA_SELECTOR))
+      .filter(isWorkspaceElementVisible)
+      // Of several chats side by side, the one in use comes first.
+      .sort((left, right) => Number(isInSideChatPane(left)) - Number(isInSideChatPane(right)));
     const area =
       name === "content"
         ? (areas.find((element) => element.dataset.workspaceArea === "composer") ??
@@ -294,22 +296,30 @@ export function createWorkspaceFocusController(doc: Document) {
     )
       return false;
     const order = (area: HTMLElement) => Number(area.dataset.workspaceOrder);
+    // Chats side by side are visited one after the other, as they appear on screen.
+    const groupOf = (area: HTMLElement) => area.closest<HTMLElement>("[data-workspace-group]");
     // Nested areas, like a side chat's in the panel, take their outer area's place in the cycle.
     const place = (area: HTMLElement): number => {
       const outer = area.parentElement?.closest<HTMLElement>(AREA_SELECTOR);
-      return outer ? place(outer) : order(area);
+      return outer && (groupOf(area)?.contains(outer) ?? true) ? place(outer) : order(area);
     };
+    const turn = (area: HTMLElement) =>
+      Number(groupOf(area)?.dataset.workspaceGroup ?? place(area));
     const areas = Array.from((appModal ?? doc).querySelectorAll<HTMLElement>(AREA_SELECTOR))
       .filter(isWorkspaceElementVisible)
-      .sort((left, right) => place(left) - place(right) || order(left) - order(right));
+      .sort(
+        (left, right) =>
+          turn(left) - turn(right) || place(left) - place(right) || order(left) - order(right),
+      );
     if (areas.length === 0) return false;
     const activeArea = doc.activeElement?.closest<HTMLElement>(AREA_SELECTOR);
     const currentId = fromArea ?? activeArea?.dataset.workspaceArea ?? lastArea;
     // A side chat nests areas with the main chat's names, so prefer the focused element.
     const activeIndex = fromArea || !activeArea ? -1 : areas.indexOf(activeArea);
+    const named = areas.filter((area) => area.dataset.workspaceArea === currentId);
     const current =
       activeIndex === -1
-        ? areas.findIndex((area) => area.dataset.workspaceArea === currentId)
+        ? areas.indexOf(named.find((area) => !isInSideChatPane(area)) ?? named[0]!)
         : activeIndex;
     const index =
       current === -1

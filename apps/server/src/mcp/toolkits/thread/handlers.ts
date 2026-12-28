@@ -37,6 +37,10 @@ import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
+import {
+  isUserOnlyQuestion,
+  USER_ONLY_QUESTION_NOTE,
+} from "../../../orchestration-v2/userOnlyQuestion.ts";
 import { ThreadToolkit } from "./tools.ts";
 
 function cutQueuedText(text: string, limit: number) {
@@ -356,7 +360,11 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         }
         const requestId = yield* required(input.requestId, "requestId");
         const { item } = yield* readQuestion({ threadId: input.threadId, requestId });
-        return { requestId, questions: item.questions };
+        return {
+          requestId,
+          ...(isUserOnlyQuestion(item) ? { userOnly: USER_ONLY_QUESTION_NOTE } : {}),
+          questions: item.questions,
+        };
       }),
     ),
     writesThread((input) =>
@@ -370,6 +378,12 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           threadId: input.threadId,
           requestId,
         });
+        if (isUserOnlyQuestion(item)) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: USER_ONLY_QUESTION_NOTE,
+          });
+        }
         const questionIds = new Set(item.questions.map((question) => question.id));
         const result = yield* threads
           .dispatch({

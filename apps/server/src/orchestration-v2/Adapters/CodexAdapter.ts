@@ -137,6 +137,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
@@ -181,6 +182,13 @@ import {
   persistableCodexMcpTool,
   toMcpElicitationResponse,
 } from "../../provider/CodexMcpElicitation.ts";
+import {
+  MCP_LINK_OPTIONS,
+  type McpFormReply,
+  mcpFormResponse,
+  type McpToolForm,
+  mcpToolRequest,
+} from "../../provider/McpElicitationForm.ts";
 import {
   codexHomeLaunchArgs,
   materializeCodexShadowHome,
@@ -1810,6 +1818,10 @@ type PendingCodexRuntimeRequest =
   | {
       readonly type: "user_input";
       readonly answers: Deferred.Deferred<ProviderUserInputAnswers, never>;
+    }
+  | {
+      readonly type: "form";
+      readonly reply: Deferred.Deferred<McpFormReply, never>;
     };
 
 type CodexWebSearchItem = {
@@ -2289,12 +2301,46 @@ export function makeCodexAppServerProtocolLogger(input: {
           protocol: "codex.app-server",
           kind: "protocol",
           providerSessionId: input.providerSessionId,
-          event: redactCodexProtocolValue(boundProviderEventForLogging(event)),
+          event: redactCodexProtocolValue(
+            // First, since a shortened frame no longer parses.
+            boundProviderEventForLogging(
+              event.direction === "outgoing"
+                ? { ...event, payload: withoutUserAnswers(event.payload) }
+                : event,
+            ),
+          ),
         },
         threadId,
       )
       .pipe(Effect.ignore);
   };
+}
+
+/**
+ * What the user typed into a question or a tool's form can be a secret, so no reply to one is
+ * logged. Codex frames carry either as a response's `result`.
+ */
+function withoutUserAnswers(frame: unknown): unknown {
+  if (typeof frame === "string") {
+    if (!frame.includes('"result"')) return frame;
+    try {
+      const parsed: unknown = JSON.parse(frame);
+      const redacted = withoutUserAnswers(parsed);
+      return redacted === parsed ? frame : JSON.stringify(redacted);
+    } catch {
+      return "[REDACTED]";
+    }
+  }
+  if (!Predicate.isObject(frame) || !Predicate.hasProperty(frame, "result")) return frame;
+  const result = frame.result;
+  if (!Predicate.isObject(result)) return frame;
+  const typed = ["answers", "content"].filter((key) => Reflect.get(result, key) != null);
+  return typed.length === 0
+    ? frame
+    : {
+        ...frame,
+        result: { ...result, ...Object.fromEntries(typed.map((key) => [key, "[REDACTED]"])) },
+      };
 }
 
 function redactCodexProtocolValue(value: unknown): unknown {
@@ -6192,9 +6238,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           readonly appName?: string;
           readonly pushHooks?: ProviderApprovalPushHooks | undefined;
           readonly options?: ReadonlyArray<ProviderApprovalOption>;
+          readonly link?: string;
         }) {
           const createdAt = yield* DateTime.now;
-          const reason = trimText(input.reason);
+          const reason = trimText(input.link ?? input.reason);
           const { owner, subagent } = rootCodexTurn(input.context);
           const parentNodeId =
             subagent?.subagentNodeId ??
@@ -6278,6 +6325,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ...(input.appName === undefined ? {} : { appName: input.appName }),
             ...(input.pushHooks === undefined ? {} : { pushHooks: input.pushHooks }),
             ...(input.options === undefined ? {} : { options: input.options }),
+            ...(input.link === undefined ? {} : { link: { url: input.link } }),
           };
           return { node, request, turnItem };
         });
@@ -6289,6 +6337,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           readonly nativeItemId: string;
           readonly nativeRequestId: string;
           readonly questions: ReadonlyArray<CodexSchema.ToolRequestUserInputQuestion>;
+          readonly form?: McpToolForm;
           readonly responseMode?: "message";
         }) {
           const createdAt = yield* DateTime.now;
@@ -6309,7 +6358,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               question.id,
             ]),
           );
-          const questions = input.questions.map((question, index) => ({
+          const asked = input.questions.map((question, index) => ({
             id: nonEmptyText(question.id, `question-${index + 1}`),
             header: nonEmptyText(question.header, "Question"),
             question: nonEmptyText(question.question, "Choose an answer."),
@@ -6318,7 +6367,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 label: nonEmptyText(option.label, `Option ${optionIndex + 1}`),
                 description: nonEmptyText(option.description, option.label),
               })) ?? [],
+            ...(question.isSecret === true ? { secret: true } : {}),
           }));
+          const questions = input.form?.questions ?? asked;
           const nodeId = idAllocator.derive.nodeFromProviderItem({
             driver: CODEX_PROVIDER,
             nativeItemId: input.nativeItemId,
@@ -6381,6 +6432,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             type: "user_input_request",
             requestId,
             questions,
+            ...(input.form === undefined ? {} : { toolForm: input.form.toolForm }),
             ...(input.responseMode === undefined ? {} : { responseMode: input.responseMode }),
           };
           return { node, request, turnItem, nativeQuestionIds };
@@ -7526,6 +7578,65 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }).pipe(Effect.orDie, turnTerminalizationPermit.withPermits(1)),
         );
 
+        // Codex can drop a request before it is answered. The client then interrupts its handler and
+        // passes on `serverRequest/resolved`, so only a dropped request's card closes here, not one
+        // cut off by a shutdown.
+        type ShownRequest = Pick<
+          Effect.Success<
+            ReturnType<typeof buildUserInputRequestArtifacts | typeof buildApprovalRequestArtifacts>
+          >,
+          "node" | "request" | "turnItem"
+        >;
+        const cutOffRequests = new Map<string, Array<ShownRequest>>();
+        const awaitReply = <A>(
+          nativeThreadId: string,
+          shown: ShownRequest,
+          reply: Deferred.Deferred<A>,
+        ) =>
+          Deferred.await(reply).pipe(
+            Effect.onInterrupt(() =>
+              Deferred.isDone(reply).pipe(
+                Effect.map((answered) => {
+                  if (answered) return;
+                  const cutOff = cutOffRequests.get(nativeThreadId) ?? [];
+                  cutOffRequests.set(nativeThreadId, [...cutOff, shown]);
+                }),
+              ),
+            ),
+            Effect.ensuring(
+              Ref.update(pendingRuntimeRequests, (current) => {
+                const updated = new Map(current);
+                updated.delete(String(shown.request.id));
+                return updated;
+              }),
+            ),
+          );
+        yield* client.handleServerNotification("serverRequest/resolved", (payload) =>
+          Effect.gen(function* () {
+            const cutOff = cutOffRequests.get(payload.threadId) ?? [];
+            cutOffRequests.delete(payload.threadId);
+            const now = yield* DateTime.now;
+            for (const { node, request, turnItem } of cutOff) {
+              yield* emitProviderEvent({
+                type: "runtime_request.updated",
+                driver: CODEX_PROVIDER,
+                threadId: node.threadId,
+                runtimeRequest: { ...request, status: "cancelled", resolvedAt: now },
+              });
+              yield* emitProviderEvent({
+                type: "node.updated",
+                driver: CODEX_PROVIDER,
+                node: { ...node, status: "cancelled", completedAt: now },
+              });
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver: CODEX_PROVIDER,
+                turnItem: { ...turnItem, status: "cancelled", completedAt: now, updatedAt: now },
+              });
+            }
+          }),
+        );
+
         yield* client.handleServerRequest("item/commandExecution/requestApproval", (payload) =>
           Effect.gen(function* () {
             const context = yield* awaitActiveTurn(payload.turnId);
@@ -7591,15 +7702,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               runtimeRequest: artifacts.request,
             });
 
-            const resolved = yield* Deferred.await(decision).pipe(
-              Effect.ensuring(
-                Ref.update(pendingRuntimeRequests, (current) => {
-                  const updated = new Map(current);
-                  updated.delete(String(artifacts.request.id));
-                  return updated;
-                }),
-              ),
-            );
+            const resolved = yield* awaitReply(payload.threadId, artifacts, decision);
             if (resolved === "acceptForSession" || resolved === "acceptAlways") {
               allowance.add("command");
             }
@@ -7664,15 +7767,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               runtimeRequest: artifacts.request,
             });
 
-            const resolved = yield* Deferred.await(decision).pipe(
-              Effect.ensuring(
-                Ref.update(pendingRuntimeRequests, (current) => {
-                  const updated = new Map(current);
-                  updated.delete(String(artifacts.request.id));
-                  return updated;
-                }),
-              ),
-            );
+            const resolved = yield* awaitReply(payload.threadId, artifacts, decision);
             if (resolved === "acceptForSession" || resolved === "acceptAlways") {
               allowance.add("file-change");
             }
@@ -7728,15 +7823,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               runtimeRequest: artifacts.request,
             });
 
-            const resolved = yield* Deferred.await(decision).pipe(
-              Effect.ensuring(
-                Ref.update(pendingRuntimeRequests, (current) => {
-                  const updated = new Map(current);
-                  updated.delete(String(artifacts.request.id));
-                  return updated;
-                }),
-              ),
-            );
+            const resolved = yield* awaitReply(payload.threadId, artifacts, decision);
             return permissionsResponseFromDecision({
               decision: resolved,
               permissions: payload.permissions,
@@ -7744,10 +7831,81 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }).pipe(Effect.orDie),
         );
 
+        // Codex gives a form no id of its own, and a turn can ask for several.
+        let mcpRequestCount = 0;
+        const askToolForm = Effect.fn("CodexAdapter.askToolForm")(function* (
+          context: ActiveCodexTurnContext,
+          nativeThreadId: string,
+          form: McpToolForm,
+        ) {
+          mcpRequestCount += 1;
+          const nativeRequestId = `mcp-form:${context.providerTurnId}:${mcpRequestCount}`;
+          const artifacts = yield* buildUserInputRequestArtifacts({
+            context,
+            nativeItemId: nativeRequestId,
+            nativeRequestId,
+            questions: [],
+            form,
+          });
+          const requestId = String(artifacts.request.id);
+          const reply = yield* Deferred.make<McpFormReply>();
+          yield* Ref.update(pendingRuntimeRequests, (current) =>
+            new Map(current).set(requestId, { type: "form", reply }),
+          );
+          yield* emitProviderEvent({
+            type: "node.updated",
+            driver: CODEX_PROVIDER,
+            node: artifacts.node,
+          });
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: CODEX_PROVIDER,
+            turnItem: artifacts.turnItem,
+          });
+          yield* emitProviderEvent({
+            type: "runtime_request.updated",
+            driver: CODEX_PROVIDER,
+            threadId: artifacts.node.threadId,
+            runtimeRequest: artifacts.request,
+          });
+          const answered = yield* awaitReply(nativeThreadId, artifacts, reply);
+          return mcpFormResponse(
+            form,
+            answered,
+          ) satisfies CodexSchema.McpServerElicitationRequestResponse;
+        });
+
         yield* client.handleServerRequest("mcpServer/elicitation/request", (payload) =>
           Effect.gen(function* () {
-            const acceptance = toMcpElicitationResponse(payload, "accept");
-            if (acceptance.action !== "accept") {
+            const described = describeMcpElicitation(payload);
+            const asked = mcpToolRequest({
+              server: described.appName,
+              mode: payload.mode,
+              message: payload.message,
+              ...(payload.mode === "url"
+                ? { url: payload.url }
+                : { requestedSchema: payload.requestedSchema }),
+            });
+            const acceptance: CodexSchema.McpServerElicitationRequestResponse =
+              asked.type === "link"
+                ? { action: "accept" }
+                : toMcpElicitationResponse(payload, "accept");
+            if (asked.type !== "form" && acceptance.action !== "accept") {
+              const turn =
+                payload.turnId === undefined || payload.turnId === null
+                  ? yield* findActiveTurnByNativeThreadId(payload.threadId)
+                  : (yield* Ref.get(activeTurns)).get(payload.turnId);
+              // Said in the thread: the tool only reports that nobody answered.
+              if (asked.type === "unsupported" && turn !== undefined) {
+                mcpRequestCount += 1;
+                yield* emitSystemNotice(
+                  turn,
+                  `mcp-elicitation-unsupported:${turn.providerTurnId}:${mcpRequestCount}`,
+                  "Couldn't show a tool's request",
+                  asked.notice,
+                  "warning",
+                );
+              }
               yield* Effect.logWarning("Cancelled an unsupported MCP elicitation.", {
                 serverName: payload.serverName,
                 mode: payload.mode,
@@ -7770,6 +7928,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               } satisfies CodexSchema.McpServerElicitationRequestResponse;
             }
 
+            if (asked.type === "form")
+              return yield* askToolForm(context, payload.threadId, asked.form);
+
             // T3's own tools leave what they ask with the thread's MCP session while they wait.
             // A request is T3's when it is one of those, whatever a server calls itself.
             const ownRequest = CODEX_T3_MCP_SERVERS.has(payload.serverName)
@@ -7779,6 +7940,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             // answered here: a turn's runtime mode alone does not say the thread is in Full access.
             if (
               ownRequest === undefined &&
+              asked.type !== "link" &&
               context.input.runtimePolicy.runtimeMode === "full-access"
             ) {
               return acceptance;
@@ -7788,7 +7950,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               payload.mode === "url"
                 ? payload.elicitationId
                 : `mcp-elicitation:${payload.serverName}`;
-            const described = describeMcpElicitation(payload);
             const tool = persistableCodexMcpTool(payload);
             const server = payload.serverName;
             const projectApproval: CodexMcpToolApproval | undefined =
@@ -7826,13 +7987,23 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ...(ownRequest === undefined
                 ? { appName: described.appName }
                 : { pushHooks: ownRequest.pushHooks }),
-              options: described.options.flatMap((option) =>
-                option.decision !== "acceptAlways" || !CODEX_T3_MCP_SERVERS.has(server)
-                  ? [option]
-                  : projectApproval === undefined
-                    ? []
-                    : [{ ...option, label: "Always allow in this project", scope: "project" }],
-              ),
+              ...(asked.type === "link" ? { link: asked.url } : {}),
+              options:
+                asked.type === "link"
+                  ? MCP_LINK_OPTIONS
+                  : described.options.flatMap((option) =>
+                      option.decision !== "acceptAlways" || !CODEX_T3_MCP_SERVERS.has(server)
+                        ? [option]
+                        : projectApproval === undefined
+                          ? []
+                          : [
+                              {
+                                ...option,
+                                label: "Always allow in this project",
+                                scope: "project",
+                              },
+                            ],
+                    ),
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -7861,15 +8032,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               runtimeRequest: artifacts.request,
             });
 
-            const resolved = yield* Deferred.await(decision).pipe(
-              Effect.ensuring(
-                Ref.update(pendingRuntimeRequests, (current) => {
-                  const updated = new Map(current);
-                  updated.delete(String(artifacts.request.id));
-                  return updated;
-                }),
-              ),
-            );
+            const resolved = yield* awaitReply(payload.threadId, artifacts, decision);
             if (resolved === "acceptAlways" && projectApproval !== undefined) {
               yield* serverSettings
                 .updateSettings({ rememberCodexMcpToolApproval: projectApproval })
@@ -7889,7 +8052,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             // Built-in servers have no entry in Codex's config.toml. T3 checks its own grant
             // on every call so revoking one also takes effect in threads that are still open.
             const response =
-              resolved === "acceptAlways" && CODEX_T3_MCP_SERVERS.has(server)
+              (resolved === "acceptAlways" && CODEX_T3_MCP_SERVERS.has(server)) ||
+              (resolved === "accept" && asked.type === "link")
                 ? acceptance
                 : toMcpElicitationResponse(payload, resolved);
             // The person's answer in the app is what T3 Code's own request goes by, so it is
@@ -7961,15 +8125,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               runtimeRequest: artifacts.request,
             });
 
-            const resolved = yield* Deferred.await(decision).pipe(
-              Effect.ensuring(
-                Ref.update(pendingRuntimeRequests, (current) => {
-                  const updated = new Map(current);
-                  updated.delete(String(artifacts.request.id));
-                  return updated;
-                }),
-              ),
-            );
+            const resolved = yield* awaitReply(payload.conversationId, artifacts, decision);
             if (resolved === "acceptForSession" || resolved === "acceptAlways") {
               allowance.add("command");
             }
@@ -8030,15 +8186,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               runtimeRequest: artifacts.request,
             });
 
-            const resolved = yield* Deferred.await(decision).pipe(
-              Effect.ensuring(
-                Ref.update(pendingRuntimeRequests, (current) => {
-                  const updated = new Map(current);
-                  updated.delete(String(artifacts.request.id));
-                  return updated;
-                }),
-              ),
-            );
+            const resolved = yield* awaitReply(payload.conversationId, artifacts, decision);
             if (resolved === "acceptForSession" || resolved === "acceptAlways") {
               allowance.add("file-change");
             }
@@ -8090,15 +8238,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               runtimeRequest: artifacts.request,
             });
 
-            const resolved = yield* Deferred.await(answers).pipe(
-              Effect.ensuring(
-                Ref.update(pendingRuntimeRequests, (current) => {
-                  const updated = new Map(current);
-                  updated.delete(String(artifacts.request.id));
-                  return updated;
-                }),
-              ),
-            );
+            const resolved = yield* awaitReply(payload.threadId, artifacts, answers);
             return {
               answers: toCodexUserInputAnswers(resolved, artifacts.nativeQuestionIds),
             } satisfies CodexSchema.ToolRequestUserInputResponse;
@@ -11375,7 +11515,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 });
               }
               if (pending.type === "user_input") {
-                if (requestInput.answers === undefined) {
+                // Codex has no way to turn a question down but an answer without any.
+                const declined =
+                  requestInput.decision === "decline" || requestInput.decision === "cancel";
+                if (requestInput.answers === undefined && !declined) {
                   return yield* new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
                     driver: CODEX_PROVIDER,
                     requestId: requestInput.requestId,
@@ -11384,7 +11527,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     ),
                   });
                 }
-                yield* Deferred.succeed(pending.answers, requestInput.answers);
+                yield* Deferred.succeed(pending.answers, requestInput.answers ?? {});
+                return;
+              }
+              if (pending.type === "form") {
+                yield* Deferred.succeed(pending.reply, requestInput);
                 return;
               }
               if (requestInput.decision === undefined) {

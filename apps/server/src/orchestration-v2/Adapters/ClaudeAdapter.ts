@@ -69,6 +69,13 @@ import {
   toMcpElicitationResponse,
 } from "../../provider/CodexMcpElicitation.ts";
 import {
+  MCP_LINK_OPTIONS,
+  type McpFormReply,
+  mcpFormResponse,
+  type McpToolForm,
+  mcpToolRequest,
+} from "../../provider/McpElicitationForm.ts";
+import {
   type CanUseTool,
   type ElicitationRequest,
   type ElicitationResult,
@@ -6854,6 +6861,10 @@ type PendingClaudeRuntimeRequest =
   | {
       readonly type: "user_input";
       readonly answers: Deferred.Deferred<ProviderUserInputAnswers, never>;
+    }
+  | {
+      readonly type: "form";
+      readonly reply: Deferred.Deferred<McpFormReply, never>;
     };
 
 function claudeUserInputQuestions(input: unknown): ReadonlyArray<OrchestrationV2UserInputQuestion> {
@@ -11571,6 +11582,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly presentation?: ReturnType<typeof claudeApprovalPresentation>;
 
           readonly questions?: ReadonlyArray<OrchestrationV2UserInputQuestion>;
+          readonly toolForm?: McpToolForm["toolForm"];
+          readonly link?: string;
         }) {
           const createdAt = yield* DateTime.now;
           const requestId = yield* idAllocator.allocate.runtimeRequest({
@@ -11667,12 +11680,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   ...(input.appName === undefined ? {} : { appName: input.appName }),
                   ...(input.pushHooks === undefined ? {} : { pushHooks: input.pushHooks }),
                   ...(input.options === undefined ? {} : { options: input.options }),
+                  ...(input.link === undefined
+                    ? {}
+                    : { link: { url: input.link }, reason: input.link }),
                   ...input.presentation,
                 }
               : {
                   type: "user_input_request" as const,
                   requestId,
                   questions: [...input.questions],
+                  ...(input.toolForm === undefined ? {} : { toolForm: input.toolForm }),
                 }),
           };
           return { node, request, turnItem };
@@ -16455,13 +16472,77 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         // A call counts from its first check, and has a server once Claude runs its tool.
         const openAppToolCalls = new Set<{ server?: string }>();
 
+        const askToolForm = Effect.fn("ClaudeAdapter.askToolForm")(function* (input: {
+          readonly context: ActiveClaudeTurnContext;
+          readonly sessionOwned: boolean;
+          readonly nativeRequestId: string;
+          readonly form: McpToolForm;
+          readonly signal: AbortSignal;
+        }) {
+          if (input.context.heldRootFrames.length > 0) yield* releaseHeldRootFrames(input.context);
+          const artifacts = yield* buildApprovalRequestArtifacts({
+            context: input.context,
+            sessionOwned: input.sessionOwned,
+            nativeItemId: input.nativeRequestId,
+            nativeRequestId: input.nativeRequestId,
+            requestKind: "user_input",
+            questions: input.form.questions,
+            toolForm: input.form.toolForm,
+          });
+          const requestId = String(artifacts.request.id);
+          const reply = yield* Deferred.make<McpFormReply>();
+          yield* Ref.update(pendingRuntimeRequests, (current) =>
+            new Map(current).set(requestId, { type: "form", reply }),
+          );
+          yield* emitProviderEvent({
+            type: "node.updated",
+            driver: CLAUDE_PROVIDER,
+            node: artifacts.node,
+          });
+          // The questions come first: whoever hears of the request has to know if one is a secret.
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: CLAUDE_PROVIDER,
+            turnItem: artifacts.turnItem,
+          });
+          yield* emitRuntimeRequest(artifacts, artifacts.request);
+          const answered = yield* Effect.raceFirst(
+            Deferred.await(reply),
+            awaitAbort(input.signal).pipe(Effect.as<McpFormReply>({ decision: "cancel" })),
+          ).pipe(
+            Effect.ensuring(
+              Ref.update(pendingRuntimeRequests, (current) => {
+                const updated = new Map(current);
+                updated.delete(requestId);
+                return updated;
+              }),
+            ),
+          );
+          if (!(yield* Deferred.isDone(reply))) yield* cancelWithdrawnRequest(artifacts);
+          return mcpFormResponse(input.form, answered) satisfies ElicitationResult;
+        });
+
         const onElicitationEffect = Effect.fn("ClaudeAdapter.onElicitation")(function* (
           request: ElicitationRequest,
           callbackOptions: Parameters<NonNullable<ClaudeQueryOptions["onElicitation"]>>[1],
         ) {
           if (callbackOptions.signal.aborted)
             return { action: "cancel" } satisfies ElicitationResult;
-          const acceptance = claudeMcpElicitationAcceptance(request);
+          const server = request.displayName ?? request.title ?? request.serverName;
+          const asked = mcpToolRequest({
+            server,
+            mode: request.mode,
+            message: request.message,
+            url: request.url,
+            requestedSchema: request.requestedSchema,
+          });
+          const consent =
+            asked.type === "form" || asked.type === "link"
+              ? undefined
+              : claudeMcpElicitationAcceptance(request);
+          const acceptance =
+            asked.type === "link" ? ({ action: "accept" } satisfies ElicitationResult) : consent;
+          const answerable = asked.type === "form" || acceptance !== undefined;
           const live = yield* Ref.get(queryContext);
           // A click in an MCP App starts no turn, and a turn that happens to run can end before the
           // answer, so no turn can hold its card.
@@ -16470,19 +16551,28 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             Array.from(openAppToolCalls).some((call) => call.server === request.serverName)
               ? live.lastTurn
               : null;
-          const asker =
-            acceptance === undefined
-              ? undefined
-              : appCallTurn !== null
-                ? { context: appCallTurn }
-                : yield* askerOf(undefined, "turn", callbackOptions.signal);
-          if (acceptance === undefined || asker === undefined) {
+          const asker = !answerable
+            ? undefined
+            : appCallTurn !== null
+              ? { context: appCallTurn }
+              : yield* askerOf(undefined, "turn", callbackOptions.signal);
+          if (!answerable || asker === undefined) {
+            const turn = yield* Ref.get(activeTurn);
+            // Said in the thread: the tool only reports that nobody answered.
+            if (asked.type === "unsupported" && turn !== null) {
+              yield* emitSystemNotice(
+                turn,
+                `mcp-elicitation-unsupported:${callbackOptions.requestId}`,
+                asked.notice,
+                { level: "warning" },
+              );
+            }
             yield* Effect.logWarning(
               "Cancelled an MCP elicitation the approval card cannot answer.",
               {
                 serverName: request.serverName,
                 mode: request.mode,
-                activeTurn: (yield* Ref.get(activeTurn)) !== null,
+                activeTurn: turn !== null,
               },
             );
             // No card was shown, so the user made no choice. MCP reserves
@@ -16491,6 +16581,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             return { action: "cancel" } satisfies ElicitationResult;
           }
           const { context } = asker;
+          if (asked.type === "form") {
+            return yield* askToolForm({
+              context,
+              sessionOwned: appCallTurn !== null,
+              nativeRequestId: `mcp-elicitation:${callbackOptions.requestId}`,
+              form: asked.form,
+              signal: callbackOptions.signal,
+            });
+          }
+          if (acceptance === undefined) return { action: "cancel" } satisfies ElicitationResult;
           // T3's own tools leave what they ask with the thread's MCP session while they wait.
           // A request is T3's when it is one of those, whatever a server calls itself.
           const ownRequest =
@@ -16527,13 +16627,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             prompt: request.message,
             // T3 Code asking is the app itself, so there is no other app to name.
             ...(ownRequest === undefined
-              ? { appName: request.displayName ?? request.title ?? request.serverName }
+              ? { appName: server }
               : { pushHooks: ownRequest.pushHooks }),
-            options: sessionGrantOffered
-              ? CLAUDE_MCP_ELICITATION_OPTIONS
-              : CLAUDE_MCP_ELICITATION_OPTIONS.filter(
-                  (option) => option.decision !== "acceptForSession",
-                ),
+            ...(asked.type === "link" ? { link: asked.url } : {}),
+            options:
+              asked.type === "link"
+                ? MCP_LINK_OPTIONS
+                : sessionGrantOffered
+                  ? CLAUDE_MCP_ELICITATION_OPTIONS
+                  : CLAUDE_MCP_ELICITATION_OPTIONS.filter(
+                      (option) => option.decision !== "acceptForSession",
+                    ),
           });
           const decision = yield* Deferred.make<ClaudeApprovalResponse>();
           yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -19934,6 +20038,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               }
               if (pending.type === "user_input") {
                 yield* Deferred.succeed(pending.answers, requestInput.answers ?? {});
+                return;
+              }
+              if (pending.type === "form") {
+                yield* Deferred.succeed(pending.reply, requestInput);
                 return;
               }
               if (requestInput.decision === undefined) {

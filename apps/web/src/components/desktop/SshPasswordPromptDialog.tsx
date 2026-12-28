@@ -62,14 +62,15 @@ export function startSshPasswordPromptQueue(): () => void {
   };
 }
 
-function subscribePromptQueue(listener: () => void): () => void {
+export function subscribePromptQueue(listener: () => void): () => void {
   promptQueueListeners.add(listener);
   return () => {
     promptQueueListeners.delete(listener);
   };
 }
 
-const readPromptQueue = () => promptQueue;
+/** The prompts still open. They name the computer and never hold what is typed. */
+export const readPromptQueue = () => promptQueue;
 
 function removeSshPasswordPrompt(requestId: string) {
   if (!promptQueue.some((request) => request.requestId === requestId)) return;

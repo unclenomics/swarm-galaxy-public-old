@@ -79,6 +79,7 @@ import {
 import {
   AcpRegistryAcceptUrlAuthInput,
   AcpRegistryAcceptUrlAuthResult,
+  AcpRegistryDeclineUrlAuthResult,
   AcpRegistryDeleteSessionInput,
   AcpRegistryDeleteSessionResult,
   AcpRegistryDisableProviderInput,
@@ -510,6 +511,8 @@ import {
 import {
   SecretRequestAnswerInput,
   SecretRequestError,
+  SecretRequestExtendInput,
+  SecretRequestExtendResult,
   SecretStorePastedInput,
   SecretStorePastedResult,
 } from "./secretRequest.ts";
@@ -688,6 +691,7 @@ export const WS_METHODS = {
   serverPrepareAcpRegistryAgent: "server.prepareAcpRegistryAgent",
   serverUninstallAcpRegistryManagedBinary: "server.uninstallAcpRegistryManagedBinary",
   serverAcceptAcpRegistryUrlAuth: "server.acceptAcpRegistryUrlAuth",
+  serverDeclineAcpRegistryUrlAuth: "server.declineAcpRegistryUrlAuth",
   serverListAcpRegistrySessions: "server.listAcpRegistrySessions",
   serverImportAcpRegistrySession: "server.importAcpRegistrySession",
   serverDeleteAcpRegistrySession: "server.deleteAcpRegistrySession",
@@ -733,6 +737,7 @@ export const WS_METHODS = {
   scheduledTasksRunNow: "scheduledTasks.runNow",
   scheduledTasksRotateWebhookToken: "scheduledTasks.rotateWebhookToken",
   secretsAnswerRequest: "secrets.answerRequest",
+  secretsExtendRequest: "secrets.extendRequest",
   secretsStorePasted: "secrets.storePasted",
   agentFeedbackAnswerRequest: "agentFeedback.answerRequest",
   guestShareCreate: "guestShare.create",
@@ -1248,6 +1253,12 @@ const WsServerUninstallAcpRegistryManagedBinaryRpc = Rpc.make(
 const WsServerAcceptAcpRegistryUrlAuthRpc = Rpc.make(WS_METHODS.serverAcceptAcpRegistryUrlAuth, {
   payload: AcpRegistryAcceptUrlAuthInput,
   success: AcpRegistryAcceptUrlAuthResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsServerDeclineAcpRegistryUrlAuthRpc = Rpc.make(WS_METHODS.serverDeclineAcpRegistryUrlAuth, {
+  payload: AcpRegistryAcceptUrlAuthInput,
+  success: AcpRegistryDeclineUrlAuthResult,
   error: EnvironmentAuthorizationError,
 });
 
@@ -2763,6 +2774,12 @@ const WsSecretsAnswerRequestRpc = Rpc.make(WS_METHODS.secretsAnswerRequest, {
   error: Schema.Union([SecretRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsSecretsExtendRequestRpc = Rpc.make(WS_METHODS.secretsExtendRequest, {
+  payload: SecretRequestExtendInput,
+  success: SecretRequestExtendResult,
+  error: Schema.Union([SecretRequestError, EnvironmentAuthorizationError]),
+});
+
 const WsSecretsStorePastedRpc = Rpc.make(WS_METHODS.secretsStorePasted, {
   payload: SecretStorePastedInput,
   success: SecretStorePastedResult,
@@ -2882,6 +2899,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerPrepareAcpRegistryAgentRpc,
   WsServerUninstallAcpRegistryManagedBinaryRpc,
   WsServerAcceptAcpRegistryUrlAuthRpc,
+  WsServerDeclineAcpRegistryUrlAuthRpc,
   WsServerListAcpRegistrySessionsRpc,
   WsServerImportAcpRegistrySessionRpc,
   WsServerDeleteAcpRegistrySessionRpc,
@@ -2925,6 +2943,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksRunNowRpc,
   WsScheduledTasksRotateWebhookTokenRpc,
   WsSecretsAnswerRequestRpc,
+  WsSecretsExtendRequestRpc,
   WsSecretsStorePastedRpc,
   WsAgentFeedbackAnswerRequestRpc,
   WsScheduledTasksListWebhookDeliveriesRpc,

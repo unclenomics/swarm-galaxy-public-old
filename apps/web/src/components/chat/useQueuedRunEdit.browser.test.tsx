@@ -1,3 +1,4 @@
+import "~/index.css";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
@@ -19,6 +20,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { useImperativeHandle, useLayoutEffect, useRef, type RefObject } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   threadContextRecord,
@@ -39,6 +41,7 @@ import {
   threadContextReference,
 } from "../../lib/composerContextRecords";
 import { deriveComposerSendState } from "../ChatView.logic";
+import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
 import { useQueuedRunEdit } from "./useQueuedRunEdit";
@@ -61,6 +64,7 @@ const mocks = await vi.hoisted(async () => {
     promoteCommand: {},
     cancelQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" | "Failure" }>>(),
     cancelCommand: {},
+    turnItems: [] as Array<unknown>,
     // The projection's runs per thread, written by each test to stand in for the server.
     threadRuns: Atom.family((_key: string) =>
       Atom.make<ReadonlyArray<RunStatus> | null>(null).pipe(Atom.keepAlive),
@@ -105,7 +109,8 @@ vi.mock("../../state/threads", async () => {
               thread: { id: ref.threadId, activeProviderThreadId: null },
               runs,
               messages: [],
-              turnItems: [],
+              turnItems: mocks.turnItems,
+              visibleTurnItems: [],
               providerThreads: [],
               providerSessions: [
                 {
@@ -247,6 +252,7 @@ function setup() {
   mocks.editQueuedRun.mockReset();
   mocks.promoteQueuedRun.mockReset();
   mocks.cancelQueuedRun.mockReset();
+  mocks.turnItems = [];
   useAttachmentUploadStore.setState({ uploadsByImageId: {} });
   useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
   setRuns(THREAD_A, "queued");
@@ -410,6 +416,40 @@ describe("useQueuedRunEdit", () => {
       );
     },
   );
+
+  it("asks once before a saved edit closes a private form, however often it is sent", async () => {
+    const { hook } = setup();
+    mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+    mocks.promoteQueuedRun.mockResolvedValue({ _tag: "Success" });
+    mocks.turnItems = [{ type: "secret_request", secretStatus: "pending" }];
+    appAtomRegistry.set(mocks.threadRuns(runsKey(THREAD_A)), [
+      { id: RunId.make("run-active"), status: "running", activeAttemptId: "attempt-1" },
+      { id: RUN, status: "queued" },
+    ]);
+    await using _screen = await render(
+      <>
+        {view(THREAD_A, "queued", hook)}
+        <ConfirmDialogHost />
+      </>,
+    );
+    const send = async () => {
+      await beginChangedEdit(hook);
+      return requireHook(hook).saveEdit(savedContent("changed"), () => {}, {
+        dispatchMode: "steer",
+        submissionIntent: "alternate",
+      });
+    };
+    const first = send();
+    const confirm = page.getByRole("button", { name: "Send now and close the form" });
+    await expect.element(confirm).toBeVisible();
+    await send();
+    expect(mocks.promoteQueuedRun).not.toHaveBeenCalled();
+
+    await userEvent.click(confirm);
+    await first;
+    await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+    expect(mocks.promoteQueuedRun).toHaveBeenCalledOnce();
+  });
 
   it.each([
     {

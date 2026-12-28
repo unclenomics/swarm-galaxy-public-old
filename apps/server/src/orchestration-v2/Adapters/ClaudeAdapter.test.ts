@@ -6723,15 +6723,16 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           yield* h.runtime.respondToRuntimeRequest({ requestId: req4.id, decision: "decline" });
           assert.deepEqual(yield* Fiber.join(otherMsg), { action: "decline" });
 
-          // URL and value forms cancel immediately without a card
+          // A page that isn't a web link and a form no card can show cancel, and the thread says so
           const countBeforeUnsupported = h.harness.requests().length;
           for (const unsupported of [
-            { ...approvalOnly, mode: "url", url: "https://example.com/auth" },
+            { ...approvalOnly, mode: "url", url: "file:///etc/passwd" },
+            { ...approvalOnly, mode: "url", url: "https://example.com@attacker.test/auth" },
             {
               ...approvalOnly,
               requestedSchema: {
                 type: "object",
-                properties: { reason: { type: "string" } },
+                properties: { reason: { type: "object" } },
                 required: ["reason"],
               },
             },
@@ -6739,6 +6740,13 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
             assert.deepEqual(yield* h.claude.requestElicitation(unsupported), { action: "cancel" });
           }
           assert.equal(h.harness.requests().length, countBeforeUnsupported);
+          const notices = new Set<string>();
+          yield* h.harness.awaitEventOf("turn_item.updated", ({ turnItem }) => {
+            if (turnItem.type === "system_notice" && turnItem.message.startsWith("Deploy asked")) {
+              notices.add(turnItem.id);
+            }
+            return notices.size === 3;
+          });
 
           // SDK abort withdraws open card
           // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- simulating SDK cancellation
@@ -6761,6 +6769,124 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
             h.runtime.respondToRuntimeRequest({ requestId: req5.id, decision: "accept" }),
           );
         }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    const booking: ElicitationRequest = {
+      serverName: "booking",
+      displayName: "Booking tool",
+      message: "The booking tool needs a few details.",
+      mode: "form",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          name: { type: "string", title: "Name for the booking" },
+          guests: { type: "integer", title: "Guests", default: 4 },
+          outdoor: { type: "boolean", title: "Outdoor table" },
+          code: { type: "string", title: "Member code", format: "password" },
+        },
+        required: ["name", "guests"],
+      },
+    };
+
+    it.effect("asks for a tool's form and gives the tool the answers, a decline or a cancel", () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn("Book a table.");
+        const seen = new Set<string>();
+        const ask = Effect.fnUntraced(function* () {
+          const reply = yield* h.claude.requestElicitation(booking).pipe(Effect.forkScoped);
+          const request = yield* h.harness.awaitRequest((candidate) => !seen.has(candidate.id));
+          seen.add(request.id);
+          return { reply, request };
+        });
+
+        const filled = yield* ask();
+        assert.equal(filled.request.kind, "user_input");
+        const card = yield* h.harness.awaitEventOf(
+          "turn_item.updated",
+          (event) => event.turnItem.type === "user_input_request",
+        );
+        assert.deepInclude(card.turnItem, {
+          toolForm: { server: "Booking tool", message: booking.message },
+        });
+        const questions =
+          card.turnItem.type === "user_input_request" ? card.turnItem.questions : [];
+        assert.deepEqual(
+          questions.map(({ id, header, secret, valueType, initialAnswer, required }) => ({
+            id,
+            header,
+            secret,
+            valueType,
+            initialAnswer,
+            required,
+          })),
+          [
+            { id: "name", header: "Name for the booking" },
+            { id: "guests", header: "Guests", valueType: "integer", initialAnswer: "4" },
+            { id: "outdoor", header: "Outdoor table", required: false },
+            { id: "code", header: "Member code", secret: true, required: false },
+          ].map((expected) => ({
+            secret: undefined,
+            valueType: undefined,
+            initialAnswer: undefined,
+            required: undefined,
+            ...expected,
+          })),
+        );
+        yield* h.runtime.respondToRuntimeRequest({
+          requestId: filled.request.id,
+          answers: { name: "Sample", guests: "2", outdoor: "true", code: "made-up" },
+        });
+        assert.deepEqual(yield* Fiber.join(filled.reply), {
+          action: "accept",
+          content: { name: "Sample", guests: 2, outdoor: true, code: "made-up" },
+        });
+
+        for (const decision of ["decline", "cancel"] as const) {
+          const refused = yield* ask();
+          yield* h.runtime.respondToRuntimeRequest({ requestId: refused.request.id, decision });
+          assert.deepEqual(yield* Fiber.join(refused.reply), { action: decision });
+        }
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect("shows a tool's link and tells the tool what the person chose", () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn("Sign in.");
+        const url = "https://auth.example.com/start?state=1";
+        const seen = new Set<string>();
+        for (const [decision, reply] of [
+          ["accept", { action: "accept" }],
+          ["decline", { action: "decline" }],
+          ["cancel", { action: "cancel" }],
+        ] as const) {
+          const asked = yield* h.claude
+            .requestElicitation({
+              serverName: "calendar",
+              message: "Sign in to your calendar.",
+              mode: "url",
+              url,
+              elicitationId: "elicitation-1",
+            })
+            .pipe(Effect.forkScoped);
+          const request = yield* h.harness.awaitRequest((candidate) => !seen.has(candidate.id));
+          seen.add(request.id);
+          const card = yield* h.harness.awaitEventOf(
+            "turn_item.updated",
+            ({ turnItem }) =>
+              turnItem.type === "approval_request" && turnItem.requestId === request.id,
+          );
+          assert.deepInclude(card.turnItem, {
+            appName: "calendar",
+            prompt: "Sign in to your calendar.",
+            link: { url },
+            reason: url,
+          });
+          yield* h.runtime.respondToRuntimeRequest({ requestId: request.id, decision });
+          assert.deepEqual(yield* Fiber.join(asked), reply);
+        }
+      }).pipe(Effect.provide(layerAdapterTest)),
     );
 
     it.effect("shows T3 Code's own recorded approval without server name and asks every time", () =>

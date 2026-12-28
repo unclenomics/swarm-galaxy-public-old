@@ -367,6 +367,11 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           [both, "user", "newer needle question", "both-user-new"],
         ],
       );
+      const archived = yield* search.search({ query: "NEEDLE", limit: 20, archived: true });
+      assert.deepEqual(
+        archived.matches.map((match) => [match.threadId, match.snippet]),
+        [[ThreadId.make("thread:archived"), "needle archived"]],
+      );
       assert.lengthOf((yield* search.search({ query: "needle", limit: 1 })).matches, 1);
       assert.deepEqual((yield* search.search({ query: "ne%le" })).matches, []);
     }),

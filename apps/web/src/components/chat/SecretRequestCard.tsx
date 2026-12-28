@@ -1,5 +1,9 @@
 import * as Function from "effect/Function";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
+  canExtendSecretRequest,
+  requestSecondsLeft,
+  requestTimeLeft,
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
@@ -37,10 +41,20 @@ import {
   MinusIcon,
   ShieldCheckIcon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type ComponentType,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
 import { textDirection } from "~/textDirection";
 
+import { useNowSecond } from "../../hooks/useNowSecond";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -141,6 +155,94 @@ export function useSecretRequestSources(environmentId: EnvironmentId) {
   return canUseReferences && supportsReferences
     ? configuredSecretSources(secretProviders, messages)
     : NO_SOURCES;
+}
+
+/** Names what kind of card this is, and how long it stays open when that is known. */
+export function RequestCardKind(props: {
+  readonly icon: ComponentType<{ readonly className?: string; readonly "aria-hidden"?: boolean }>;
+  readonly secondsLeft?: number | null;
+  /** Follows the time left. */
+  readonly action?: ReactNode;
+  readonly children: ReactNode;
+}) {
+  const { icon: Icon, secondsLeft } = props;
+  const gt = useGT();
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+      <p className="flex min-w-0 flex-1 items-center gap-1.5 text-2xs font-medium tracking-wide text-muted-foreground uppercase">
+        <Icon aria-hidden className="size-3.5 shrink-0" />
+        <span className="wrap-anywhere">{props.children}</span>
+      </p>
+      {secondsLeft === null || secondsLeft === undefined ? null : (
+        <span className="flex items-center gap-1">
+          <span
+            role="timer"
+            className={
+              secondsLeft < 60
+                ? "text-xs text-destructive-foreground tabular-nums"
+                : "text-xs text-warning-foreground tabular-nums"
+            }
+          >
+            {gt`Closes in ${{ time: requestTimeLeft(secondsLeft) }}`}
+          </span>
+          {props.action}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** The form's own close time, from the server, and the button that moves it. */
+function PrivateFormKind(props: {
+  readonly environmentId: EnvironmentId;
+  readonly item: SecretRequestItem;
+  readonly onError: (message: string | null) => void;
+}) {
+  const { environmentId, item, onError } = props;
+  const messages = useMessages();
+  const extend = useAtomCommand(serverEnvironment.extendSecretRequest, {
+    label: "keep a private form open",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const [extending, setExtending] = useState(false);
+  const secondsLeft = requestSecondsLeft(
+    item.expiresAt,
+    toServerClock(environmentId, useNowSecond()),
+  );
+  const giveMoreTime = async () => {
+    setExtending(true);
+    onError(null);
+    const result = await extend({
+      environmentId,
+      input: { threadId: item.threadId, turnItemId: item.id },
+    });
+    setExtending(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      onError(secretRequestFailureMessage(squashAtomCommandFailure(result), messages));
+    }
+  };
+  return (
+    <RequestCardKind
+      icon={KeyRoundIcon}
+      secondsLeft={secondsLeft}
+      action={
+        canExtendSecretRequest(item) ? (
+          <Button
+            type="button"
+            size="compact"
+            variant="ghost"
+            disabled={extending}
+            onClick={() => void giveMoreTime()}
+          >
+            <T>Give me longer</T>
+          </Button>
+        ) : null
+      }
+    >
+      <T>Private form</T>
+    </RequestCardKind>
+  );
 }
 
 function PendingSecretRequestForm(props: {
@@ -284,8 +386,10 @@ function PendingSecretRequestForm(props: {
         ownerDocument.getElementById(inputId(Math.max(empty, 0)))?.focus();
       }}
     >
+      <div className="px-2.5 pt-1.5">
+        <PrivateFormKind environmentId={props.environmentId} item={item} onError={setError} />
+      </div>
       <div className="flex min-h-9 min-w-0 items-center gap-2 px-2.5 py-1.5">
-        <KeyRoundIcon aria-hidden className="size-4 shrink-0 text-warning" />
         {multiple ? (
           <p dir={labelDirection} className="flex-1 truncate text-sm font-medium text-foreground">
             {item.label}
@@ -420,7 +524,7 @@ function SecretVariablePrefix(props: { readonly prefix: string }) {
   );
 }
 
-function SecretRequestField(props: {
+export function SecretRequestField(props: {
   readonly id: string;
   readonly input: SecretRequestInput;
   readonly label: string | undefined;
@@ -428,7 +532,7 @@ function SecretRequestField(props: {
   readonly value: string;
   readonly disabled: boolean;
   readonly invalid: boolean;
-  readonly describedBy: string;
+  readonly describedBy: string | undefined;
   readonly onChange: (value: string) => void;
 }) {
   const { input } = props;

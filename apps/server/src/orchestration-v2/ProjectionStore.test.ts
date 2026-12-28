@@ -3910,6 +3910,8 @@ it.effect("SQL snapshot windows keep cards for requests still pending", () =>
           "run.created",
           makeRun(threadId, runId, now, {
             ordinal: turn,
+            // The first turn still waits on its private form.
+            status: turn === 1 ? "waiting" : "completed",
             userMessageId: MessageId.make(`message:pending-request-window:${turn}`),
             rootNodeId: nodeId,
           }),
@@ -3951,6 +3953,21 @@ it.effect("SQL snapshot windows keep cards for requests still pending", () =>
             prompt: "rm -rf build",
           },
           {
+            ...itemBase(runId, nodeId, "form:pending"),
+            status: "waiting",
+            type: "secret_request",
+            label: "Token",
+            reason: "Deploy",
+            secretStatus: "pending",
+          },
+          {
+            ...itemBase(runId, nodeId, "form:saved"),
+            type: "secret_request",
+            label: "Token",
+            reason: "Deploy",
+            secretStatus: "saved",
+          },
+          {
             ...itemBase(runId, nodeId, "question:resolved"),
             type: "user_input_request",
             requestId: request("question:resolved", nodeId, "user_input").id,
@@ -3987,6 +4004,7 @@ it.effect("SQL snapshot windows keep cards for requests still pending", () =>
     const pendingCardIds = [
       TurnItemId.make("item:pending-request-window:question:pending"),
       TurnItemId.make("item:pending-request-window:approval:pending"),
+      TurnItemId.make("item:pending-request-window:form:pending"),
     ];
     const { statements, tracer } = traceSqlStatements();
     const snapshot = yield* store
@@ -4005,23 +4023,29 @@ it.effect("SQL snapshot windows keep cards for requests still pending", () =>
     const plan = (yield* sql.unsafe<{ readonly detail: string }>(
       `EXPLAIN QUERY PLAN ${query}`,
     )).map((row) => row.detail);
-    assert.include(
-      plan[0],
+    for (const search of [
       "SEARCH request USING INDEX orchestration_v2_projection_runtime_requests_thread_status_idx",
-    );
-    assert.include(
-      plan[1],
       "SEARCH item USING INDEX orchestration_v2_projection_turn_items_node_ordinal_idx",
-    );
+      "SEARCH secret_run USING INDEX orchestration_v2_projection_runs_thread_status_idx",
+      "SEARCH secret USING INDEX orchestration_v2_projection_turn_items_active_run_idx",
+    ]) {
+      assert.isTrue(
+        plan.some((step) => step.includes(search)),
+        search,
+      );
+    }
+    assert.isFalse(plan.some((step) => step.startsWith("SCAN")));
     const bounded = buildBoundedThreadProjection({
       projection: snapshot.projection,
       snapshotSequence: snapshot.snapshotSequence,
     });
     assert.isTrue(bounded.hasMoreHistory);
-    assert.notInclude(
-      bounded.projection.turnItems.map((item) => item.id),
-      TurnItemId.make("item:pending-request-window:question:resolved"),
-    );
+    for (const settled of ["question:resolved", "form:saved"]) {
+      assert.notInclude(
+        bounded.projection.turnItems.map((item) => item.id),
+        TurnItemId.make(`item:pending-request-window:${settled}`),
+      );
+    }
     for (const projection of [snapshot.projection, bounded.projection]) {
       const visibleIds = projection.visibleTurnItems.map((row) => row.sourceItemId);
       assert.notInclude(visibleIds, TurnItemId.make("item:pending-request-window:message:1"));

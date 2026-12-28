@@ -1194,13 +1194,15 @@ function pendingRequestIdsOf(
 }
 
 // Clients build the answer panel of an open question or approval from its row,
-// and a run that kept working pushes that row out of the newest turns.
+// and a run that kept working pushes that row out of the newest turns. An open
+// private form stays too: clients ask before they send a message that closes it.
 function isRetainedDependency(
   item: OrchestrationV2TurnItem,
   pendingRequestIds: ReadonlySet<string>,
 ): boolean {
   return (
     item.type === "run_interrupt_request" ||
+    (item.type === "secret_request" && item.secretStatus === "pending") ||
     ((item.type === "user_input_request" || item.type === "approval_request") &&
       pendingRequestIds.has(String(item.requestId)))
   );

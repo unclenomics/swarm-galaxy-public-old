@@ -39,6 +39,12 @@ import {
 } from "../threadNotifications";
 import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
 import {
+  needsYouCountAtom,
+  type NeedsYouOther,
+  needsYouOthersAtom,
+  openNeedsYou,
+} from "./galaxy/needsYouState";
+import {
   resolveThreadListStatus,
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
@@ -108,7 +114,7 @@ interface WatchedEnvironment {
 
 /**
  * Turns thread status transitions in every connected environment into sounds, in-app toasts,
- * and desktop notifications, and keeps the dock badge in step with the unread ones.
+ * and desktop notifications, and keeps the taskbar count in step with what waits for the user.
  */
 export function startThreadNotifications(
   registry: AtomRegistry.AtomRegistry,
@@ -123,7 +129,8 @@ export function startThreadNotifications(
       visitedAtMs: number;
     }
   >();
-  const badged = new Set<string>();
+  /** Notifications the user has not come back to the app for. */
+  const unseen = new Set<string>();
   const macDesktop = window.desktopBridge?.getClientPlatform() === "darwin";
   const watched = new Map<EnvironmentId, WatchedEnvironment>();
   let notificationSequence = 0;
@@ -157,7 +164,7 @@ export function startThreadNotifications(
   const forgetNotification = (tag: string, notification: Notification) => {
     if (pending.get(tag)?.notification !== notification) return;
     pending.delete(tag);
-    if (badged.delete(tag)) setNotificationBadge(badged.size);
+    unseen.delete(tag);
   };
   const trackNotification = (
     environmentId: EnvironmentId,
@@ -172,8 +179,7 @@ export function startThreadNotifications(
       notification,
       visitedAtMs: visitedAtMs(thread),
     });
-    badged.add(tag);
-    setNotificationBadge(badged.size);
+    unseen.add(tag);
     if (macDesktop) {
       notification.addEventListener("close", () => forgetNotification(tag, notification));
     }
@@ -209,14 +215,12 @@ export function startThreadNotifications(
   };
   const closeMatchingNotifications = (shouldClose: (key: string) => boolean) => {
     closeToasts(shouldClose);
-    const count = badged.size;
     for (const [tag, entry] of pending) {
       if (!shouldClose(threadKey(entry))) continue;
       entry.notification.close();
       pending.delete(tag);
-      badged.delete(tag);
+      unseen.delete(tag);
     }
-    if (count !== badged.size) setNotificationBadge(badged.size);
   };
   const closeThreadNotifications = (environmentId: EnvironmentId, threadId: ThreadId) => {
     const opened = threadKey({ environmentId, threadId });
@@ -224,7 +228,7 @@ export function startThreadNotifications(
     if (macDesktop) {
       const tag = threadNotificationTag(environmentId, threadId);
       const entry = pending.get(tag);
-      if (entry && !badged.has(tag)) {
+      if (entry && !unseen.has(tag)) {
         entry.notification.close();
         forgetNotification(tag, entry.notification);
       }
@@ -260,18 +264,83 @@ export function startThreadNotifications(
     };
     closeMatchingNotifications(shouldClose);
   };
-  const clearBadge = () => {
-    badged.clear();
-    setNotificationBadge(0);
-  };
   const clearPending = () => {
     for (const { notification } of pending.values()) notification.close();
     pending.clear();
-    clearBadge();
+    unseen.clear();
+    closeOtherNotifications();
   };
   // macOS can focus T3 before Notification Center finishes delivery. Withdrawing then
   // leaves an empty banner with no click target. Let the user open or dismiss it.
-  const clearOnFocus = macDesktop ? clearBadge : clearPending;
+  const clearOnFocus = macDesktop ? () => unseen.clear() : clearPending;
+
+  // What waits outside any chat, by its key in the list. Nothing of its text goes into a
+  // notification, which the system keeps and other people can see.
+  const otherNotifications = new Map<string, Notification>();
+  let knownOthers: ReadonlySet<string> | null = null;
+  const closeOtherNotifications = () => {
+    for (const notification of otherNotifications.values()) notification.close();
+    otherNotifications.clear();
+  };
+  const presentOther = (entry: NeedsYouOther, m: MessageResolver) => {
+    const { notificationMode } = getClientSettings();
+    if (document.visibilityState === "visible" && document.hasFocus()) return;
+    if (hasNotificationSound(notificationMode)) {
+      void playNotificationSound("input", () =>
+        hasNotificationSound(getClientSettings().notificationMode),
+      );
+    }
+    if (
+      !hasDesktopNotifications(notificationMode) ||
+      typeof Notification === "undefined" ||
+      Notification.permission !== "granted"
+    )
+      return;
+    try {
+      const notification = new Notification(
+        entry.type === "worker-question"
+          ? m(msg("A worker asks you something"))
+          : m(msg("Something waits for you")),
+        {
+          body:
+            entry.type === "worker-question"
+              ? entry.question.task
+              : m(msg("Open the list to see and answer it.")),
+          tag: `needs-you-${(notificationSequence += 1)}`,
+          silent: true,
+        },
+      );
+      otherNotifications.set(entry.key, notification);
+      notification.addEventListener("click", () => {
+        notification.close();
+        otherNotifications.delete(entry.key);
+        // The chats' own window has it open, with something typed in it.
+        if (openNeedsYou() === "elsewhere") return;
+        window.focus();
+        void window.desktopBridge?.revealWindow().catch(() => undefined);
+        void router.navigate({ to: "/galaxy" });
+      });
+    } catch {
+      // Some browsers expose Notification but reject desktop presentation.
+    }
+  };
+  const observeOthers = (entries: ReadonlyArray<NeedsYouOther>) => {
+    const keys = new Set(entries.map((entry) => entry.key));
+    for (const [key, notification] of otherNotifications) {
+      if (keys.has(key)) continue;
+      notification.close();
+      otherNotifications.delete(key);
+    }
+    const known = knownOthers;
+    knownOthers = keys;
+    // What already waited when the app started shows in the count.
+    if (known === null) return;
+    const added = entries.filter((entry) => !known.has(entry.key));
+    if (added.length === 0) return;
+    void getMessages().then((m) => {
+      for (const entry of added) if (knownOthers?.has(entry.key)) presentOther(entry, m);
+    });
+  };
 
   const present = (
     environmentId: EnvironmentId,
@@ -672,8 +741,19 @@ export function startThreadNotifications(
     }
   });
   onSettings();
+  const showCount = () => setNotificationBadge(registry.get(needsYouCountAtom));
+  const unsubscribeNeedsYou = [
+    registry.subscribe(needsYouCountAtom, showCount, { immediate: true }),
+    registry.subscribe(needsYouOthersAtom, observeOthers, { immediate: true }),
+  ];
+  // The desktop app takes the count off its icon while one of its windows has the focus.
+  window.addEventListener("blur", showCount);
 
   return () => {
+    window.removeEventListener("blur", showCount);
+    for (const unsubscribe of unsubscribeNeedsYou) unsubscribe();
+    closeOtherNotifications();
+    setNotificationBadge(0);
     unsubscribeSettings();
     unsubscribeProjectScope();
     for (const unsubscribe of unsubscribeProjects) unsubscribe();

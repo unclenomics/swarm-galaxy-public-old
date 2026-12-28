@@ -64,8 +64,19 @@ function threadVisitTrackerFor(view: Window) {
 // The visit watermark is the one part of the chat view that follows the
 // shell's updatedAt, which ticks while a run streams. The tracker subscribes to
 // it outside React, so ChatView keeps reading the quiet shell.
-export function ThreadVisitWatermark(props: { readonly threadRef: ScopedThreadRef }) {
-  useAtomMount(threadVisitTrackerFor(useOwnerWindow())(props.threadRef));
-  useThreadHtmlPreviewTheme(props.threadRef);
+export function ThreadVisitWatermark({
+  threadRef,
+  viewed = true,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  /** False for a chat beside the one in use: seeing it is not reading it. */
+  readonly viewed?: boolean;
+}) {
+  useThreadHtmlPreviewTheme(threadRef);
+  return viewed ? <ThreadVisitMark threadRef={threadRef} /> : null;
+}
+
+function ThreadVisitMark({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  useAtomMount(threadVisitTrackerFor(useOwnerWindow())(threadRef));
   return null;
 }

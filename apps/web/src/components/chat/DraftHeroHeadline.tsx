@@ -9,7 +9,7 @@ import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { T, useGT, Var } from "gt-react";
-import { FolderPlusIcon, ListTreeIcon } from "lucide-react";
+import { ChevronDownIcon, FolderPlusIcon, ListTreeIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 
@@ -44,6 +44,7 @@ import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { isProjectPinShortcut, ProjectPinButton } from "../ProjectPinButton";
 import { useSortedProjectGroups } from "../CommandPaletteLookups";
+import { NewChatChip, NewChatRow } from "../galaxy/GalaxyNewChatRow";
 import { useVirtualizedCombobox, VirtualizedComboboxList } from "../VirtualizedComboboxList";
 import {
   Combobox,
@@ -73,12 +74,15 @@ interface DraftHeroHeadlineProps {
   readonly draftId: DraftId | null;
   readonly activeProjectRef: ScopedProjectRef | null;
   readonly activeProjectTitle: string | null;
+  /** `row` is the project choice alone, as one line of a new chat in a pane. */
+  readonly layout?: "hero" | "row";
 }
 
 export function DraftHeroHeadline({
   draftId,
   activeProjectRef,
   activeProjectTitle,
+  layout = "hero",
 }: DraftHeroHeadlineProps) {
   const gt = useGT();
   const projects = useProjects();
@@ -187,6 +191,7 @@ export function DraftHeroHeadline({
 
   const projectSelector = shouldShowProjectMenu ? (
     <DraftHeroProjectPicker
+      asChip={layout === "row"}
       pickableGroups={pickableGroups}
       activeProjectRef={activeProjectRef}
       activeProjectKey={activeProjectKey}
@@ -209,6 +214,33 @@ export function DraftHeroHeadline({
       <DraftProjectName value={resolvedProjectTitle ?? gt`Add a project`} singleLine />
     </button>
   );
+
+  const sendingGroup = groupName === null || !sendsToGroup ? null : groupName;
+  if (layout === "row") {
+    return (
+      <NewChatRow name="project" label={<T>Project</T>}>
+        {shouldShowProjectMenu ? projectSelector : null}
+        {scratchWorkspaceRoot === null ? null : (
+          <NewChatChip pressed={isScratchDraft} onClick={() => void startScratch()}>
+            <T>No project</T>
+          </NewChatChip>
+        )}
+        <SharedTooltipTrigger
+          label={gt`Add a folder, a repository or a project on another computer`}
+          render={<NewChatChip onClick={openAddProject} aria-label={gt`Add a project`} />}
+        >
+          <FolderPlusIcon aria-hidden className="size-3" />
+          <T context="button that adds a project">Add</T>
+        </SharedTooltipTrigger>
+        {sendingGroup === null ? null : (
+          <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
+            <ListTreeIcon aria-hidden className="size-3 shrink-0" />
+            <span className="min-w-0 truncate">{gt`In group ${{ name: sendingGroup }}`}</span>
+          </span>
+        )}
+      </NewChatRow>
+    );
+  }
 
   const noProjectShortcut = shortcutLabelForCommand(keybindings, "chat.newWithoutProject");
   const orStartWithoutProject =
@@ -272,10 +304,10 @@ export function DraftHeroHeadline({
           {isScratchDraft ? projectSelector : orStartWithoutProject}
         </p>
       )}
-      {groupName === null || !sendsToGroup ? null : (
+      {sendingGroup === null ? null : (
         <p className="mt-2 flex max-w-full items-center justify-center gap-1.5 text-muted-foreground text-sm">
           <ListTreeIcon aria-hidden className="size-4 shrink-0" />
-          <span className="min-w-0 truncate">{gt`In group ${{ name: groupName }}`}</span>
+          <span className="min-w-0 truncate">{gt`In group ${{ name: sendingGroup }}`}</span>
         </p>
       )}
     </div>
@@ -283,6 +315,7 @@ export function DraftHeroHeadline({
 }
 
 function DraftHeroProjectPicker({
+  asChip,
   pickableGroups,
   activeProjectRef,
   activeProjectKey,
@@ -296,6 +329,7 @@ function DraftHeroProjectPicker({
   onSelectProject,
   onOpenAddProject,
 }: {
+  readonly asChip: boolean;
   readonly pickableGroups: readonly SidebarProjectSnapshot[];
   readonly activeProjectRef: ScopedProjectRef | null;
   readonly activeProjectKey: string;
@@ -313,6 +347,8 @@ function DraftHeroProjectPicker({
   const triggerLabel = isScratchDraft
     ? gt`No project`
     : (resolvedProjectTitle ?? gt`Choose a project`);
+  // Beside a chip that already says "No project", this one offers to pick one.
+  const projectLabel = asChip && isScratchDraft ? gt`Choose a project` : triggerLabel;
   const [pickerOpen, setPickerOpen] = useState(false);
   const [popupMounted, setPopupMounted] = useState(false);
   const hasPopupContent = pickerOpen || popupMounted;
@@ -424,15 +460,26 @@ function DraftHeroProjectPicker({
         <TooltipTrigger
           render={
             <ComboboxTrigger
-              render={<InlineButton tone="picker" />}
+              render={
+                asChip ? <NewChatChip pressed={!isScratchDraft} /> : <InlineButton tone="picker" />
+              }
               // A combobox is named only by attributes, never by the project name inside it.
-              aria-label={triggerLabel}
+              aria-label={projectLabel}
               data-draft-project-trigger=""
               className="pointer-events-auto min-w-0 max-w-full align-baseline"
             />
           }
         >
-          <DraftProjectName value={triggerLabel} singleLine />
+          {asChip ? (
+            <>
+              <span className="min-w-0 truncate" dir={textDirection(projectLabel)}>
+                {projectLabel}
+              </span>
+              <ChevronDownIcon aria-hidden className="size-3 opacity-70" />
+            </>
+          ) : (
+            <DraftProjectName value={triggerLabel} singleLine />
+          )}
         </TooltipTrigger>
         {resolvedProjectTitle && !isScratchDraft ? (
           <TooltipPopup side="top" dir={textDirection(resolvedProjectTitle)}>
@@ -441,7 +488,7 @@ function DraftHeroProjectPicker({
         ) : null}
       </Tooltip>
       <ComboboxPopup
-        align="center"
+        align={asChip ? "start" : "center"}
         className="w-72 overflow-hidden"
         render={<TooltipScrollDismissArea holdPositionOnExit />}
       >

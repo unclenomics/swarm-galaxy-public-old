@@ -7,11 +7,25 @@ const GalaxyViewState = Schema.Struct({
   environmentId: Schema.NullOr(Schema.String),
   /** Null follows the screen size: open on wide screens, collapsed on small ones. */
   chatOpen: Schema.NullOr(Schema.Boolean),
-  /** Null follows the last thread you had open. */
+  /** The one chat an older version had open. */
   chatThreadKey: Schema.NullOr(Schema.String),
+  /** The chats cover the board where both would fit. */
+  chatCovers: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Whether the user wants the chats in a window of their own, with one monitor and with more.
+   * Left out, they get one as soon as there is a second monitor.
+   */
+  chatWindow: Schema.optionalKey(
+    Schema.Struct({
+      one: Schema.optionalKey(Schema.Boolean),
+      more: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
 });
 
-const INITIAL: typeof GalaxyViewState.Type = {
+export type GalaxyView = typeof GalaxyViewState.Type;
+
+const INITIAL: GalaxyView = {
   environmentId: null,
   chatOpen: null,
   chatThreadKey: null,
@@ -21,7 +35,6 @@ export function useGalaxyViewState() {
   const [state, setState] = useLocalStorage("swarm-galaxy:view", INITIAL, GalaxyViewState);
   return [
     state,
-    (change: Partial<typeof GalaxyViewState.Type>) =>
-      setState((current) => ({ ...current, ...change })),
+    (change: Partial<GalaxyView>) => setState((current) => ({ ...current, ...change })),
   ] as const;
 }

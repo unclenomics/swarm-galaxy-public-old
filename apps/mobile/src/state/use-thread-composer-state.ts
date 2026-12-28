@@ -24,6 +24,7 @@ import {
   runStopRequested,
   threadSteersDuringCompaction,
 } from "@t3tools/client-runtime/state/thread-workflows";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import {
   announcedRun,
@@ -124,6 +125,10 @@ import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime
 import { prepareTurnAttachments } from "../lib/attachmentUpload";
 import { DEFAULT_FOLLOW_UP_BEHAVIOR } from "../lib/followUpBehavior";
 import { mobilePreferencesAtom } from "./preferences";
+import {
+  askBeforeClosingPrivateForm,
+  openPrivateFormIds,
+} from "../features/threads/privateFormGuard";
 import { environmentThreadDetails } from "./threads";
 import {
   endQueuedRunEdit,
@@ -933,17 +938,10 @@ export function useThreadComposerState(input: {
       return null;
     }
 
-    if (beforeDispatch !== undefined) {
-      const response = await beforeDispatch(
-        text,
-        attachments.length > 0 || draft.context !== undefined,
-      );
-      if (!response) return null;
-      // A context paste still landing, or any draft or settings change while approvals were
-      // declined, means this snapshot is no longer what the user sent.
-      if (appAtomRegistry.get(composerContextImportsAtom)[threadKey]) return null;
+    const draftChanged = () => {
+      if (appAtomRegistry.get(composerContextImportsAtom)[threadKey]) return true;
       const current = getComposerDraftSnapshot(threadKey);
-      if (
+      return (
         current.text !== draft.text ||
         JSON.stringify(current.context) !== JSON.stringify(draft.context) ||
         JSON.stringify(current.modelSelection) !== JSON.stringify(draft.modelSelection) ||
@@ -951,13 +949,8 @@ export function useThreadComposerState(input: {
         current.interactionMode !== draft.interactionMode ||
         current.attachments.length !== attachments.length ||
         current.attachments.some((attachment, index) => attachment.id !== attachments[index]?.id)
-      )
-        return null;
-      if (response === "responded") {
-        clearComposerDraftContent(threadKey);
-        return null;
-      }
-    }
+      );
+    };
 
     // Resolve at send time because outbox delivery may be delayed.
     // An approval redirect must steer the waiting turn instead of queueing behind it.
@@ -971,11 +964,35 @@ export function useThreadComposerState(input: {
     const setupRunning = [selectedThreadActivityRun?.status, selectedThreadRuntime?.status].some(
       (status) => status === "preparing" || status === "starting",
     );
-    const followUpDispatchMode = setupRunning
+    let followUpDispatchMode = setupRunning
       ? "queue"
       : followUpAction === "auto"
         ? null
         : followUpAction;
+    const openForms =
+      followUpDispatchMode === "queue"
+        ? []
+        : openPrivateFormIds(scopeThreadRef(thread.environmentId, thread.id));
+    if (openForms.length > 0) {
+      const choice = await askBeforeClosingPrivateForm(resolve);
+      if (choice === "dismissed" || draftChanged()) return null;
+      if (choice === "keep") followUpDispatchMode = "queue";
+    }
+
+    if (beforeDispatch !== undefined) {
+      const response = await beforeDispatch(
+        text,
+        attachments.length > 0 || draft.context !== undefined,
+      );
+      if (!response) return null;
+      // A context paste still landing, or any draft or settings change while approvals were
+      // declined, means this snapshot is no longer what the user sent.
+      if (draftChanged()) return null;
+      if (response === "responded") {
+        clearComposerDraftContent(threadKey);
+        return null;
+      }
+    }
 
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
     const freshContext = beforeDispatch === undefined && isFreshSessionPending(threadKey);
@@ -1008,6 +1025,9 @@ export function useThreadComposerState(input: {
         : followUpDispatchMode === null
           ? {}
           : { dispatchMode: followUpDispatchMode }),
+      ...(openForms.length > 0 && followUpDispatchMode !== "queue"
+        ? { closesPrivateForms: openForms }
+        : {}),
       ...(freshContext ? { freshContext: true } : {}),
       createdAt: metadata.createdAt,
     });

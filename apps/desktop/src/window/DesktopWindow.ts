@@ -175,6 +175,13 @@ export class DesktopWindow extends Context.Service<
     /** Lets the app's next `window.open("about:blank", name)` become a thread pop-out window. */
     readonly allowThreadPopout: (name: string) => Effect.Effect<void>;
     readonly revealThreadPopout: (name: string) => Effect.Effect<void>;
+    /** Gives Chat windows the saved places of others, and moves the ones that are open. */
+    readonly copyGalaxyPlacements: (
+      copies: readonly (readonly [
+        from: DesktopAppSettings.GalaxyChatView,
+        to: DesktopAppSettings.GalaxyChatView,
+      ])[],
+    ) => Effect.Effect<void>;
     /** The open thread pop-out window that was admitted under `name`. */
     readonly threadPopout: (name: string) => Effect.Effect<Option.Option<Electron.BrowserWindow>>;
     readonly runMainContentsCommand: (command: MainWindowContentsCommand) => Effect.Effect<void>;
@@ -570,6 +577,7 @@ export const make = Effect.gen(function* () {
   // process and state. One IPC call from the app's top frame buys one window with that name.
   const allowedThreadPopoutNames = new Set<string>();
   const threadPopouts = new Map<string, Electron.BrowserWindow>();
+  let copyGalaxyPlacements: ReturnType<typeof watchGalaxyWindows>["copy"] | null = null;
   // The theme as of the last sync, for the title bar of a pop-out opened after it.
   let shouldUseDarkColors = false;
 
@@ -768,7 +776,7 @@ export const make = Effect.gen(function* () {
       yield* electronWindow.destroyAll;
       return Option.none();
     }
-    const registerGalaxyWindow = watchGalaxyWindows(
+    const galaxyWindows = watchGalaxyWindows(
       window,
       Electron.screen,
       persistedSettings.galaxyPlacements ?? [],
@@ -788,6 +796,7 @@ export const make = Effect.gen(function* () {
         return () => runFork(Fiber.interrupt(fiber));
       },
     );
+    copyGalaxyPlacements = galaxyWindows.copy;
     window.webContents.on("dom-ready", () => {
       void trackHostComposition(window.webContents).catch(() => {});
     });
@@ -1043,7 +1052,7 @@ export const make = Effect.gen(function* () {
     });
     window.webContents.on("did-create-window", (popout, { frameName }) => {
       threadPopouts.set(frameName, popout);
-      registerGalaxyWindow(frameName, popout);
+      galaxyWindows.register(frameName, popout);
       // The app runs in this window's page. A covered or minimized page stops its frames,
       // timers and resize observers, which would freeze every pop-out it draws.
       holdBackgroundThrottlingOff(window.webContents, "thread-popouts", true);
@@ -1059,7 +1068,7 @@ export const make = Effect.gen(function* () {
       // The page that draws the pop-out runs in this window, so it hears the pop-out's state here.
       if (
         environment.platform === "darwin" ||
-        (environment.platform === "win32" && galaxyView(frameName) === "chat")
+        (environment.platform === "win32" && galaxyView(frameName)?.startsWith("chat"))
       ) {
         forwardWindowFullscreen(popout, window, frameName);
       }
@@ -1700,6 +1709,9 @@ export const make = Effect.gen(function* () {
     revealThreadPopout: Effect.fn("desktop.window.revealThreadPopout")(function* (name) {
       const popout = threadPopouts.get(name);
       if (popout && !popout.isDestroyed()) yield* electronWindow.reveal(popout);
+    }),
+    copyGalaxyPlacements: Effect.fn("desktop.window.copyGalaxyPlacements")(function* (copies) {
+      yield* Effect.sync(() => copyGalaxyPlacements?.(copies));
     }),
     threadPopout: Effect.fn("desktop.window.threadPopout")(function* (name) {
       const popout = yield* Effect.sync(() => threadPopouts.get(name));

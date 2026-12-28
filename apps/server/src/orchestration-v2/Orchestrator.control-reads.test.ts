@@ -55,6 +55,7 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
+import { USER_ONLY_QUESTION_NOTE } from "./userOnlyQuestion.ts";
 
 declare module "node:sqlite" {
   interface StatementSync {
@@ -1754,14 +1755,51 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
       "request:upgraded-question",
       "live",
     );
-    yield* eventSink.write({ events: [upgradedQuestion] });
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("event:upgraded-question-item"),
+          type: "turn-item.updated",
+          threadId: task.childThreadId!,
+          runId: childRun.id,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make("item:upgraded-question"),
+            threadId: task.childThreadId!,
+            runId: childRun.id,
+            nodeId: upgradedQuestion.payload.nodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "waiting",
+            title: null,
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+            type: "user_input_request",
+            requestId: upgradedQuestion.payload.id,
+            questions: [
+              { id: "key", header: "Key", question: "Which key?", options: [], secret: true },
+            ],
+          },
+        },
+        upgradedQuestion,
+      ],
+    });
     yield* reactor.handle(upgradedQuestion);
-    assert.equal(
-      (yield* projections.getThreadProjection(parentThreadId)).messages.filter(
-        (message) => message.notification !== undefined,
-      ).length,
-      4,
+    const wokenBySecret = (yield* projections.getThreadProjection(parentThreadId)).messages.filter(
+      (message) => message.notification !== undefined,
     );
+    assert.equal(wokenBySecret.length, 4);
+    // The parent must not collect a secret in its own chat, or answer for the user.
+    const secretWake = wokenBySecret.find((message) =>
+      message.id.includes(upgradedQuestion.payload.id),
+    );
+    assert.include(secretWake?.text, USER_ONLY_QUESTION_NOTE);
+    assert.include(secretWake?.text, task.childThreadId!);
+    assert.notInclude(secretWake?.text, "ask the user, then answer it");
     const waitDelivered = requestEvent("event:wait-delivered", "request:wait-delivered", "live");
     const waitDeliveredParentCompleted = {
       ...parentCompleted,

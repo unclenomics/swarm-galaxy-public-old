@@ -43,6 +43,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAssetUrl } from "../../state/assets";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
+import { mayClosePrivateForm } from "./privateFormGuard";
 import { useMissingWorkspace } from "./useThreadWorkspace";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
@@ -233,6 +234,16 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     busyRef.current = true;
     setBusyRunId(runId);
     void Haptics.selectionAsync();
+    // Send now steers a running turn, which closes the private form it waits on.
+    if (
+      action === "steer" &&
+      workflow?.canSendNow !== true &&
+      !(await mayClosePrivateForm(target, m))
+    ) {
+      busyRef.current = false;
+      setBusyRunId(null);
+      return;
+    }
     const result =
       beforeRunId !== undefined
         ? await reorder({

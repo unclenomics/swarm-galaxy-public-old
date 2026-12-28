@@ -69,6 +69,10 @@ import { formatInlineContextReference } from "@t3tools/client-runtime/composer-e
 export const draftFanoutSelectionsAtom = Atom.family((_routeKey: string) =>
   Atom.make<ReadonlyArray<ModelSelection> | null>(null).pipe(Atom.keepAlive),
 );
+/** How many chats a message to several models is starting, until the server has answered. */
+export const draftFanoutStartingAtom = Atom.family((_routeKey: string) =>
+  Atom.make(0).pipe(Atom.keepAlive),
+);
 const draftSendStateByRouteKey = new Map<
   string,
   {

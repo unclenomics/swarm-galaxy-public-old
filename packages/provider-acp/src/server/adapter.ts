@@ -143,6 +143,7 @@ import {
   unknownRecord,
 } from "./clientPolicy.ts";
 import {
+  asksForSecret,
   parseElicitationForm,
   withOptionalChoices,
   type ElicitationQuestionForm,
@@ -8924,16 +8925,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             driver,
             node,
           });
+          // The questions come first: whoever hears of the request has to know if one is a secret.
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver,
+            turnItem,
+          });
           yield* emitProviderEvent({
             type: "runtime_request.updated",
             driver,
             threadId: context.input.threadId,
             runtimeRequest,
-          });
-          yield* emitProviderEvent({
-            type: "turn_item.updated",
-            driver,
-            turnItem,
           });
           return {
             answers,
@@ -9927,7 +9929,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if (params.mode !== "form" || !("requestedSchema" in params)) {
                 return { action: "decline" } as const;
               }
-              const nativeForm = flavor.extractElicitationForm?.(params);
+              // An agent's own mapping knows nothing of secrets, so a form with one skips it.
+              const nativeForm = asksForSecret(params.requestedSchema)
+                ? undefined
+                : flavor.extractElicitationForm?.(params);
               const parsedForm =
                 nativeForm === undefined
                   ? parseElicitationForm(params.requestedSchema, params.message, {

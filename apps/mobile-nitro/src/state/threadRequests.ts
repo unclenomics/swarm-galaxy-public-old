@@ -1,10 +1,16 @@
 import {
   buildPendingUserInputAnswers,
+  draftAnswerProblem,
   type PendingUserInputDraftAnswer,
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
 } from "@t3tools/client-runtime/state/pending-user-input";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { secretRequestFailureMessage } from "@t3tools/client-runtime/secret-request";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   appendUnsentAnswers,
   declinePendingApprovals,
@@ -22,11 +28,17 @@ import {
 } from "@t3tools/client-runtime/state/thread-requests";
 import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
+import { secretRequestPageUrl } from "@t3tools/contracts/secretRequest";
+import { msg } from "gt-i18n";
 import * as Atom from "effect/reactivity/Atom";
 
 import { queueComposerDraft } from "../features/thread/Composer.tsx";
+import { m as mNow } from "../i18n/messages.ts";
+import { openUrl } from "../platform/native.ts";
+import { alert, confirm, promptSecrets } from "../ui/uikit.ts";
 import { readComposerDraft, waitForComposerDraftsLoaded } from "./composerDrafts.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { serverEnvironment } from "./server.ts";
 import {
   composerSettingsAtom,
   environmentThreadDetails,
@@ -146,8 +158,9 @@ export function respondToApproval(
     .get(environmentThreadDetails.pendingRequestsAtom(ref))
     ?.approvals.find((entry) => entry.requestId === requestId);
   if (approval?.responseCapability !== "live") return Promise.resolve(undefined);
-  return whileResponding(requestId, () =>
-    runAtomCommand(appAtomRegistry, threadEnvironment.respondToApproval, {
+  const page = approval.link === undefined ? null : secretRequestPageUrl(approval.link.url);
+  return whileResponding(requestId, async () => {
+    const result = await runAtomCommand(appAtomRegistry, threadEnvironment.respondToApproval, {
       environmentId: ref.environmentId,
       input: {
         threadId: ref.threadId,
@@ -155,8 +168,10 @@ export function respondToApproval(
         decision,
         ...(feedback === undefined ? {} : { feedback }),
       },
-    }),
-  );
+    });
+    if (result._tag === "Success" && decision === "accept" && page !== null) openUrl(page.href);
+    return result;
+  });
 }
 
 /**
@@ -181,13 +196,111 @@ export async function declineForSend(
   return declinePendingApprovals(approvals, respond);
 }
 
+/** Questions whose answer is typed into a native secure alert, never into a field of the card. */
+function privateQuestions(
+  request: ThreadPendingUserInput,
+  drafts: Record<string, PendingUserInputDraftAnswer>,
+) {
+  return request.questions.filter(
+    (question) =>
+      question.secret === true &&
+      question.allowCustomAnswer !== false &&
+      !drafts[question.id]?.selectedOptionValues?.length,
+  );
+}
+
+/** What the card itself holds, or null while a question it shows is unanswered. */
+export function cardAnswers(
+  request: ThreadPendingUserInput,
+  drafts: Record<string, PendingUserInputDraftAnswer>,
+) {
+  const hidden = new Set(privateQuestions(request, drafts).map((question) => question.id));
+  return buildPendingUserInputAnswers(
+    request.questions.filter((question) => !hidden.has(question.id)),
+    drafts,
+  );
+}
+
+/** The typed secrets go straight to the server's private channel and are dropped. */
+async function submitPrivateAnswers(
+  ref: ThreadRef,
+  request: ThreadPendingUserInput,
+  answers: Record<string, string | ReadonlyArray<string>>,
+) {
+  const { form } = request;
+  if (form === undefined) return undefined;
+  const asked = privateQuestions(
+    request,
+    userInputDrafts(appAtomRegistry.get(userInputDraftsAtom), ref, request),
+  );
+  const title = form.tool?.server ?? mNow(msg("Private question from the agent"));
+  const typed =
+    asked.length === 0
+      ? []
+      : await promptSecrets({
+          title,
+          message: mNow(msg("Hidden answers are not kept in the chat.")),
+          fields: asked.map((question) => ({
+            label: question.header,
+            placeholder: question.header,
+            secure: true,
+          })),
+          confirmText: mNow(msg("Send")),
+        });
+  if (typed === undefined) return undefined;
+  const values = asked.map((question, index) => [question.id, typed[index]?.trim() ?? ""] as const);
+  const problem = asked
+    .map((question, index) => {
+      const customAnswer = values[index]?.[1] ?? "";
+      if (customAnswer !== "") return draftAnswerProblem(question, { customAnswer }, mNow);
+      return question.required === false ? null : mNow(msg("Fill this in to send the form."));
+    })
+    .find((message) => message !== null);
+  if (problem !== undefined) {
+    alert(title, problem);
+    return undefined;
+  }
+  const send = () =>
+    runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.answerSecretRequest,
+      {
+        environmentId: ref.environmentId,
+        input: {
+          threadId: ref.threadId,
+          turnItemId: form.turnItemId,
+          answer: { type: "question", answers: { ...answers, ...Object.fromEntries(values) } },
+        },
+      },
+      // The failure cause holds the typed secret; keep it out of the console.
+      { reportFailure: false, reportDefect: false },
+    );
+  let result = await send();
+  // The native alert is gone with its fields, so the typed text waits here for another try.
+  while (
+    result._tag === "Failure" &&
+    !isAtomCommandInterrupted(result) &&
+    (await confirm({
+      title,
+      message: secretRequestFailureMessage(squashAtomCommandFailure(result), mNow),
+      confirmText: mNow(msg("Try again")),
+    }))
+  ) {
+    result = await send();
+  }
+  return result;
+}
+
 export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput) {
-  const answers = buildPendingUserInputAnswers(
-    request.questions,
+  const answers = cardAnswers(
+    request,
     userInputDrafts(appAtomRegistry.get(userInputDraftsAtom), ref, request),
   );
   if (answers === null || request.responseCapability === "not_resumable") {
     return Promise.resolve(undefined);
+  }
+  if (request.form?.secret === true) {
+    return whileResponding(request.requestId, () => submitPrivateAnswers(ref, request, answers));
   }
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(ref));
   const pick = appAtomRegistry.get(composerSettingsAtom(ref)).modelSelection;
@@ -210,10 +323,17 @@ export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput)
 }
 
 export function dismissUserInput(ref: ThreadRef, request: ThreadPendingUserInput) {
+  const input = { threadId: ref.threadId, requestId: request.requestId };
+  // A form waits for a yes or a no, so turning it down is an answer.
   return whileResponding(request.requestId, () =>
-    runAtomCommand(appAtomRegistry, threadEnvironment.dismissUserInput, {
-      environmentId: ref.environmentId,
-      input: { threadId: ref.threadId, requestId: request.requestId },
-    }),
+    request.dismissible
+      ? runAtomCommand(appAtomRegistry, threadEnvironment.dismissUserInput, {
+          environmentId: ref.environmentId,
+          input,
+        })
+      : runAtomCommand(appAtomRegistry, threadEnvironment.respondToApproval, {
+          environmentId: ref.environmentId,
+          input: { ...input, decision: "decline" },
+        }),
   );
 }

@@ -6,6 +6,10 @@ import { useThreadPopoutStore } from "./threadPopoutStore";
 type ConfirmDialogRequestOptions = ConfirmDialogOptions & {
   /** Scrolls between the question and the buttons. */
   readonly details?: ReactNode;
+  /** What the two buttons do, for a question that isn't a plain yes or no. */
+  readonly labels?: { readonly confirm: string; readonly cancel: string };
+  /** The dialog was closed without choosing. It still answers `false`. */
+  readonly onDismiss?: () => void;
 };
 
 type Confirmation = {
@@ -13,6 +17,7 @@ type Confirmation = {
   readonly variant: ConfirmDialogVariant;
   readonly initialFocus: ConfirmDialogOptions["initialFocus"];
   readonly details: ReactNode;
+  readonly labels: ConfirmDialogRequestOptions["labels"];
 };
 
 type ConfirmDialogState =
@@ -23,7 +28,9 @@ const idleState: ConfirmDialogState = { status: "idle" };
 
 function createConfirmDialogQueue() {
   let state: ConfirmDialogState = idleState;
-  const pending: Array<Confirmation & { resolve: (confirmed: boolean) => void }> = [];
+  const pending: Array<
+    Confirmation & { resolve: (confirmed: boolean) => void; dismiss: (() => void) | undefined }
+  > = [];
   const listeners = new Set<() => void>();
 
   function publish(next: ConfirmDialogState) {
@@ -34,13 +41,16 @@ function createConfirmDialogQueue() {
   function showNext() {
     const next = pending[0];
     if (!next) return publish(idleState);
-    const { message, variant, initialFocus, details } = next;
-    publish({ status: "confirming", message, variant, initialFocus, details });
+    const { message, variant, initialFocus, details, labels } = next;
+    publish({ status: "confirming", message, variant, initialFocus, details, labels });
   }
 
   function reset() {
     listeners.clear();
-    for (const confirmation of pending.splice(0)) confirmation.resolve(false);
+    for (const confirmation of pending.splice(0)) {
+      confirmation.dismiss?.();
+      confirmation.resolve(false);
+    }
     state = idleState;
   }
 
@@ -60,6 +70,8 @@ function createConfirmDialogQueue() {
           variant: options?.variant ?? "default",
           initialFocus: options?.initialFocus,
           details: options?.details,
+          labels: options?.labels,
+          dismiss: options?.onDismiss,
           resolve,
         });
         if (state.status === "idle") showNext();
@@ -70,6 +82,10 @@ function createConfirmDialogQueue() {
       if (state !== shown || state.status !== "confirming") return;
       pending.shift()?.resolve(confirmed);
       publish({ ...state, status: "closing" });
+    },
+    dismiss(shown: ConfirmDialogState) {
+      if (state === shown && state.status === "confirming") pending[0]?.dismiss?.();
+      this.respond(shown, false);
     },
     completeClose(shown: ConfirmDialogState) {
       if (state === shown && state.status === "closing") showNext();

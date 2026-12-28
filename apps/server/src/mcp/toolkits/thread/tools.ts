@@ -156,9 +156,11 @@ const question = Schema.Struct({
   ),
   multiSelect: Schema.optional(Schema.Boolean),
   minSelections: Schema.optional(PositiveInt),
+  maxSelections: Schema.optional(PositiveInt),
   allowCustomAnswer: Schema.optional(Schema.Boolean),
   initialAnswer: Schema.optional(Schema.String),
   required: Schema.optional(Schema.Boolean),
+  secret: Schema.optional(Schema.Boolean),
 });
 const PendingRequestTool = Tool.make("t3_pending_request", {
   ...commandTool,
@@ -173,7 +175,11 @@ const PendingRequestTool = Tool.make("t3_pending_request", {
   }),
   success: Schema.Union([
     Schema.Struct({ requestIds: Schema.Array(RuntimeRequestId) }),
-    Schema.Struct({ requestId: RuntimeRequestId, questions: Schema.Array(question) }),
+    Schema.Struct({
+      requestId: RuntimeRequestId,
+      userOnly: Schema.optional(Schema.String),
+      questions: Schema.Array(question),
+    }),
     OrchestrationV2DispatchCommandResult,
   ]),
 })

@@ -125,6 +125,7 @@ import { useShallow } from "zustand/react/shallow";
 import { draftModelSelectionApplies } from "./lib/chatThreadActions";
 import { createComposerDraftImageStorage } from "./lib/composerDraftImageStorage";
 import { createDeferredStorage, createMemoryStorage, mergeTabRecord } from "./lib/storage";
+import { isPaneDraft, isSendingDraft } from "./paneDrafts";
 import { getDefaultServerModel } from "./providerModels";
 import {
   replaceComposerContextReferences,
@@ -3222,6 +3223,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             if (
               previousThreadKeyForLogicalProject &&
               previousThreadKeyForLogicalProject !== draftId &&
+              !isPaneDraft(previousThreadKeyForLogicalProject) &&
               !isComposerThreadKeyInUse(
                 nextLogicalProjectDraftThreadKeyByLogicalProjectKey,
                 previousThreadKeyForLogicalProject,
@@ -5356,6 +5358,26 @@ export function resolveDraftPromotionNavigationTarget(input: {
     latestRun?.status === "cancelled";
   const messagePersisted = input.serverThread?.latestUserMessageAt != null;
   return runStarted || startupStopped || messagePersisted ? input.serverThreadRef : null;
+}
+
+/** Drops an unsent chat that was closed before anything was put into it. */
+export function discardUnusedDraft(draftId: DraftId): void {
+  const { clearDraftThread, draftsByThreadKey, draftThreadsByThreadKey, sendingDraftsByThreadKey } =
+    composerDraftStore.getState();
+  const draftThread = draftThreadsByThreadKey[draftId];
+  if (
+    draftThread === undefined ||
+    isSendingDraft(draftId) ||
+    sendingDraftsByThreadKey[draftId] !== undefined ||
+    isDraftThreadPromoting(draftThread) ||
+    hasPendingKeys(draftId) ||
+    countPreparingComposerImages(draftId) > 0 ||
+    composerDraftHasUserContent(draftsByThreadKey[draftId]) ||
+    draftThreadHasOpenPreview(draftThread)
+  ) {
+    return;
+  }
+  clearDraftThread(draftId);
 }
 
 /**

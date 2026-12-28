@@ -647,6 +647,17 @@ export const revealThreadPopout = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export const copyGalaxyPlacements = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.COPY_GALAXY_PLACEMENTS_CHANNEL,
+  payload: Schema.Array(
+    Schema.Tuple([DesktopAppSettings.GalaxyChatView, DesktopAppSettings.GalaxyChatView]),
+  ),
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.copyGalaxyPlacements")(function* (copies) {
+    yield* (yield* DesktopWindow.DesktopWindow).copyGalaxyPlacements(copies);
+  }),
+});
+
 const htmlFullscreenStates = new WeakMap<
   Electron.BrowserWindow,
   { owned: boolean; leaving: boolean }

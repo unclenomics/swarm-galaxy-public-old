@@ -412,7 +412,13 @@ it.effect("controls and replies read only their exact durable targets", () =>
         providerSessionId,
         messageId,
       });
-      yield* reply.respond({ threadId, providerSessionId, requestId, decision: "accept" });
+      yield* reply.respond({
+        threadId,
+        providerSessionId,
+        requestId,
+        decision: "accept",
+        willRetry: false,
+      });
       assert.deepEqual(calls, ["interrupt", "Use the smaller fix.", "reply"]);
       const wrongSession = ProviderSessionId.make("session:wrong");
       assert.equal(
@@ -433,6 +439,7 @@ it.effect("controls and replies read only their exact durable targets", () =>
             providerSessionId: wrongSession,
             requestId,
             decision: "accept",
+            willRetry: false,
           }),
         ))._tag,
         "Failure",

@@ -40,6 +40,10 @@ const state = vi.hoisted(() => ({
   },
   serverConfig: null as ServerConfig | null,
   projection: null as OrchestrationV2ThreadProjection | null,
+  queueWorkflow: null as {
+    readonly queuedRuns: ReadonlyArray<never>;
+    readonly canPromoteToSteer: boolean;
+  } | null,
   pendingRequests: { approvals: [], userInputs: [] } as PendingThreadRequests,
   enqueue: vi.fn(async () => undefined),
   queuedEdit: null as QueuedRunEdit | null,
@@ -59,6 +63,7 @@ const state = vi.hoisted(() => ({
   approve: vi.fn(),
   answer: vi.fn(),
   dismiss: vi.fn(),
+  answerSecret: vi.fn(),
   feedback: vi.fn(),
   updateSettings: vi.fn(),
   question: {
@@ -185,12 +190,16 @@ vi.mock("./use-thread-detail", () => ({
     select([]),
   useSelectedThreadPendingRequests: () => state.pendingRequests,
 }));
+vi.mock("./server", () => ({ serverEnvironment: { answerSecretRequest: state.answerSecret } }));
+vi.mock("../lib/openExternalUrl", () => ({ tryOpenExternalUrl: vi.fn() }));
 vi.mock("./use-atom-command", () => ({ useAtomCommand: <A>(command: A) => command }));
 vi.mock("./threads", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
     environmentThreadDetails: {
-      queueWorkflowAtom: () => Atom.make(null),
+      queueWorkflowAtom: () => Atom.make(state.queueWorkflow),
+      quietThreadAtom: () =>
+        Atom.make(state.projection === null ? null : { projection: state.projection }),
       checkpointSummariesAtom: () => Atom.make([]),
       sequenceAtom: () => Atom.make(0),
       pendingRequestsAtom: () => Atom.make(state.pendingRequests),
@@ -291,6 +300,7 @@ beforeEach(() => {
   state.compactDueAt = "";
   state.thread.latestRun = null;
   state.projection = null;
+  state.queueWorkflow = null;
   state.serverConfig = {
     providers: [{ instanceId: "codex", driver: "codex", enabled: true }],
     environment: { capabilities: {} },
@@ -422,6 +432,64 @@ describe("mobile task permissions", () => {
       expect.not.objectContaining({ compactBeforeSend: true }),
     );
     expect(state.enqueue).toHaveBeenLastCalledWith(expect.objectContaining({ freshContext: true }));
+  });
+
+  it("asks before a message closes the private form a running turn waits on", async () => {
+    state.grantedEnvironments.add("secondary");
+    const runId = RunId.make("run");
+    // The form's row is outside the loaded history; only the thread's own items still hold it.
+    state.projection = {
+      ...v2Projection,
+      runs: [
+        {
+          id: runId,
+          ordinal: 1,
+          status: "running",
+          requestedAt: v2Now,
+          startedAt: v2Now,
+          completedAt: null,
+        },
+      ],
+      visibleTurnItems: [],
+      turnItems: [
+        { id: "form", type: "secret_request", secretStatus: "pending", runId, label: "Token" },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+    state.queueWorkflow = { queuedRuns: [], canPromoteToSteer: true };
+    const press = (label: string | null) =>
+      vi.mocked(Alert.alert).mockImplementationOnce((_title, _message, buttons, options) => {
+        if (label === null) options?.onDismiss?.();
+        else buttons?.find((button) => button.text === label)?.onPress?.();
+      });
+    const composer = useThreadComposerState(NO_SIDE_CHATS);
+    const decline = vi.fn(async () => true);
+
+    for (const label of ["Cancel", null]) {
+      press(label);
+      expect(await composer.onSendMessage("steer", decline)).toBeNull();
+    }
+    expect(decline).not.toHaveBeenCalled();
+    expect(state.enqueue).not.toHaveBeenCalled();
+    expect(state.clearDraft).not.toHaveBeenCalled();
+
+    press("Keep the form");
+    expect(await composer.onSendMessage("steer")).toBe("message");
+    expect(state.enqueue).toHaveBeenLastCalledWith(
+      expect.objectContaining({ dispatchMode: "queue" }),
+    );
+    expect(state.enqueue).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ closesPrivateForms: expect.anything() }),
+    );
+    press("Send now and close the form");
+    expect(await composer.onSendMessage("steer")).toBe("message");
+    expect(state.enqueue).toHaveBeenLastCalledWith(
+      expect.objectContaining({ dispatchMode: "steer", closesPrivateForms: ["form"] }),
+    );
+
+    // A message that waits its turn closes nothing, so there is nothing to ask.
+    expect(Alert.alert).toHaveBeenCalledTimes(4);
+    expect(await composer.onSendMessage("queue")).toBe("message");
+    expect(Alert.alert).toHaveBeenCalledTimes(4);
   });
 
   it("starts a side chat for /side instead of sending to the thread", async () => {
@@ -777,7 +845,7 @@ describe("mobile task permissions", () => {
             requestId,
             createdAt: "2026-09-05T00:00:00.000Z",
             responseCapability: "live",
-            dismissible: false,
+            dismissible: closed === "dismissed",
             questions: [state.question],
           },
         ],

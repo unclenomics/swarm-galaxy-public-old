@@ -174,6 +174,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   allowThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.ALLOW_THREAD_POPOUT_CHANNEL, name),
   revealThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.REVEAL_THREAD_POPOUT_CHANNEL, name),
+  copyGalaxyPlacements: (copies) =>
+    ipcRenderer.invoke(IpcChannels.COPY_GALAXY_PLACEMENTS_CHANNEL, copies),
   getPrimaryPasteEnabled: () => primaryPasteEnabled,
   getSystemLocale: () => {
     const result = ipcRenderer.sendSync(IpcChannels.GET_SYSTEM_LOCALE_CHANNEL);

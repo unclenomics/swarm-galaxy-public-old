@@ -9,7 +9,11 @@ import {
   feedbackTraceLines,
   feedbackTraceSummary,
 } from "@t3tools/client-runtime/feedback-request";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
+  canExtendSecretRequest,
+  requestSecondsLeft,
+  requestTimeLeft,
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
@@ -52,6 +56,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { openUrl } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
@@ -187,6 +192,51 @@ function SecretRequestCard(props: {
       }
       label={`${textDirectionIsolate(item.label)}${item.label}${POP_DIRECTIONAL_ISOLATE} · ${display.label}`}
     />
+  );
+}
+
+/** How long the form stays open by the server's clock, and the button that moves it. */
+function PrivateFormTime(props: {
+  readonly environmentId: EnvironmentId;
+  readonly item: SecretRequestItem;
+  readonly onError: (message: string | null) => void;
+}) {
+  const { environmentId, item, onError } = props;
+  const theme = useTheme();
+  const m = useMessages();
+  const [extending, setExtending] = useState(false);
+  const nowMs = useSecondClock(item.expiresAt !== undefined);
+  const secondsLeft = requestSecondsLeft(item.expiresAt, toServerClock(environmentId, nowMs));
+  if (secondsLeft === null) return null;
+  const giveMoreTime = async () => {
+    setExtending(true);
+    onError(null);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.extendSecretRequest,
+      { environmentId, input: { threadId: item.threadId, turnItemId: item.id } },
+      answerOptions,
+    );
+    setExtending(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      onError(secretRequestFailureMessage(squashAtomCommandFailure(result), mNow));
+    }
+  };
+  return (
+    <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <Text fontSize={12} color={theme.warning} layout={{ flex: 1 }}>
+        {m(msg`Closes in ${{ time: requestTimeLeft(secondsLeft) }}`)}
+      </Text>
+      {canExtendSecretRequest(item) ? (
+        <Button
+          label={m(msg("Give me longer"))}
+          tone="text"
+          compact
+          disabled={extending}
+          onPress={() => void giveMoreTime()}
+        />
+      ) : null}
+    </View>
   );
 }
 
@@ -326,6 +376,7 @@ function PendingSecretRequest(props: {
 
   return (
     <Card>
+      <PrivateFormTime environmentId={props.environmentId} item={item} onError={setError} />
       <RequestTitle title={item.label} detail={item.reason} singleLine />
       {link !== null ? (
         <View layout={{ gap: 6 }}>

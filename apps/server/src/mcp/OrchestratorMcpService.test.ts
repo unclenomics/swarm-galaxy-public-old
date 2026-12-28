@@ -25,6 +25,7 @@ import {
   type OrchestrationV2ContextTransfer,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2TurnItem,
   type OrchestrationV2Run,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
@@ -2075,6 +2076,90 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                   }
                   return Ref.update(statuses, (values) => [...values, command.secretStatus]).pipe(
                     Effect.andThen(Deferred.succeed(pending, undefined)),
+                    Effect.as(emptyDispatchResult),
+                  );
+                },
+              }),
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("waits for a secret until the deadline the user moved it to", () =>
+    Effect.gen(function* () {
+      const card = yield* Ref.make<
+        Extract<OrchestrationV2TurnItem, { readonly type: "secret_request" }> | undefined
+      >(undefined);
+      const opened = yield* Deferred.make<void>();
+      const returned = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const waiting = yield* service
+          .requestSecret(scope, { label: "Token", reason: "Connect the account." })
+          .pipe(
+            Effect.tap(() => Deferred.succeed(returned, undefined)),
+            Effect.forkChild,
+          );
+        yield* Deferred.await(opened);
+        const first = (yield* Ref.get(card))!;
+        const minutes = (from: string, to: string) => (Date.parse(to) - Date.parse(from)) / 60_000;
+        assert.equal(minutes(first.expiresAt!, first.extendableUntil!), 50);
+        const later = DateTime.formatIso(
+          DateTime.add(DateTime.makeUnsafe(first.expiresAt!), { minutes: 10 }),
+        );
+        yield* TestClock.adjust(Duration.minutes(9));
+        yield* Ref.set(card, { ...first, expiresAt: later });
+        yield* TestClock.adjust(Duration.minutes(10));
+        assert.isFalse(yield* Deferred.isDone(returned));
+        assert.equal((yield* Ref.get(card))?.secretStatus, "pending");
+        yield* TestClock.adjust(Duration.minutes(1));
+        assert.include(yield* Fiber.join(waiting), { status: "timed_out" });
+        assert.equal((yield* Ref.get(card))?.secretStatus, "cancelled");
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                getThreadRecords: () =>
+                  Ref.get(card).pipe(
+                    Effect.map((item) => ({
+                      ...parentProjection([]),
+                      turnItems: item === undefined ? [] : [item],
+                    })),
+                  ),
+                dispatch: (command) => {
+                  if (command.type !== "secret_request.record") {
+                    return Effect.die("Unexpected command");
+                  }
+                  const {
+                    type: _type,
+                    commandId: _id,
+                    turnItemId,
+                    onlyIfExpired: _,
+                    ...fields
+                  } = command;
+                  return DateTime.now.pipe(
+                    Effect.flatMap((now) =>
+                      Ref.update(card, (current) => ({
+                        ...current,
+                        ...fields,
+                        type: "secret_request" as const,
+                        id: turnItemId,
+                        providerThreadId: null,
+                        providerTurnId: null,
+                        nativeItemRef: null,
+                        parentItemId: null,
+                        ordinal: 1,
+                        status: "waiting" as const,
+                        title: null,
+                        startedAt: now,
+                        completedAt: null,
+                        updatedAt: now,
+                      })),
+                    ),
+                    Effect.andThen(Deferred.succeed(opened, undefined)),
                     Effect.as(emptyDispatchResult),
                   );
                 },

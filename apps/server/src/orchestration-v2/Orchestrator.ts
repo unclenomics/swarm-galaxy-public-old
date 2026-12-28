@@ -58,6 +58,7 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
+  type OrchestrationV2UserInputQuestion,
   isListedThreadLineage,
   sameThreadGroup,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
@@ -82,6 +83,11 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { orchestratorMcpQuestionBlocksSend } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderInstanceId, type ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import {
+  isStoredSecretAnswer,
+  SECRET_ANSWER_MASK,
+  StoredSecretAnswer,
+} from "@t3tools/contracts/secretRequest";
 import {
   ProviderInteractionMode,
   isRuntimeModeAbove,
@@ -139,9 +145,15 @@ import {
 } from "./pullRequestWatch.ts";
 import { outputRequestProblem, wasCutOwingOutput } from "./runOutput.ts";
 import { BACKGROUND_WORK_REFUSALS, userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
+import { isUserOnlyQuestion, USER_ONLY_QUESTION_NOTE } from "./userOnlyQuestion.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { ServerActivation, withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
+import {
+  formFieldAnswer,
+  normalizeSelectedOptionValues,
+  selectionCountProblem,
+} from "@t3tools/shared/questionAnswers";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
   collectComposerContextReferences,
@@ -1008,9 +1020,24 @@ const decodeUserInputAnswers = Schema.decodeUnknownEffect(
       Schema.String,
       Schema.Array(Schema.String),
       Schema.Struct({ answers: Schema.Array(Schema.String) }),
+      StoredSecretAnswer,
     ]),
   ),
 );
+
+const formAnswerValue = (answer: unknown): string | ReadonlyArray<string> | undefined =>
+  typeof answer === "string" || Array.isArray(answer) ? answer : undefined;
+
+/** Text beside the checked options is left to the provider, as is checking none. */
+function hasWrongSelectionCount(question: OrchestrationV2UserInputQuestion, answer: unknown) {
+  if (question.multiSelect !== true || !Array.isArray(answer)) return false;
+  const count = normalizeSelectedOptionValues(question, answer).length;
+  const problem = count === 0 ? null : selectionCountProblem(question, count);
+  return (
+    problem === "tooManySelections" ||
+    (problem === "selections" && question.allowCustomAnswer === false)
+  );
+}
 
 function pendingThreadTitleGenerationEffect(
   commandId: CommandId,
@@ -13750,10 +13777,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       const nodeId = existing?.nodeId ?? command.nodeId;
       const now = yield* DateTime.now;
+      const pending = command.secretStatus === "pending";
+      const closesAt =
+        existing?.expiresAt === undefined ? undefined : Date.parse(existing.expiresAt);
+      const extended =
+        pending &&
+        command.expiresAt !== undefined &&
+        Date.parse(command.expiresAt) > (closesAt ?? 0);
+      const stillOpen =
+        command.onlyIfExpired === true &&
+        closesAt !== undefined &&
+        closesAt > DateTime.toEpochMillis(now);
       const unchanged =
         existing !== undefined &&
-        (existing.secretStatus !== "pending" || command.secretStatus === "pending");
-      const pending = command.secretStatus === "pending";
+        (existing.secretStatus !== "pending" || (pending && !extended) || stillOpen);
+      const expiresAt = command.expiresAt ?? existing?.expiresAt;
+      const extendableUntil = existing?.extendableUntil ?? command.extendableUntil;
       const turnItem: OrchestrationV2TurnItem = unchanged
         ? existing
         : {
@@ -13790,6 +13829,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.placeholder === undefined ? {} : { placeholder: command.placeholder }),
             ...(command.delivery === undefined ? {} : { delivery: command.delivery }),
             ...(command.fields === undefined ? {} : { fields: command.fields }),
+            ...(expiresAt === undefined ? {} : { expiresAt }),
+            ...(extendableUntil === undefined ? {} : { extendableUntil }),
             secretStatus: command.secretStatus,
           };
       if (
@@ -14325,10 +14366,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Provider session ${providerSessionId} was not found.`,
         });
       }
-      let answers = command.answers;
-      if (runtimeRequest.kind === "user_input" && answers !== undefined) {
-        const decoded = yield* decodeUserInputAnswers(answers).pipe(mapDispatchError(command));
-        answers = Object.fromEntries(
+      // What the provider gets. `answers` is what the thread records, without secret values.
+      let deliveredAnswers = command.answers;
+      if (runtimeRequest.kind === "user_input" && deliveredAnswers !== undefined) {
+        const decoded = yield* decodeUserInputAnswers(deliveredAnswers).pipe(
+          mapDispatchError(command),
+        );
+        deliveredAnswers = Object.fromEntries(
           Object.entries(decoded).map(([questionId, answer]) => [
             questionId,
             typeof answer === "object" && "answers" in answer ? answer.answers : answer,
@@ -14337,6 +14381,60 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       const approvalTurnItem = context.item;
+      if (
+        isUserOnlyQuestion(approvalTurnItem) &&
+        (command.createdBy === "agent" ||
+          command.creationSource === "mcp" ||
+          command.answeredBy !== undefined)
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: USER_ONLY_QUESTION_NOTE,
+        });
+      }
+      // A form's fields can share one text, the tool's message.
+      const questionText = (question: OrchestrationV2UserInputQuestion) =>
+        approvalTurnItem?.type === "user_input_request" && approvalTurnItem.toolForm !== undefined
+          ? question.header
+          : question.question;
+      const secretQuestionIds = new Set(
+        approvalTurnItem?.type === "user_input_request"
+          ? approvalTurnItem.questions.flatMap((question) =>
+              question.secret === true ? [question.id] : [],
+            )
+          : [],
+      );
+      // A secret answer has to be stored before it gets here, and nothing else may claim it was.
+      const misplacedSecret = Object.entries(deliveredAnswers ?? {}).some(
+        ([questionId, answer]) =>
+          isStoredSecretAnswer(answer) !== (secretQuestionIds.has(questionId) && answer !== ""),
+      );
+      if (
+        misplacedSecret ||
+        (secretQuestionIds.size > 0 &&
+          runtimeRequest.responseCapability.type === "message" &&
+          command.decision !== "decline" &&
+          command.decision !== "cancel")
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause:
+            runtimeRequest.responseCapability.type === "message"
+              ? "The agent stopped waiting for this secret, so it can't be sent to it. Dismiss the question."
+              : "This question asks for a secret. Answer it in its private form.",
+        });
+      }
+      const answers =
+        deliveredAnswers === undefined || secretQuestionIds.size === 0
+          ? deliveredAnswers
+          : Object.fromEntries(
+              Object.entries(deliveredAnswers).map(([questionId, answer]) => [
+                questionId,
+                isStoredSecretAnswer(answer) ? SECRET_ANSWER_MASK : answer,
+              ]),
+            );
       if (
         command.decision === "acceptAlways" &&
         approvalTurnItem?.type === "approval_request" &&
@@ -14371,6 +14469,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.decision === "decline" || command.decision === "cancel"
           ? ("cancelled" as const)
           : ("completed" as const);
+      // Checked while the card is still open: a tool drops an answer that does not fit, and the
+      // person would see the card close as answered.
+      if (
+        approvalTurnItem?.type === "user_input_request" &&
+        runtimeRequest.responseCapability.type === "live" &&
+        resolvedNodeStatus !== "cancelled"
+      ) {
+        const unfit = approvalTurnItem.questions.find((question) => {
+          const given = deliveredAnswers;
+          const answer =
+            given !== undefined && Object.hasOwn(given, question.id)
+              ? given[question.id]
+              : undefined;
+          return approvalTurnItem.toolForm === undefined
+            ? hasWrongSelectionCount(question, answer)
+            : !isStoredSecretAnswer(answer) &&
+                formFieldAnswer(question, formAnswerValue(answer)).answer === null;
+        });
+        if (
+          unfit !== undefined ||
+          (approvalTurnItem.toolForm !== undefined && deliveredAnswers === undefined)
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause:
+              unfit === undefined
+                ? "This form needs its answers, or a decline."
+                : `The answer to "${unfit.header}" does not fit what was asked. The question is still open.`,
+          });
+        }
+      }
       let answerModel: ModelSelection | undefined;
       const replies: string[] = [];
       if (
@@ -14466,7 +14596,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const answer = answers?.[question.id];
           const hasAttachments = !!command.attachmentsByQuestionId?.[question.id]?.length;
           if (!isQuestionAnswered(question, answer, hasAttachments)) continue;
-          replies.push(`${question.question}\n${formatQuestionReplyText(question, answer)}`);
+          replies.push(`${questionText(question)}\n${formatQuestionReplyText(question, answer)}`);
         }
       }
 
@@ -14622,7 +14752,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     questionTextById: Object.fromEntries(
                       approvalTurnItem.questions.map((question) => [
                         question.id,
-                        question.question,
+                        questionText(question),
                       ]),
                     ),
                   },
@@ -14720,7 +14850,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             requestId: command.requestId,
             ...(command.decision === undefined ? {} : { decision: command.decision }),
             ...(command.feedback === undefined ? {} : { feedback: command.feedback }),
-            ...(answers === undefined ? {} : { answers }),
+            ...(deliveredAnswers === undefined ? {} : { answers: deliveredAnswers }),
           },
         } satisfies PendingOrchestrationEffectV2,
       ]);

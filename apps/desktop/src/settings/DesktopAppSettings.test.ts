@@ -230,6 +230,16 @@ describe("DesktopSettings", () => {
             width: 0.5,
             height: 1,
           },
+          ...(["chat:a1", "thread:env:b2"] as const).map((view) => ({
+            view,
+            displays: "2,7",
+            displayId: 2,
+            maximized: true,
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+          })),
         ] as const;
         yield* settings.setGalaxyPlacements(galaxyPlacements);
         yield* settings.setMainWindowBounds({ x: -1200, y: 40, width: 400, height: 360 }, true);

@@ -14,6 +14,7 @@ import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { useCloseOnBack } from "../ui/open-popups";
+import { GalaxySendTo } from "../galaxy/GalaxySendTo";
 import type { ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePreview";
 import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
 import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
@@ -81,6 +82,23 @@ function AttachPreviewFileButton(props: {
     >
       <MessageSquarePlusIcon aria-hidden="true" />
     </SharedTooltipTrigger>
+  );
+}
+
+function SendPreviewFileButton(props: {
+  readonly source: MediaActionSource;
+  readonly disabled: boolean;
+  readonly onSent: () => void;
+}) {
+  const { readAttachmentFile, canReadMedia } = useMediaActions(props.source);
+  return (
+    <GalaxySendTo
+      from={null}
+      readFile={readAttachmentFile}
+      disabled={props.disabled || !canReadMedia}
+      onSent={props.onSent}
+      trigger={<Button type="button" size="icon" variant="media-action" />}
+    />
   );
 }
 
@@ -390,6 +408,14 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                   onAttach={onAttachFile}
                 />
               ) : null}
+              <SendPreviewFileButton
+                source={actionsSource}
+                disabled={
+                  (item.src === null && actionsSource.asset === undefined) ||
+                  (!isVideo && failedImageSrc === item.src)
+                }
+                onSent={close}
+              />
               {item.edit && !isVideo ? (
                 <SharedTooltipTrigger
                   render={

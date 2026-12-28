@@ -57,6 +57,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { useMentionedModels } from "./mentionLinks.ts";
+import { mayClosePrivateForm } from "./privateFormGuard.ts";
 import { useMissingWorkspace } from "./useThreadWorkspace.ts";
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
@@ -180,6 +181,15 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     if (action === "steer" && workspaceMissing) return;
     setBusyRunId(runId);
     setFailure(null);
+    // Send now steers a running turn, which closes the private form it waits on.
+    if (
+      action === "steer" &&
+      workflow?.canSendNow !== true &&
+      !(await mayClosePrivateForm(target, mNow))
+    ) {
+      setBusyRunId(null);
+      return;
+    }
     const result =
       beforeRunId !== undefined
         ? await reorderQueuedRun(target, runId, beforeRunId)

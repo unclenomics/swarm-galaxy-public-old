@@ -2,6 +2,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildPendingUserInputAnswers,
+  draftAnswerProblem,
+  formFieldAnswer,
+  initialFormValues,
   isPendingUserInputOptionSelected,
   resolvePendingUserInputAnswer,
   setPendingUserInputCustomAnswer,
@@ -31,6 +34,64 @@ const nativeChoiceQuestion = {
   multiSelect: false,
 } as const;
 
+describe("formFieldAnswer", () => {
+  const text = { id: "field", options: [] };
+
+  it.each([
+    ["number", "4.5", "four"],
+    ["integer", "4", "4.5"],
+    ["email", "a@example.com", "a.example.com"],
+    ["url", "https://example.com", "example"],
+    ["date", "2026-02-28", "2026-02-30"],
+  ])("accepts only a %s where the form asks for one", (valueType, good, bad) => {
+    expect(formFieldAnswer({ ...text, valueType }, ` ${good} `)).toEqual({ answer: good });
+    expect(formFieldAnswer({ ...text, valueType }, bad)).toEqual({
+      answer: null,
+      problem: valueType,
+    });
+  });
+
+  it("asks for a required field and lets an optional one stay empty", () => {
+    expect(formFieldAnswer(text, " ")).toEqual({ answer: null, problem: "required" });
+    expect(formFieldAnswer({ ...text, required: false }, undefined)).toEqual({ answer: "" });
+    expect(formFieldAnswer(nativeChoiceQuestion, "neither")).toEqual({
+      answer: null,
+      problem: "required",
+    });
+    expect(formFieldAnswer(nativeChoiceQuestion, " first\t")).toEqual({ answer: " first\t" });
+  });
+
+  it("holds a multiple choice to its fewest options", () => {
+    const question = { ...nativeChoiceQuestion, multiSelect: true, minSelections: 2 };
+    expect(formFieldAnswer(question, [])).toEqual({ answer: [] });
+    expect(formFieldAnswer(question, ["second"])).toEqual({ answer: null, problem: "selections" });
+    expect(formFieldAnswer(question, ["second", " first\t"])).toEqual({
+      answer: ["second", " first\t"],
+    });
+  });
+
+  it("holds a multiple choice to its most options", () => {
+    const question = { ...nativeChoiceQuestion, multiSelect: true, maxSelections: 1 };
+    expect(formFieldAnswer(question, ["second"])).toEqual({ answer: ["second"] });
+    expect(formFieldAnswer(question, ["second", " first\t"])).toEqual({
+      answer: null,
+      problem: "tooManySelections",
+    });
+    expect(
+      resolvePendingUserInputAnswer(question, { selectedOptionValues: ["second", " first\t"] }),
+    ).toBeNull();
+  });
+
+  it("starts a form from its defaults, never a secret's", () => {
+    expect(
+      initialFormValues([
+        { ...text, id: "name", initialAnswer: "practice" },
+        { ...text, id: "key", initialAnswer: "practice", secret: true },
+      ]),
+    ).toEqual({ name: "practice" });
+  });
+});
+
 describe("resolvePendingUserInputAnswer", () => {
   it("prefers a custom answer over selected options", () => {
     expect(
@@ -39,6 +100,21 @@ describe("resolvePendingUserInputAnswer", () => {
         customAnswer: "Keep the existing envelope for one release",
       }),
     ).toBe("Keep the existing envelope for one release");
+  });
+
+  it("holds back a typed answer the tool would drop", () => {
+    const size = {
+      id: "size",
+      header: "Size",
+      question: "How many people?",
+      options: [],
+      valueType: "integer",
+    };
+    expect(resolvePendingUserInputAnswer(size, { customAnswer: "two" })).toBeNull();
+    expect(draftAnswerProblem(size, { customAnswer: "two" })).toBe("Enter a whole number.");
+    expect(resolvePendingUserInputAnswer(size, { customAnswer: "2" })).toBe("2");
+    expect(draftAnswerProblem(size, { customAnswer: "2" })).toBeNull();
+    expect(draftAnswerProblem(size, undefined)).toBeNull();
   });
 
   it("lets an optional text question stay blank", () => {

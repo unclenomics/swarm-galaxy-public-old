@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  parseScopedThreadKey,
+  scopedThreadKey,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   threadErrorText,
@@ -10,7 +14,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Option from "effect/Option";
 import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
 import { T, useMessages } from "gt-react";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import ChatView from "./ChatView";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
@@ -19,8 +23,11 @@ import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundT
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
-import { useComposerDraftStore } from "../composerDraftStore";
+import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { ComposerHandleContext, useComposerHandleContext } from "../composerHandleContext";
+import { type ToolCallDiffTarget, useDiffPanelStore } from "../diffPanelStore";
 import { isElectron } from "../env";
+import { showPanelOnPage, useRightPanelStore } from "../rightPanelStore";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { useThreadPopout } from "../threadPopoutStore";
 import { useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
@@ -77,6 +84,26 @@ export function useThreadLoadFailure(
   return next?.error ?? null;
 }
 
+export interface ThreadRoutePane {
+  /** The chat in use: it has the keyboard, and it counts as read. */
+  readonly active: boolean;
+  /** Has the whole workspace, so it shows T3's own header and side panels. */
+  readonly full: boolean;
+  /** The chat is no longer there to show. */
+  readonly onGone: () => void;
+  readonly onPromoted: (draftId: DraftId, threadRef: ScopedThreadRef) => void;
+  /** Something the chat opened needs the whole workspace. */
+  readonly onNeedsRoom: () => void;
+}
+
+/** Runs what a redirect does on the thread's own page. */
+function PaneRedirect({ follow }: { readonly follow: () => void }) {
+  const followRedirect = useEffectEvent(follow);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- changes the pane store after the commit, as Navigate changes the router
+  useEffect(() => followRedirect(), []);
+  return null;
+}
+
 /**
  * Unkeyed so navigating between server threads reuses one ChatView. Rendered by the `_chat`
  * layout, since an element only survives a route swap when the same parent renders it. Draft
@@ -85,12 +112,18 @@ export function useThreadLoadFailure(
  */
 export function ThreadRouteView({
   target,
-  background = false,
+  background: covered = false,
+  pane,
 }: {
   target: ThreadRouteTarget;
   background?: boolean;
+  /** Draws the chat as one of several side by side, which follow no redirect. */
+  pane?: ThreadRoutePane;
 }) {
   const navigate = useNavigate();
+  const isPane = pane !== undefined;
+  const background = covered || pane?.active === false;
+  const composerHandle = useComposerHandleContext();
   // Matches still name the thread being left while a navigation away from it loads.
   const navigating = useRouterState({ select: (state) => state.isLoading });
   const draftId = target.kind === "draft" ? target.draftId : null;
@@ -180,6 +213,8 @@ export function ThreadRouteView({
     unlistedThreadDetail.error,
   );
 
+  const leavePane = useEffectEvent(() => pane?.onGone());
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pending file drops and navigates the router home once a server thread is confirmed missing
   useEffect(() => {
     if (target.kind !== "server" || !bootstrapComplete) {
@@ -188,12 +223,41 @@ export function ThreadRouteView({
     if (renderState === "missing") {
       const { clearPendingFileDropsForThread } = useSidebarPendingFileDropStore.getState();
       clearPendingFileDropsForThread(target.threadRef);
+      if (isPane) {
+        leavePane();
+        return;
+      }
       // A navigation under way, such as archive opening the project's draft, is not replaced.
       if (!background && !navigating) {
         void navigate({ to: "/", replace: true });
       }
     }
-  }, [background, bootstrapComplete, navigate, navigating, renderState, target]);
+  }, [background, bootstrapComplete, navigate, navigating, isPane, renderState, target]);
+
+  // A chat beside others leaves its panels and terminal to its full-size view.
+  const paneThreadRef =
+    target.kind === "server"
+      ? target.threadRef
+      : draftSession && scopeThreadRef(draftSession.environmentId, draftSession.threadId);
+  const embedded =
+    pane !== undefined && !pane.full && paneThreadRef
+      ? {
+          hostRef: paneThreadRef,
+          openToolDiff: (diff: ToolCallDiffTarget) => {
+            useDiffPanelStore.getState().selectToolCall(paneThreadRef, diff);
+            useRightPanelStore.getState().open(paneThreadRef, "diff");
+          },
+          runShellCommand: pane.onNeedsRoom,
+          pane: { active: pane.active },
+        }
+      : undefined;
+  const embeddedKey = embedded === undefined ? null : scopedThreadKey(embedded.hostRef);
+  const showFull = useEffectEvent(() => pane?.onNeedsRoom());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this pane with the panel store while it has no side panel of its own
+  useEffect(() => {
+    const ref = embeddedKey === null || poppedOut ? null : parseScopedThreadKey(embeddedKey);
+    return ref === null ? undefined : showPanelOnPage(ref, () => showFull());
+  }, [embeddedKey, poppedOut]);
 
   let view: React.ReactNode = null;
   let redirect: React.ReactNode = null;
@@ -215,6 +279,8 @@ export function ThreadRouteView({
           threadId={draftSession.threadId}
           routeKind="draft"
           forceExpandedMobileComposer
+          {...(pane ? { choicesInRows: true } : {})}
+          {...(embedded ? { embedded } : {})}
         />
       );
     } else if (draftRedirect && hiddenKeys.has(threadKey(draftRedirect))) {
@@ -272,7 +338,34 @@ export function ThreadRouteView({
         environmentId={target.threadRef.environmentId}
         threadId={target.threadRef.threadId}
         routeKind="server"
+        {...(embedded ? { embedded } : {})}
       />
+    );
+  }
+
+  if (pane !== undefined) {
+    return (
+      <div
+        // The attribute sends keys pressed in this chat to it instead of to the one in use.
+        data-side-chat-pane={pane.active ? undefined : ""}
+        className="flex min-h-0 min-w-0 flex-1 flex-col"
+      >
+        <BackgroundThreadContext value={background}>
+          <HiddenThreadContext value={covered}>
+            <ComposerHandleContext value={pane.active ? composerHandle : null}>
+              {view}
+            </ComposerHandleContext>
+          </HiddenThreadContext>
+        </BackgroundThreadContext>
+        {redirect === null ? null : draftId !== null && draftRedirect && view !== null ? (
+          <PaneRedirect
+            key={scopedThreadKey(draftRedirect)}
+            follow={() => pane.onPromoted(draftId, draftRedirect)}
+          />
+        ) : (
+          <PaneRedirect key={targetKeyOf(target)} follow={pane.onGone} />
+        )}
+      </div>
     );
   }
 
@@ -288,6 +381,9 @@ export function ThreadRouteView({
     </SidebarInset>
   );
 }
+
+const targetKeyOf = (target: ThreadRouteTarget) =>
+  target.kind === "server" ? scopedThreadKey(target.threadRef) : target.draftId;
 
 function ThreadLoadFailedState({ error }: { error: ThreadSyncError }) {
   const messages = useMessages();

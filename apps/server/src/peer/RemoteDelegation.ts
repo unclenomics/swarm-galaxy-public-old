@@ -909,6 +909,7 @@ const make = Effect.gen(function* () {
     taskId: NodeId,
     known: Set<RuntimeRequestId>,
     pending: readonly RuntimeRequestId[],
+    userOnly: readonly RuntimeRequestId[] = [],
   ) {
     const prefix = remoteQuestionPrefix(taskId);
     for (const id of known) {
@@ -943,7 +944,13 @@ const make = Effect.gen(function* () {
         commandId: CommandId.make(`server:${prefix}${id}`),
         threadId: parentThreadId,
         messageId: MessageId.make(`message:${prefix}${id}`),
-        text: remoteQuestionNotice(taskId, remote.environmentId, remote.threadId, id),
+        text: remoteQuestionNotice(
+          taskId,
+          remote.environmentId,
+          remote.threadId,
+          id,
+          userOnly.includes(id),
+        ),
         notification: {
           source: { kind: "delegated_task", taskIds: [taskId] },
           ...(task.runId === null ? {} : { sourceRunId: task.runId }),
@@ -1119,7 +1126,13 @@ const make = Effect.gen(function* () {
     // The next look reads the result and stops it there.
     if ("endedHere" in waited) return false;
     if (waited.pendingQuestionRequestIds !== undefined) {
-      yield* syncQuestions(parentThreadId, taskId, questions, waited.pendingQuestionRequestIds);
+      yield* syncQuestions(
+        parentThreadId,
+        taskId,
+        questions,
+        waited.pendingQuestionRequestIds,
+        waited.userOnlyQuestionRequestIds,
+      );
     }
     if (waited.timedOut || waited.pendingQuestionRequestIds !== undefined) {
       if (pending && waited.status !== "queued") {

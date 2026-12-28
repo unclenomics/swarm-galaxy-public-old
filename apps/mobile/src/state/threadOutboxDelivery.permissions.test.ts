@@ -48,6 +48,8 @@ const state = vi.hoisted(() => ({
   }),
   modelUnavailable: vi.fn(() => false),
   familyMount: vi.fn(() => () => {}),
+  /** The thread's own items, or null while it is not loaded. */
+  turnItems: null as ReadonlyArray<unknown> | null,
   threadShells: null as unknown as Atom.Writable<ReadonlyArray<unknown>>,
   manager: null as unknown as ReturnType<
     typeof import("./thread-outbox-manager").createThreadOutboxManager
@@ -59,6 +61,7 @@ const state = vi.hoisted(() => ({
     runtimeMode: "full-access",
     interactionMode: "default",
     session: null,
+    source: { pendingRuntimeRequest: null },
   },
   config: {
     shellThreadFamilies: false,
@@ -119,7 +122,13 @@ vi.mock("./threads", async () => {
       familyAtom: () => Atom.make(AsyncResult.success({})),
       refresh: vi.fn(),
     },
-    environmentThreadDetails: { stateAtom: () => Atom.make(null) },
+    environmentThreadDetails: {
+      stateAtom: () => Atom.make(null),
+      quietThreadAtom: () =>
+        Atom.make(() =>
+          state.turnItems === null ? null : { projection: { turnItems: state.turnItems } },
+        ),
+    },
   };
 });
 vi.mock("./git", async () => ({
@@ -266,6 +275,7 @@ beforeEach(() => {
   setOperateGrant("secondary", false);
   state.draftText = "Keep this draft separate";
   state.config.shellThreadFamilies = false;
+  state.turnItems = null;
   state.modelUnavailable.mockReset().mockReturnValue(false);
   state.familyMount.mockReset().mockReturnValue(() => {});
   appAtomRegistry.set(state.threadShells, [state.thread]);
@@ -544,6 +554,66 @@ describe("queued task launches", () => {
     expect(state.draftText).toBe("Keep this draft separate\nEdited idea");
     expect(state.start).toHaveBeenCalledOnce();
     expect(remaining()).toEqual([]);
+  });
+});
+
+describe("a private form open when a saved message goes out", () => {
+  const form = { id: "form", type: "secret_request", secretStatus: "pending" };
+  const asks = (id: string) => ({
+    ...state.thread,
+    source: { pendingRuntimeRequest: { id, kind: "user_input", userOnly: true } },
+  });
+
+  it.each([
+    { name: "opened after the press", turnItems: [form], sent: "queue" },
+    {
+      name: "is not the one the user agreed to close",
+      turnItems: [form],
+      closesPrivateForms: ["earlier-form"],
+      sent: "queue",
+    },
+    {
+      name: "is the one the user agreed to close",
+      turnItems: [form],
+      closesPrivateForms: ["form"],
+      sent: "steer",
+    },
+    {
+      name: "is over by then",
+      turnItems: [{ ...form, secretStatus: "saved" }],
+      sent: "steer",
+    },
+    { name: "is in a thread this phone never opened", listed: "form", sent: "queue" },
+    {
+      name: "is really a sign-in link",
+      turnItems: [{ id: "link", type: "link_request" }],
+      listed: "link",
+      sent: "steer",
+    },
+  ])("sends as $sent when the form $name", async (test) => {
+    setOperateGrant("secondary", true);
+    state.turnItems = test.turnItems ?? null;
+    if (test.listed !== undefined) appAtomRegistry.set(state.threadShells, [asks(test.listed)]);
+    await state.manager.enqueue(
+      message({
+        dispatchMode: "steer",
+        ...(test.closesPrivateForms === undefined
+          ? {}
+          : { closesPrivateForms: test.closesPrivateForms }),
+      }),
+    );
+    await runDrain();
+
+    expect(state.start.mock.calls.map(([call]) => call.input.dispatchMode)).toEqual([test.sent]);
+    expect(remaining()).toEqual([]);
+  });
+
+  it("makes a plain message wait its turn too, since the thread may be running by then", async () => {
+    setOperateGrant("secondary", true);
+    state.turnItems = [form];
+    await state.manager.enqueue(message());
+    await runDrain();
+    expect(state.start.mock.calls.map(([call]) => call.input.dispatchMode)).toEqual(["queue"]);
   });
 });
 

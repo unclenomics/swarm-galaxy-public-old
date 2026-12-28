@@ -70,6 +70,7 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { USER_ONLY_QUESTION_NOTE } from "../orchestration-v2/userOnlyQuestion.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -2346,7 +2347,10 @@ const followUpsBehindEachOther = Effect.fnUntraced(function* (
   return { thread, a, b, started, queued, remoteThreadId, send };
 });
 
-it.effect("a linked question wakes its parent once and an answer withdraws the queued wake", () =>
+it.effect.each([
+  { asks: "question", secret: false },
+  { asks: "secret question", secret: true },
+])("a linked $asks wakes its parent once and an answer withdraws the queued wake", ({ secret }) =>
   Effect.scoped(
     Effect.gen(function* () {
       const { a, started, remoteThreadId } = yield* followUpsBehindEachOther(false, true);
@@ -2374,7 +2378,39 @@ it.effect("a linked question wakes its parent once and an answer withdraws the q
         occurredAt: now,
         payload: request,
       } as const;
-      yield* a.sink.write({ events: [event] });
+      yield* a.sink.write({
+        events: [
+          {
+            id: EventId.make("event:question-item"),
+            type: "turn-item.updated",
+            threadId: remoteThreadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("item:question"),
+              threadId: remoteThreadId,
+              runId: run.id,
+              nodeId: request.nodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "waiting",
+              title: null,
+              startedAt: now,
+              completedAt: null,
+              updatedAt: now,
+              type: "user_input_request",
+              requestId: request.id,
+              questions: [
+                { id: "answer", header: "Answer", question: "Which one?", options: [], secret },
+              ],
+            },
+          },
+          event,
+        ],
+      });
       const wakes = a.orchestrator.streamStoredEventsFrom({
         threadId: parentThreadId,
         afterSequence: 0,
@@ -2382,7 +2418,7 @@ it.effect("a linked question wakes its parent once and an answer withdraws the q
       });
       const wake = yield* wakes.pipe(
         Stream.filterMap(({ event }) =>
-          event.type === "message.updated" && event.payload.text.includes(request.id)
+          event.type === "message.updated" && event.payload.id.includes(request.id)
             ? Result.succeed(event.payload)
             : Result.failVoid,
         ),
@@ -2391,6 +2427,9 @@ it.effect("a linked question wakes its parent once and an answer withdraws the q
       );
       expect(wake.text).toContain(box.environmentId);
       expect(wake.text).toContain(remoteThreadId);
+      // A secret is typed on the computer that asked for it, never passed on by an agent.
+      expect(wake.text.includes(USER_ONLY_QUESTION_NOTE)).toBe(secret);
+      expect(wake.text.includes("Otherwise ask the user first")).toBe(!secret);
       expect(wake.notification?.sourceRunId).toBe(parentRunId);
       expect(wake.notification?.source).toMatchObject({
         kind: "delegated_task",
@@ -2421,9 +2460,7 @@ it.effect("a linked question wakes its parent once and an answer withdraws the q
           Stream.runHead,
         );
       const parent = yield* a.orchestrator.getThreadProjection(parentThreadId);
-      expect(parent.messages.filter((message) => message.text.includes(request.id))).toHaveLength(
-        1,
-      );
+      expect(parent.messages.filter((message) => message.id.includes(request.id))).toHaveLength(1);
       expect(parent.subagents.find((task) => task.id === started)?.result).toBeNull();
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),

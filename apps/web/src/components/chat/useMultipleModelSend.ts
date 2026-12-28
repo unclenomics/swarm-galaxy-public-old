@@ -2,6 +2,7 @@ import { useMessages, msg, plural, part } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -19,6 +20,7 @@ import {
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import { releaseDraftAttachments } from "../../lib/attachmentUploadQueue";
 import type { buildMessageContext } from "../../lib/composerContextRecords";
+import { setSendingDraft, showStartedFromPaneDraft } from "../../paneDrafts";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { threadEnvironment } from "../../state/threads";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
@@ -35,6 +37,7 @@ import {
 } from "../ChatView.logic";
 import {
   draftFanoutSelectionsAtom,
+  draftFanoutStartingAtom,
   draftSendState,
   type MultipleModelTarget,
   type prepareTurnAttachments,
@@ -59,7 +62,8 @@ interface MultipleModelSendInput {
 }
 
 /**
- * Starts one background thread per selected model, each in its own worktree. Failed models
+ * Starts one thread per selected model, each in its own worktree: side by side when the draft is
+ * open beside other chats, in the background otherwise. Failed models
  * stay selected and the prompt comes back, either straight into this composer or, when the
  * user has moved on, through a "Restore prompt" toast.
  */
@@ -122,10 +126,12 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
   }) => {
     const { attachments: attachmentsSnapshot } = sendSnapshot;
     const failedSelections: ModelSelection[] = [];
+    const started: ScopedThreadRef[] = [];
+    const startingAtom = draftFanoutStartingAtom(routeThreadKey);
+    if (draftId) setSendingDraft(draftId, true);
     let clearedDraft = false;
     let releasedComposer = false;
     let canRestoreDraft = () => false;
-    let startedCount = 0;
     // Anything thrown here (an attachment the server can no longer take)
     // fails every selection; the draft restore below still runs.
     const sendResult = await settlePromise(async () => {
@@ -164,7 +170,8 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
       );
       const starts = Promise.all(
         targets.map(async (target) => {
-          const started = await startFanoutThread({
+          let startedId: ThreadId | null = null;
+          const hasStarted = await startFanoutThread({
             retryKey: JSON.stringify([
               routeThreadKey,
               target.selection.instanceId,
@@ -176,6 +183,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
             model: target.selection.model,
             uncertainSubmissions: uncertainSubmissionsRef.current,
             start: (targetThreadId) => {
+              startedId = targetThreadId;
               return startThreadTurn({
                 environmentId,
                 input: {
@@ -224,24 +232,34 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                 params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
               }),
           });
-          if (started) startedCount += 1;
-          else failedSelections.push(target.selection);
+          if (hasStarted && startedId !== null) {
+            started.push(scopeThreadRef(environmentId, startedId));
+          } else failedSelections.push(target.selection);
         }),
       );
+      appAtomRegistry.set(startingAtom, targets.length);
       sendInFlightRef.current = false;
       resetLocalDispatch();
       releasedComposer = true;
       await starts;
-      if (startedCount > 0) {
+      // A message typed while the chats started keeps its place too.
+      const keepDraft =
+        failedSelections.length > 0 ||
+        composerDraftHasUserContent(
+          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+        );
+      if (draftId && !keepDraft) setSendingDraft(draftId, false);
+      const opened = draftId !== null && showStartedFromPaneDraft(draftId, started, keepDraft);
+      if (started.length > 0 && !opened) {
         toastManager.add(
           stackedThreadToast({
             type: "success",
             title: m(
               msg`${plural(
-                { count: startedCount },
+                { count: started.length },
                 {
-                  one: part`Started ${{ count: startedCount }} thread in background`,
-                  other: part`Started ${{ count: startedCount }} threads in background`,
+                  one: part`Started ${{ count: started.length }} thread in background`,
+                  other: part`Started ${{ count: started.length }} threads in background`,
                 },
               )}`,
             ),
@@ -252,6 +270,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
         releaseDraftAttachments(attachmentsSnapshot);
       }
     });
+    appAtomRegistry.set(startingAtom, 0);
     if (sendResult._tag === "Failure") {
       const error = squashAtomCommandFailure(sendResult);
       failedSelections.push(...selections);
@@ -317,6 +336,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
         );
       }
     }
+    if (draftId) setSendingDraft(draftId, false);
     if (!releasedComposer) {
       sendInFlightRef.current = false;
       resetLocalDispatch();

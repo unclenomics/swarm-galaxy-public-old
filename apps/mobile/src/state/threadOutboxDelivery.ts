@@ -1,3 +1,4 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
@@ -42,6 +43,7 @@ import { scopedThreadKey } from "../lib/scopedEntities";
 import { buildProjectThreadStartTurnInput } from "../lib/projectThreadStartTurn";
 import { serializeComposerMessageForServer, uploadedComposerContext } from "../lib/composerContext";
 import { prepareTurnAttachments } from "../lib/attachmentUpload";
+import { openPrivateFormIds } from "../features/threads/privateFormGuard";
 import {
   describeUnavailableModelSelection,
   isModelSelectionUnavailable,
@@ -1064,6 +1066,20 @@ export function createThreadOutboxDelivery(): {
       if (!isQueuedMessagePayloadCurrent(persistedMessage, deliveryRevision)) return;
     }
     if (!hasAccess()) return;
+    // A form may have opened since the user pressed send. Reaching the running turn would close it.
+    const openForms =
+      queuedMessage.dispatchMode === "queue"
+        ? []
+        : openPrivateFormIds(
+            scopeThreadRef(queuedMessage.environmentId, queuedMessage.threadId),
+            findThread(
+              appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+              queuedMessage,
+            ),
+          );
+    const dispatchMode = openForms.every((id) => queuedMessage.closesPrivateForms?.includes(id))
+      ? (queuedMessage.dispatchMode ?? "start")
+      : "queue";
     const deliveryResult = yield* deliveryCommand(threadEnvironment.startTurn, {
       environmentId: queuedMessage.environmentId,
       input: {
@@ -1091,7 +1107,7 @@ export function createThreadOutboxDelivery(): {
         runtimeMode: sendSettings.runtimeMode,
         interactionMode: sendSettings.interactionMode,
         createdAt: queuedMessage.createdAt,
-        dispatchMode: queuedMessage.dispatchMode ?? "start",
+        dispatchMode,
         ...(queuedMessage.freshContext ? { freshContext: true } : {}),
         resendAfterSocketLoss: false,
       },

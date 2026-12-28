@@ -1872,11 +1872,23 @@ export const OrchestrationV2UserInputQuestion = Schema.Struct({
   multiSelect: Schema.optional(Schema.Boolean),
   /** The fewest options a non-empty multi-select answer may check. */
   minSelections: Schema.optional(PositiveInt),
+  /** The most options a multi-select answer may check. */
+  maxSelections: Schema.optional(PositiveInt),
   allowCustomAnswer: Schema.optional(Schema.Boolean),
   initialAnswer: Schema.optional(Schema.String),
   required: Schema.optional(Schema.Boolean),
+  /** The agent marked the answer as a secret. Typing is hidden and the thread never records it. */
+  secret: Schema.optional(Schema.Boolean),
+  /** What a typed answer has to be: `number`, `integer`, `email`, `url` or `date`. Others are text. */
+  valueType: Schema.optional(Schema.String),
 });
 export type OrchestrationV2UserInputQuestion = typeof OrchestrationV2UserInputQuestion.Type;
+
+const OrchestrationV2ToolForm = Schema.Struct({
+  /** The tool's name as the user knows it. */
+  server: Schema.String,
+  message: Schema.String,
+});
 
 const OrchestrationV2PlanArtifactBaseFields = {
   id: PlanId,
@@ -2187,6 +2199,13 @@ export const OrchestrationV2SecretRequestField = Schema.Struct({
 });
 export type OrchestrationV2SecretRequestField = typeof OrchestrationV2SecretRequestField.Type;
 
+/** By the server's clock. Absent on requests from servers that close a form without saying when. */
+const OrchestrationV2SecretRequestDeadline = {
+  expiresAt: Schema.optional(IsoDateTime),
+  /** The latest `expiresAt` the user can move the request to. */
+  extendableUntil: Schema.optional(IsoDateTime),
+} as const;
+
 const OrchestrationV2SecretRequestFields = {
   type: Schema.Literal("secret_request"),
   label: TrimmedNonEmptyString,
@@ -2196,6 +2215,7 @@ const OrchestrationV2SecretRequestFields = {
   delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
   fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
   secretStatus: OrchestrationV2SecretRequestStatus,
+  ...OrchestrationV2SecretRequestDeadline,
 } as const;
 
 export const OrchestrationV2LinkRequestStatus = Schema.Literals([
@@ -2358,6 +2378,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       /** The thread whose agent answered, when a person did not. */
       answeredBy: Schema.optional(OrchestrationV2ThreadReference),
       responseMode: Schema.optional(Schema.Literal("message")),
+      /** The questions are one form a connected tool asked for. Clients without it show questions. */
+      toolForm: Schema.optional(OrchestrationV2ToolForm),
     }),
     Schema.Struct({
       ...base,
@@ -2412,6 +2434,11 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       appName: Schema.optional(Schema.String),
       pushHooks: Schema.optional(ProviderApprovalPushHooks),
       options: Schema.optional(Schema.Array(ProviderApprovalOption)),
+      /**
+       * The page a connected tool asked the user to open; accepting means they chose to.
+       * `reason` repeats the address for clients without it.
+       */
+      link: Schema.optional(Schema.Struct({ url: Schema.String })),
     }),
     Schema.Struct({
       ...base,
@@ -4572,6 +4599,9 @@ const OrchestrationV2InternalCommand = Schema.Union([
     delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
     fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
     secretStatus: OrchestrationV2SecretRequestStatus,
+    ...OrchestrationV2SecretRequestDeadline,
+    /** Leaves the request open when the user moved its deadline before this command ran. */
+    onlyIfExpired: Schema.optional(Schema.Literal(true)),
   }),
   /** Internal so no client can mark a report sent without it being stored and sent. */
   Schema.Struct({
@@ -4901,6 +4931,8 @@ export const OrchestrationV2SearchThreadsInput = Schema.Struct({
   environmentLabel: Schema.optionalKey(Schema.String),
   /** Skips message search, for pickers that match titles only. */
   titlesOnly: Schema.optionalKey(Schema.Boolean),
+  /** Searches the messages of archived threads instead. Older servers ignore it. */
+  archived: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2SearchThreadsInput = typeof OrchestrationV2SearchThreadsInput.Type;
 

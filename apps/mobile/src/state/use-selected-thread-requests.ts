@@ -12,6 +12,7 @@ import {
   moveQuestionAttachmentsToThread,
   resolveQuestionImagePreparations,
 } from "./question-attachment-preparation";
+import { tryOpenExternalUrl } from "../lib/openExternalUrl";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import {
   clearComposerDraft,
@@ -44,6 +45,12 @@ import {
   unsentCustomAnswers,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
+import { secretRequestFailureMessage } from "@t3tools/client-runtime/secret-request";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { secretRequestPageUrl } from "@t3tools/contracts/secretRequest";
 import * as Atom from "effect/reactivity/Atom";
 
 import { environmentThreadDetails, threadEnvironment } from "./threads";
@@ -55,6 +62,7 @@ import {
 } from "@t3tools/client-runtime/state/pending-user-input";
 import { appAtomRegistry } from "./atom-registry";
 import { useSelectedThreadPendingRequests } from "./use-thread-detail";
+import { serverEnvironment } from "./server";
 import { useThreadSelection } from "./use-thread-selection";
 import { useAtomCommand } from "./use-atom-command";
 import { readEnvironmentScope } from "./session";
@@ -226,6 +234,12 @@ export function useSelectedThreadRequests() {
     threadEnvironment.dismissUserInput,
     "thread user input dismissal",
   );
+  const answerSecretRequest = useAtomCommand(serverEnvironment.answerSecretRequest, {
+    label: "private question answer",
+    // The failure cause holds the typed secret; keep it out of the console.
+    reportFailure: false,
+    reportDefect: false,
+  });
   const { selectedThread: selectedThreadShell } = useThreadSelection();
   const pendingRequests = useSelectedThreadPendingRequests();
   const userInputDraftsByRequestKey = useAtomValue(userInputDraftsByRequestKeyAtom);
@@ -385,10 +399,8 @@ export function useSelectedThreadRequests() {
     ) {
       return;
     }
-    if (
-      activePendingApprovals.find((approval) => approval.requestId === requestId)
-        ?.responseCapability !== "live"
-    ) {
+    const approval = activePendingApprovals.find((entry) => entry.requestId === requestId);
+    if (approval?.responseCapability !== "live") {
       return;
     }
 
@@ -403,6 +415,10 @@ export function useSelectedThreadRequests() {
       },
     });
     setRespondingApprovalId((current) => (current === requestId ? null : current));
+    const page = approval.link === undefined ? null : secretRequestPageUrl(approval.link.url);
+    if (result._tag === "Success" && decision === "accept" && page !== null) {
+      void tryOpenExternalUrl(page.href, "external-link");
+    }
     return result;
   };
 
@@ -466,18 +482,39 @@ export function useSelectedThreadRequests() {
     const pick = appAtomRegistry.get(composerDraftsAtom)[threadKey]?.modelSelection;
     userInputResponsesInFlight.current.add(responseKey);
     setRespondingUserInputId(activePendingUserInput.requestId);
-    const result = await respondToUserInput({
-      environmentId: selectedThreadShell.environmentId,
-      input: {
-        threadId: selectedThreadShell.id,
-        requestId: activePendingUserInput.requestId,
-        answers: activePendingUserInputAnswers,
-        ...questionAnswerModel(activePendingUserInput, selectedThreadShell.modelSelection, pick),
-        ...(attachmentsByQuestionId.size > 0
-          ? { attachmentsByQuestionId: Object.fromEntries(attachmentsByQuestionId) }
-          : {}),
-      },
-    });
+    const { form } = activePendingUserInput;
+    const result =
+      form?.secret === true
+        ? await answerSecretRequest({
+            environmentId: selectedThreadShell.environmentId,
+            input: {
+              threadId: selectedThreadShell.id,
+              turnItemId: form.turnItemId,
+              answer: { type: "question", answers: activePendingUserInputAnswers },
+            },
+          })
+        : await respondToUserInput({
+            environmentId: selectedThreadShell.environmentId,
+            input: {
+              threadId: selectedThreadShell.id,
+              requestId: activePendingUserInput.requestId,
+              answers: activePendingUserInputAnswers,
+              ...questionAnswerModel(
+                activePendingUserInput,
+                selectedThreadShell.modelSelection,
+                pick,
+              ),
+              ...(attachmentsByQuestionId.size > 0
+                ? { attachmentsByQuestionId: Object.fromEntries(attachmentsByQuestionId) }
+                : {}),
+            },
+          });
+    if (form?.secret === true && result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      Dialog.alert(
+        m(msg("Could not send the answer")),
+        secretRequestFailureMessage(squashAtomCommandFailure(result), m),
+      );
+    }
     userInputResponsesInFlight.current.delete(responseKey);
     setRespondingUserInputId((current) =>
       current === activePendingUserInput.requestId ? null : current,
@@ -502,13 +539,17 @@ export function useSelectedThreadRequests() {
     }
 
     setRespondingUserInputId(activePendingUserInput.requestId);
-    const result = await dismissUserInput({
-      environmentId: selectedThreadShell.environmentId,
-      input: {
-        threadId: selectedThreadShell.id,
-        requestId: activePendingUserInput.requestId,
-      },
-    });
+    const input = {
+      threadId: selectedThreadShell.id,
+      requestId: activePendingUserInput.requestId,
+    };
+    // A form waits for a yes or a no, so turning it down is an answer.
+    const result = activePendingUserInput.dismissible
+      ? await dismissUserInput({ environmentId: selectedThreadShell.environmentId, input })
+      : await respondToApproval({
+          environmentId: selectedThreadShell.environmentId,
+          input: { ...input, decision: "decline" },
+        });
     setRespondingUserInputId((current) =>
       current === activePendingUserInput.requestId ? null : current,
     );

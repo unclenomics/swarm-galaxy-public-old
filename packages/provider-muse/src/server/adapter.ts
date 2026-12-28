@@ -1252,6 +1252,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                     description: option.description || option.label,
                   })),
                   multiSelect: question.selection.mode === "multiple",
+                  ...(question.selection.mode === "multiple" &&
+                  question.selection.maxSelections !== undefined &&
+                  question.selection.maxSelections > 0
+                    ? { maxSelections: question.selection.maxSelections }
+                    : {}),
                   allowCustomAnswer: true,
                   required: true,
                 })),

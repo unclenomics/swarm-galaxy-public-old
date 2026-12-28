@@ -164,6 +164,7 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
+import { isUserOnlyQuestion } from "../orchestration-v2/userOnlyQuestion.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -3275,14 +3276,29 @@ const make = Effect.gen(function* () {
       const turnItemId = TurnItemId.make(
         `turn-item:secret-request:${stablePart(threadId)}:${stablePart(key)}`,
       );
-      const record = (secretStatus: "pending" | "cancelled") =>
+      const askedAt = yield* Clock.currentTimeMillis;
+      const toIso = (epochMillis: number) => DateTime.formatIso(DateTime.makeUnsafe(epochMillis));
+      const firstDeadline =
+        askedAt +
+        Math.min(
+          input.timeoutMs ?? DEFAULT_SECRET_REQUEST_TIMEOUT_MS,
+          MAX_SECRET_REQUEST_TIMEOUT_MS,
+        );
+      const record = (
+        secretStatus: "pending" | "cancelled",
+        /** The deadline that passed. The card stays open if the user moved it meanwhile. */
+        expiredAt?: number,
+      ) =>
         threadManagement
           .dispatch({
             type: "secret_request.record",
             commandId: stableCommandId({
               scope,
               requestKey: key,
-              operation: `secret-${secretStatus}`,
+              operation:
+                expiredAt === undefined
+                  ? `secret-${secretStatus}`
+                  : `secret-${secretStatus}:${expiredAt}`,
             }),
             threadId: threadId,
             runId,
@@ -3294,6 +3310,14 @@ const make = Effect.gen(function* () {
             ...(input.placeholder === undefined ? {} : { placeholder: input.placeholder }),
             ...(delivery === "file" ? { delivery: "file" as const } : {}),
             ...(input.fields === undefined ? {} : { fields: input.fields }),
+            ...(secretStatus === "pending"
+              ? {
+                  expiresAt: toIso(firstDeadline),
+                  // The agent's tool call itself ends soon after this.
+                  extendableUntil: toIso(askedAt + MAX_SECRET_REQUEST_TIMEOUT_MS),
+                }
+              : {}),
+            ...(expiredAt === undefined ? {} : { onlyIfExpired: true as const }),
             secretStatus,
           })
           .pipe(
@@ -3317,6 +3341,7 @@ const make = Effect.gen(function* () {
         record("pending"),
         () =>
           Effect.gen(function* () {
+            let expiredAt: number | undefined;
             while (true) {
               const projection = yield* threadManagement
                 .getThreadRecords(threadId, ["runs", "turnItems"], {
@@ -3334,10 +3359,13 @@ const make = Effect.gen(function* () {
                 );
               const item = projection.turnItems.find((candidate) => candidate.id === turnItemId);
               const current = projection.runs.find((candidate) => candidate.id === runId);
+              if (expiredAt !== undefined && item === undefined)
+                return { kind: "timed_out" as const };
               if (item?.type === "secret_request" && item.secretStatus !== "pending") {
                 if (item.secretStatus !== "cancelled") {
                   return { kind: "answered" as const, status: item.secretStatus };
                 }
+                if (expiredAt !== undefined) return { kind: "timed_out" as const };
                 return current !== undefined &&
                   !ThreadManagementService.isTerminalRunStatus(current.status) &&
                   current.rootNodeId === nodeId
@@ -3358,46 +3386,40 @@ const make = Effect.gen(function* () {
                 yield* record("cancelled");
                 return { kind: "cancelled" as const };
               }
-              yield* Effect.sleep(Duration.millis(SECRET_REQUEST_POLL_INTERVAL_MS));
+              // The user can move the deadline, so it is read from the card each time.
+              const deadline =
+                item?.type === "secret_request" && item.expiresAt !== undefined
+                  ? Date.parse(item.expiresAt)
+                  : firstDeadline;
+              // Closed at this deadline already; only a moved one is worth waiting for.
+              if (deadline === expiredAt) return { kind: "timed_out" as const };
+              const remaining = deadline - (yield* Clock.currentTimeMillis);
+              expiredAt = undefined;
+              if (remaining <= 0) {
+                yield* record("cancelled", deadline);
+                expiredAt = deadline;
+                continue;
+              }
+              yield* Effect.sleep(
+                Duration.millis(Math.min(remaining, SECRET_REQUEST_POLL_INTERVAL_MS)),
+              );
             }
-          }).pipe(
-            Effect.timeoutOption(
-              Duration.millis(
-                Math.min(
-                  input.timeoutMs ?? DEFAULT_SECRET_REQUEST_TIMEOUT_MS,
-                  MAX_SECRET_REQUEST_TIMEOUT_MS,
-                ),
-              ),
-            ),
-          ),
-        (_, exit) => (Exit.isSuccess(exit) && Option.isSome(exit.value) ? Effect.void : closeCard),
+          }),
+        (_, exit) => (Exit.isSuccess(exit) ? Effect.void : closeCard),
       );
-      if (Option.isSome(answered) && answered.value.kind === "cancelled_in_run") {
+      if (answered.kind === "cancelled_in_run") {
         // Let fast steers reach the provider before returning cancelled; bounded so adapters
         // whose steer waits on tool return (ACP, Cursor) never stall.
         yield* threadManagement
           .awaitActiveSteerDelivery(threadId)
           .pipe(Effect.timeoutOption(Duration.millis(SECRET_REQUEST_STEER_DELIVERY_WAIT_MS)));
       }
-      const status = Option.isSome(answered)
-        ? answered.value.kind === "answered"
-          ? answered.value.status
-          : ("cancelled" as const)
-        : yield* threadManagement
-            .getThreadRecords(threadId, ["turnItems"], {
-              turnItemTypes: ["secret_request"],
-              messageRoles: [],
-            })
-            .pipe(
-              Effect.map((records) => {
-                const item = records.turnItems.find((candidate) => candidate.id === turnItemId);
-                return item?.type === "secret_request" &&
-                  (item.secretStatus === "saved" || item.secretStatus === "declined")
-                  ? item.secretStatus
-                  : ("timed_out" as const);
-              }),
-              Effect.orElseSucceed(() => "timed_out" as const),
-            );
+      const status =
+        answered.kind === "answered"
+          ? answered.status
+          : answered.kind === "timed_out"
+            ? ("timed_out" as const)
+            : ("cancelled" as const);
       yield* Effect.annotateCurrentSpan({ "secret_request.status": status });
       yield* Metrics.increment(Metrics.secretRequestsTotal, { status });
       if (status !== "saved") return { status, note: SECRET_REQUEST_UNSAVED_NOTE[status] };
@@ -4821,6 +4843,17 @@ const make = Effect.gen(function* () {
             .recoveredQuestionPending(input.threadId, taskResultRun, childRequests)
             .pipe(Effect.mapError(threadManagementFailure)));
       }
+      const questionIds = result.pendingQuestionRequestIds ?? [];
+      const userOnlyQuestionRequestIds =
+        questionIds.length === 0
+          ? []
+          : (yield* threadManagement
+              .getThreadRecords(input.threadId, ["turnItems"], { turnItemRequestIds: questionIds })
+              .pipe(Effect.mapError(threadManagementFailure))).turnItems.flatMap((item) =>
+              item.type === "user_input_request" && isUserOnlyQuestion(item)
+                ? [item.requestId]
+                : [],
+            );
       return {
         threadId: input.threadId,
         runId: result.run?.id ?? null,
@@ -4828,6 +4861,7 @@ const make = Effect.gen(function* () {
         ...(result.pendingQuestionRequestIds === undefined
           ? {}
           : { pendingQuestionRequestIds: result.pendingQuestionRequestIds }),
+        ...(userOnlyQuestionRequestIds.length === 0 ? {} : { userOnlyQuestionRequestIds }),
         timedOut: result.timedOut,
         ...(wakesCaller ? { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : {}),
         ...(result.resultRun === undefined

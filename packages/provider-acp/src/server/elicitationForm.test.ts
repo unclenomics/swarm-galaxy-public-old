@@ -1,8 +1,99 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import { parseElicitationForm, withOptionalChoices } from "./elicitationForm.ts";
+import { asksForSecret, parseElicitationForm, withOptionalChoices } from "./elicitationForm.ts";
 
 describe("parseElicitationForm", () => {
+  it("describes a tool form's fields for a card that shows them together", () => {
+    const form = parseElicitationForm(
+      {
+        type: "object",
+        properties: {
+          name: { type: "string", title: "Project name", default: "practice" },
+          site: { type: "string", format: "uri" },
+          count: { type: "integer", title: "Count", default: 3 },
+          pin: { type: "string", title: "PIN", format: "password", default: "never sent" },
+          tier: { type: "string", enum: ["f", "p"], enumNames: ["Free", "Paid"], default: "f" },
+        },
+        required: ["name", "pin"],
+      },
+      "Tell me about the project",
+      { toolForm: true },
+    );
+    assert(form !== undefined);
+    const [name, site, count, pin, tier] = form.questions;
+    assert.strictEqual(name?.initialAnswer, "practice");
+    assert.deepInclude(site, { header: "site", valueType: "url", required: false });
+    assert.deepInclude(count, { valueType: "integer", initialAnswer: "3" });
+    // A default would put the secret in the chat's history.
+    assert.isTrue(pin?.secret);
+    assert.isUndefined(pin?.initialAnswer);
+    assert.deepStrictEqual(
+      tier?.options.map(({ label, value }) => [label, value]),
+      [
+        ["Free", "f"],
+        ["Paid", "p"],
+      ],
+    );
+    assert.deepStrictEqual(
+      form.content({ name: "practice", site: "", count: "4", pin: "typed", tier: "p" }),
+      { name: "practice", count: 4, pin: "typed", tier: "p" },
+    );
+    assert.isUndefined(form.content({ name: "practice" }));
+  });
+
+  it("marks every password field as secret, whoever asks and whatever its type", () => {
+    const schema = {
+      type: "object" as const,
+      properties: {
+        token: { type: "string", format: "password", default: "never sent" },
+        pin: { type: "integer", writeOnly: true, default: 4 },
+        plan: { type: "string", enum: ["free", "paid"] },
+        plan_other: { type: "string", format: "password" },
+        note: { type: "string" },
+      },
+    };
+    assert.isTrue(asksForSecret(schema));
+    assert.isFalse(asksForSecret({ type: "object", properties: { note: { type: "string" } } }));
+    for (const options of [undefined, { allowOther: true }, { toolForm: true }]) {
+      const form = parseElicitationForm(schema, "Sign in", options);
+      assert(form !== undefined);
+      assert.deepStrictEqual(
+        form.questions.map((question) => [question.id, question.secret === true]),
+        [
+          ["token", true],
+          ["pin", true],
+          ["plan", false],
+          // Folded into the choice, a typed secret would show and stay in the chat.
+          ["plan_other", true],
+          ["note", false],
+        ],
+      );
+      // A default would put the secret in the chat's history.
+      assert.isTrue(form.questions.every((question) => question.initialAnswer === undefined));
+      assert.strictEqual(form.questions[1]?.valueType, "integer");
+      assert.deepInclude(form.content({ token: "typed", pin: "42" }), { token: "typed", pin: 42 });
+    }
+  });
+
+  it("sends how many options a choice takes", () => {
+    const items = { type: "string", enum: ["web", "mobile", "desktop"] };
+    const form = parseElicitationForm(
+      {
+        type: "object",
+        properties: {
+          two: { type: "array", maxItems: 2, items },
+          any: { type: "array", items },
+        },
+      },
+      "Pick",
+    );
+    assert(form !== undefined);
+    assert.deepStrictEqual(
+      form.questions.map((question) => question.maxSelections),
+      [2, undefined],
+    );
+  });
+
   it("asks each question once when a choice has a free-text companion field", () => {
     // OMP's ask dialog follows each choice `q<n>` with a free-text `q<n>__other` field.
     const ask = (question: string, header: string) => ({

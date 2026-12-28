@@ -37,12 +37,14 @@ import {
   displacedCustomAnswer,
   pruneResolvedUserInputDrafts,
   seedUserInputDraftAnswers,
+  splitRequestCards,
   unsentCustomAnswers,
   userInputDraftKey,
   type ApprovalResponder,
   type ThreadRequestsResolved,
   type ThreadPendingApproval,
 } from "./threadRequests.ts";
+import { setPendingUserInputCustomAnswer } from "./pendingUserInput.ts";
 
 const requestId = RuntimeRequestId.make("async-question");
 const nodeId = NodeId.make("async-question-node");
@@ -314,6 +316,52 @@ const projection: OrchestrationV2ThreadProjection = {
     },
   ],
 };
+
+describe("requests with a card of their own", () => {
+  const question = projection.turnItems[0] as Extract<
+    OrchestrationV2ThreadProjection["turnItems"][number],
+    { readonly type: "user_input_request" }
+  >;
+
+  it("keeps a tool's form and a secret question out of the message box", () => {
+    const plain = splitRequestCards(derivePendingThreadRequests(projection));
+    expect(plain.composer.userInputs).toHaveLength(1);
+    expect(plain.forms).toEqual([]);
+
+    const toolForm = { server: "Practice", message: "A few details" };
+    const form = splitRequestCards(
+      derivePendingThreadRequests({ ...projection, turnItems: [{ ...question, toolForm }] }),
+    );
+    expect(form.composer.userInputs).toEqual([]);
+    expect(form.forms[0]?.form).toEqual({
+      turnItemId: question.id,
+      tool: toolForm,
+      secret: false,
+    });
+
+    const secret = splitRequestCards(
+      derivePendingThreadRequests({
+        ...projection,
+        turnItems: [
+          { ...question, questions: [{ ...question.questions[0]!, options: [], secret: true }] },
+        ],
+      }),
+    );
+    expect(secret.composer.userInputs).toEqual([]);
+    expect(secret.forms[0]?.form).toEqual({ turnItemId: question.id, secret: true });
+  });
+
+  it("never moves a typed secret into the thread's draft", () => {
+    const draft = setPendingUserInputCustomAnswer(
+      { id: "key", options: [], secret: true },
+      undefined,
+      "practice-only",
+    );
+    const key = userInputDraftKey("env", "thread", "closed");
+    expect(unsentCustomAnswers({ [key]: { key: draft } }, "env", "thread", ["closed"])).toEqual([]);
+    expect(displacedCustomAnswer(draft, {})).toBe("");
+  });
+});
 
 describe("pending v2 questions", () => {
   it("keeps message responses available after the originating runtime exits", () => {

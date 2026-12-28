@@ -4658,6 +4658,7 @@ describe("AcpAdapter", () => {
           opts: {
             readonly runtimeMode?: RuntimeMode;
             readonly meta?: EffectAcpSchema.CreateElicitationRequest["_meta"];
+            readonly flavor?: NonNullable<Parameters<typeof openAcpHarness>[0]>["flavor"];
             readonly answer?: (
               q: ReadonlyArray<OrchestrationV2UserInputQuestion>,
             ) => ProviderUserInputAnswers | undefined;
@@ -4666,6 +4667,7 @@ describe("AcpAdapter", () => {
           let response: EffectAcpSchema.CreateElicitationResponse | undefined;
           const acp = yield* openAcpHarness({
             runtimeMode: opts.runtimeMode ?? "approval-required",
+            ...(opts.flavor ? { flavor: opts.flavor } : {}),
             runtime: {
               onPrompt: Effect.fn("form.onPrompt")(function* (_p, _o, ctrl) {
                 response = yield* ctrl.requestElicitation({
@@ -4746,6 +4748,36 @@ describe("AcpAdapter", () => {
         );
         assert.isEmpty(auto.requests);
         assert.equal(auto.response?.action, "accept");
+
+        // An agent's own mapping knows nothing of secrets, so a password form never reaches it.
+        const mapped: Array<string> = [];
+        const passwordForm: FormSchema = {
+          type: "object",
+          properties: { token: { type: "string", format: "password", default: "never sent" } },
+          required: ["token"],
+        };
+        const asked: Array<OrchestrationV2UserInputQuestion> = [];
+        const secret = yield* runForm(passwordForm, {
+          flavor: {
+            extractElicitationForm: (request) => {
+              mapped.push(request.message);
+              return undefined;
+            },
+          },
+          answer: (questions) => {
+            asked.push(...questions);
+            return { token: "made-up-value" };
+          },
+        });
+        assert.isEmpty(mapped);
+        assert.deepStrictEqual(
+          asked.map((question) => [question.id, question.secret, question.initialAnswer]),
+          [["token", true, undefined]],
+        );
+        assert.deepStrictEqual(secret.response, {
+          action: "accept",
+          content: { token: "made-up-value" },
+        });
       }).pipe(Effect.provide(layerTest)),
   );
 

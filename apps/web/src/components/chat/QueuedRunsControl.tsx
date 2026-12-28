@@ -45,6 +45,7 @@ import { useQuietThreadProjection } from "../../state/entities";
 import { useThreadTitle } from "../../state/threadTitles";
 import { messageSenderReference, threadReferenceRef } from "@t3tools/client-runtime/thread-origin";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { mayClosePrivateForm } from "./privateFormGuard";
 import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from "../../types";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
@@ -201,6 +202,13 @@ export function QueuedRunsControl({
     );
     if (!canSendRun(startsOwnTurn) || steerInFlightRef.current) return;
     steerInFlightRef.current = true;
+    if (
+      workflow?.canSendNow !== true &&
+      !(await mayClosePrivateForm(scopeThreadRef(props.environmentId, props.threadId), messages))
+    ) {
+      steerInFlightRef.current = false;
+      return;
+    }
     setBusyRunId(queuedRunId);
     const result = workflow?.canSendNow
       ? await resume({

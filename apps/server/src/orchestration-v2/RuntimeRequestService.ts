@@ -3,12 +3,15 @@ import {
   ProviderApprovalDecision,
   ProviderUserInputAnswers,
 } from "@t3tools/contracts/providerPolicy";
+import { isStoredSecretAnswer } from "@t3tools/contracts/secretRequest";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as QuestionSecrets from "../secrets/QuestionSecrets.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
@@ -54,6 +57,8 @@ export interface RuntimeRequestServiceV2Shape {
     readonly decision?: ProviderApprovalDecision;
     readonly feedback?: string;
     readonly answers?: ProviderUserInputAnswers;
+    /** Whether a failure is tried again. If not, stored secret answers are deleted with it. */
+    readonly willRetry: boolean;
   }) => Effect.Effect<void, RuntimeRequestResponseExecutionError>;
 }
 
@@ -71,6 +76,27 @@ export const layer: Layer.Layer<
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    // Without it a marker reaches the adapter as it is, never a value.
+    const questionSecrets = yield* Effect.serviceOption(QuestionSecrets.QuestionSecrets);
+
+    const discardStoredAnswers = (input: Parameters<RuntimeRequestServiceV2Shape["respond"]>[0]) =>
+      Option.match(questionSecrets, {
+        onNone: () => Effect.void,
+        onSome: (secrets) =>
+          Effect.forEach(
+            Object.entries(input.answers ?? {}),
+            ([questionId, answer]) =>
+              isStoredSecretAnswer(answer)
+                ? secrets.discard({
+                    threadId: input.threadId,
+                    requestId: input.requestId,
+                    questionId,
+                    attempt: answer.attempt,
+                  })
+                : Effect.void,
+            { discard: true },
+          ),
+      });
 
     return RuntimeRequestServiceV2.of({
       respond: Effect.fn("RuntimeRequestService.respond")(
@@ -113,15 +139,33 @@ export const layer: Layer.Layer<
               requestId: input.requestId,
             });
           }
+          // Read last: a stored answer can be used once.
+          const answers =
+            input.answers === undefined ||
+            Option.isNone(questionSecrets) ||
+            !Object.values(input.answers).some(isStoredSecretAnswer)
+              ? input.answers
+              : yield* questionSecrets.value.deliver({
+                  threadId: input.threadId,
+                  projectId: (yield* projections.getThread(input.threadId)).projectId,
+                  requestId: input.requestId,
+                  answers: input.answers,
+                });
           yield* session.value.respondToRuntimeRequest({
             requestId: input.requestId,
             ...(input.decision === undefined ? {} : { decision: input.decision }),
             ...(input.feedback === undefined ? {} : { feedback: input.feedback }),
-            ...(input.answers === undefined ? {} : { answers: input.answers }),
+            ...(answers === undefined ? {} : { answers }),
           });
         },
         (effect, input) =>
           effect.pipe(
+            // An interrupted delivery is never tried again.
+            Effect.onError((cause) =>
+              input.willRetry && !Cause.hasInterruptsOnly(cause)
+                ? Effect.void
+                : discardStoredAnswers(input),
+            ),
             Effect.mapError((cause) =>
               isRuntimeRequestResponseExecutionError(cause)
                 ? cause

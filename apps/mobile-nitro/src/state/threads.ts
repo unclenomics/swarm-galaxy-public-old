@@ -268,7 +268,7 @@ export function projectAtomOrNone(
     : environmentProjects.projectAtom({ environmentId, projectId });
 }
 
-type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+export type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
 /** The composer's pending picks for a thread, as apps/mobile keeps them in its draft settings. */
 export type ComposerSettings = {
@@ -362,6 +362,25 @@ const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
   "waiting",
 ]);
 
+/** How a message sent now reaches the thread: the picked mode while a turn runs, else the setting. */
+export function messageDispatchMode(
+  input: ThreadRef & {
+    readonly followUp?: ActiveTurnComposerAction | undefined;
+    readonly canSteer?: boolean | undefined;
+  },
+) {
+  const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
+  const running =
+    thread?.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status)) ?? false;
+  if (running && input.followUp !== undefined) return input.followUp;
+  return resolveComposerDispatchMode({
+    running,
+    alternateModifier: false,
+    activeTurnDefault: readPreferences().followUpBehavior,
+    ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
+  });
+}
+
 /**
  * Sends `text` into an existing thread with the composer's picks, else the thread's own; a busy
  * thread gets the follow-up setting (queue or steer).
@@ -392,18 +411,8 @@ export function sendMessage(
   const pick = input.modelSelection ?? settings.modelSelection;
   const modelSelection =
     pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection) ? pick : undefined;
-  const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
   // Queued, since steering a running turn with a compaction is rejected.
-  const dispatchMode = input.compactFirst
-    ? ("queue" as const)
-    : running && input.followUp !== undefined
-      ? input.followUp
-      : resolveComposerDispatchMode({
-          running,
-          alternateModifier: false,
-          activeTurnDefault: readPreferences().followUpBehavior,
-          ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
-        });
+  const dispatchMode = input.compactFirst ? ("queue" as const) : messageDispatchMode(input);
   const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
   const interactionMode = thread.projection.thread.interactionMode;
   const compaction = input.compactFirst

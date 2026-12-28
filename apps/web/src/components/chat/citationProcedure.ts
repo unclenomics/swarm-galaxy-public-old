@@ -24,7 +24,8 @@ export type CitationPhase =
   | { readonly _tag: "failed" };
 
 export interface CitedThreadSnapshot {
-  readonly message: "assistant" | "other" | null;
+  /** Whether the cited message is in the loaded history. */
+  readonly found: boolean;
   readonly hasMoreHistory: boolean;
   /** Loaded deferred turn folds; a page that opens one made progress toward the response. */
   readonly deferredTurnFolds: number;
@@ -75,14 +76,7 @@ export async function loadCitedHistory(input: {
     const thread = await input.readThread();
     if (thread === null || input.signal.aborted) return { _tag: "aborted" };
     if (thread.loadFailed) return COULD_NOT_LOAD;
-    if (thread.message === "assistant") return { _tag: "found" };
-    if (thread.message === "other") {
-      return {
-        _tag: "failed",
-        title: msg("The citation does not refer to an assistant response"),
-        description: msg("The selected text is still saved in your citation."),
-      };
-    }
+    if (thread.found) return { _tag: "found" };
     if (!thread.hasMoreHistory) return UNAVAILABLE;
     // A jump opens a couple of folds at a time, so newer folds would use up the budget. Steps
     // that open folds only shrink the count and end on their own; only the rest count.
@@ -116,7 +110,6 @@ export function resolveCitationPhase(input: {
   );
   // The history store can hold the message a render before the entries do.
   if (!source) return { _tag: "loading" };
-  if (source.kind === "message" && source.message.role !== "assistant") return { _tag: "failed" };
   const row = input.rows.find(
     (candidate) =>
       (candidate.kind === "message" && candidate.message.id === input.messageId) ||
@@ -148,10 +141,10 @@ export function citedThreadSnapshot(input: {
   if (input.history.loading) return null;
   if (input.thread === null) {
     if (input.status === "deleted")
-      return { message: null, hasMoreHistory: false, deferredTurnFolds: 0 };
+      return { found: false, hasMoreHistory: false, deferredTurnFolds: 0 };
     return input.error === null
       ? null
-      : { message: null, hasMoreHistory: false, deferredTurnFolds: 0, loadFailed: true };
+      : { found: false, hasMoreHistory: false, deferredTurnFolds: 0, loadFailed: true };
   }
   // Older pages merge into the visible turn items, not the message list.
   const item = input.thread.projection.visibleTurnItems.find(
@@ -169,7 +162,7 @@ export function citedThreadSnapshot(input: {
     (row) => row.item.deferredWork?.deferredTurn === true,
   ).length;
   return {
-    message: item === undefined ? null : item.type === "user_message" ? "other" : "assistant",
+    found: item !== undefined,
     // A message the thread lacks can also sit in a gap a jump left or inside a deferred turn fold.
     hasMoreHistory:
       input.history.hasMoreHistory ||
