@@ -1,5 +1,6 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 import { isInPrivateForm } from "../../lib/privateTyping";
 import { restoreFocusOnThreadEnter } from "../../lib/terminalFocus";
@@ -13,8 +14,12 @@ export function useFocusComposerOnThreadOpen(
   terminalOpen: boolean,
   focusComposer: () => void,
 ) {
+  const shownThreadKey = useRef<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores DOM focus on thread entry and after the drawer opens or closes
   useEffect(() => {
+    const threadKey = threadRef && scopedThreadKey(threadRef);
+    const sameThread = threadKey === shownThreadKey.current;
+    shownThreadKey.current = threadKey;
     if (!threadRef || !enabled || !root) return;
     return restoreFocusOnThreadEnter(threadRef, {
       root,
@@ -23,11 +28,14 @@ export function useFocusComposerOnThreadOpen(
         const active = root.ownerDocument.activeElement;
         if (active?.matches("[data-sidebar-row] input, [data-draft-project-trigger]")) return;
         // Of chats side by side, one is entered by going to a field in it. What is typed next, a
-        // password among it, belongs there.
+        // password among it, belongs there. A field that outlives a switch of chats is no such field.
         if (
           active &&
           root.contains(active) &&
-          (isInPrivateForm(active) || active.matches("input, textarea:not(.xterm-helper-textarea)"))
+          (isInPrivateForm(active) ||
+            (sameThread &&
+              active.matches("input, textarea:not(.xterm-helper-textarea)") &&
+              !active.closest("[inert]")))
         ) {
           return;
         }
