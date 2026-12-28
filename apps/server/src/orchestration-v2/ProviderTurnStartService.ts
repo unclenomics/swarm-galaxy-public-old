@@ -37,6 +37,8 @@ import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import * as Cause from "effect/Cause";
+import * as Exit from "effect/Exit";
+import { openRequestEvidence } from "./ProviderRequestEvidence.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -3568,6 +3570,15 @@ export const layer: Layer.Layer<
           const retryHandoffIds = new Set(retryHandoff.handoffs.map((handoff) => handoff.id));
           // Delivery is what first stores a retry handoff; every other one is already stored.
           const unstoredHandoffIds = new Set(retryHandoffIds);
+          const evidence = yield* openRequestEvidence({
+            thread: projection.thread,
+            runId: run.id,
+            attemptId: attempt.id,
+            turnOrdinal: turnInput.providerTurnOrdinal,
+            driver: session.driver,
+            mode: compact ? "compact" : turnInput.resume ? "resume" : "prompt",
+          });
+          yield* evidence?.persist("pending") ?? Effect.void;
           const delivery = yield* deliverContextHandoffs({
             handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
             deferInline: compact || slashCommand,
@@ -3582,14 +3593,20 @@ export const layer: Layer.Layer<
                     session.injectHistory!({
                       providerThread: targetThread,
                       ...history,
+                      ...(evidence === undefined ? {} : { requestEvidence: evidence }),
                     }),
                 }),
             persist: (handoff) =>
               persistHandoff(handoff, unstoredHandoffIds.has(handoff.id)).pipe(
                 Effect.tap(() => Effect.sync(() => unstoredHandoffIds.delete(handoff.id))),
               ),
-          });
-          if (!(yield* isCurrentAttemptInStatus("running"))) return;
+          }).pipe(
+            Effect.onError((cause) => evidence?.complete(Exit.failCause(cause)) ?? Effect.void),
+          );
+          if (!(yield* isCurrentAttemptInStatus("running"))) {
+            yield* evidence?.persist("interrupted") ?? Effect.void;
+            return;
+          }
           const start = compact ? session.compactThread! : session.startTurn;
           const activeSideChatHandoff = sideChatHandoffForThread(targetThread);
           const pendingSideChatHandoff =
@@ -3623,7 +3640,10 @@ export const layer: Layer.Layer<
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
-          const startInput = noteContinuation ? promptedInput : turnInput;
+          const startInput = {
+            ...(noteContinuation ? promptedInput : turnInput),
+            ...(evidence === undefined ? {} : { requestEvidence: evidence }),
+          };
           const { resume: _resume, ...contextInput } = startInput;
           const { message: resumeMessage, resume: _resumeIntent, ...resumeInput } = startInput;
           const missedAttachments =
@@ -3715,6 +3735,7 @@ export const layer: Layer.Layer<
                   ...(bareCommand === undefined ? {} : { bareCommand }),
                 });
           yield* operation.pipe(
+            Effect.onExit((exit) => evidence?.complete(exit) ?? Effect.void),
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
             Effect.tapError((error) =>
               refusedBeforePrompt(error) || nativeSessionLoadFailed(error)
