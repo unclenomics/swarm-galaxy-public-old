@@ -273,7 +273,7 @@ import { NewChatModelSlotContext } from "./galaxy/GalaxyNewChatRow";
 import { NewChatStart } from "./galaxy/GalaxyNewChatStart";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import { isEditableFocused } from "../lib/editableFocus";
-import { privateTypingWasCutOff } from "../lib/privateTyping";
+import { isInPrivateForm, privateTypingWasCutOff } from "../lib/privateTyping";
 import { backgroundVoiceInput, hasPresentedActiveVoiceInput } from "../speech/voiceInputSession";
 import { DEFAULT_RESOLVED_KEYBINDINGS, isMacPlatform } from "@t3tools/shared/keybindings";
 import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "../keybindings";
@@ -2704,8 +2704,8 @@ export default function ChatView(props: ChatViewProps) {
           frame = null;
           if (doc.fullscreenElement) return;
           if (doc.querySelector("[data-mcp-app-fullscreen]") !== null) return;
-          // A key copied in the other window was meant for a form that closed meanwhile.
-          if (privateTypingWasCutOff(doc)) return;
+          // A key copied in the other window is meant for its form, even one that closed meanwhile.
+          if (privateTypingWasCutOff(doc) || isInPrivateForm(doc.activeElement)) return;
           // Tab in from the browser toolbar focuses a new control; switching windows back
           // restores the old one, which still yields to the composer.
           const active = doc.activeElement;

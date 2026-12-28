@@ -19,22 +19,29 @@ const cutOff = new WeakSet<Document>();
  */
 export const privateTypingWasCutOff = (doc: Document) => cutOff.has(doc);
 
-/** A private field that is only switched off while its answer is on its way. */
-export const isPrivateFieldOnHold = (element: Element) =>
-  element.isConnected &&
-  element.matches(":disabled") &&
-  element.closest(PRIVATE_FORM_SELECTOR) !== null;
+/** Whether focus is in a private form, also while its answer is on its way. */
+export const isInPrivateForm = (element: Element | null) =>
+  element !== null && element.closest(PRIVATE_FORM_SELECTOR) !== null;
 
 /**
- * After a failed answer the typed value is back in its field, and so is the caret, unless the
- * user went on somewhere else. Takes the field that had focus when the answer was sent.
+ * Keeps focus with a form while its answer is on its way and its fields are switched off, so
+ * nothing typed meanwhile goes to a chat. Once the form is gone, focus moves on by itself.
+ * Returns what a failed answer calls to put the caret back.
  */
-export function returnToPrivateField(field: Element | null) {
-  if (field === null || !isElementOfAnyWindow(field) || !field.isConnected) return;
-  const doc = field.ownerDocument;
-  if (doc.activeElement === doc.body && field.matches("input, textarea")) {
-    (field as HTMLInputElement).focus({ preventScroll: true });
-  }
+export function keepFocusInForm(form: HTMLFormElement | null): () => void {
+  const doc = form?.ownerDocument;
+  const focused = doc?.activeElement ?? null;
+  if (!form || !doc || !form.contains(focused) || form.closest(OWN_CARE_SELECTOR)) return () => {};
+  form.focus({ preventScroll: true });
+  return () => {
+    // Someone who went on writing elsewhere stays there.
+    if (!form.isConnected || (doc.activeElement !== form && doc.activeElement !== doc.body)) return;
+    const field = focused?.matches("input:enabled, textarea:enabled")
+      ? (focused as HTMLElement)
+      : (form.querySelector<HTMLElement>('input[type="password"]:enabled') ??
+        form.querySelector<HTMLElement>('input:enabled:not([aria-hidden="true"])'));
+    field?.focus({ preventScroll: true });
+  };
 }
 
 /**

@@ -52,7 +52,7 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
-import { returnToPrivateField } from "~/lib/privateTyping";
+import { keepFocusInForm } from "~/lib/privateTyping";
 import { textDirection } from "~/textDirection";
 
 import { useNowSecond } from "../../hooks/useNowSecond";
@@ -321,7 +321,7 @@ function PendingSecretRequestForm(props: {
     // A password field that leaves the page with text in it can prompt to save a login,
     // so the card is emptied before it closes; a failed answer puts the values back.
     const typed = values;
-    const focused = formRef.current?.ownerDocument.activeElement ?? null;
+    const returnFocus = keepFocusInForm(formRef.current);
     setValues({});
     const result = await answer({ environmentId: props.environmentId, input }).finally(() => {
       inFlight.current = false;
@@ -335,7 +335,7 @@ function PendingSecretRequestForm(props: {
       setSubmitting(false);
       setValues(typed);
     });
-    returnToPrivateField(focused);
+    returnFocus();
     if (!isAtomCommandInterrupted(result)) {
       Function.pipe(
         squashAtomCommandFailure(result),
@@ -380,7 +380,8 @@ function PendingSecretRequestForm(props: {
     <form
       ref={formRef}
       data-v2-item-type={item.type}
-      className="flex min-w-0 flex-col rounded-xl border border-border/60 bg-card p-1"
+      tabIndex={-1}
+      className="flex min-w-0 outline-none flex-col rounded-xl border border-border/60 bg-card p-1"
       onSubmit={onSubmit}
       autoComplete="off"
       // On click, not pointerdown: the mousedown that follows a pointerdown

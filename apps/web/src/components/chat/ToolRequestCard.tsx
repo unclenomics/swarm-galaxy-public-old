@@ -39,7 +39,7 @@ import {
 } from "lucide-react";
 import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { returnToPrivateField } from "~/lib/privateTyping";
+import { keepFocusInForm } from "~/lib/privateTyping";
 
 import { textDirection } from "~/textDirection";
 import { formatProviderDriverKindLabel } from "../../providerModels";
@@ -128,8 +128,11 @@ function useSend() {
     const result = await run();
     if (result._tag === "Success") return true;
     inFlight.current = false;
-    setSending(false);
-    if (!isAtomCommandInterrupted(result)) setError(describe(squashAtomCommandFailure(result)));
+    // The fields are back at once, so the caret can return to them.
+    flushSync(() => {
+      setSending(false);
+      if (!isAtomCommandInterrupted(result)) setError(describe(squashAtomCommandFailure(result)));
+    });
     return false;
   };
   const fail = (message: string) => {
@@ -202,17 +205,19 @@ export function ToolFormCard(props: {
       ),
     );
     if (!form.secret) {
-      await send(
+      const returnFocus = keepFocusInForm(formRef.current);
+      const sent = await send(
         () =>
           respond({ environmentId, input: { threadId, requestId: request.requestId, answers } }),
         describe,
       );
+      if (!sent) returnFocus();
       return;
     }
     // A password field that leaves the page with text in it can prompt to save a login, so the
     // hidden fields are emptied before the card closes; a failed answer puts them back.
     const typed = values;
-    const focused = formRef.current?.ownerDocument.activeElement ?? null;
+    const returnFocus = keepFocusInForm(formRef.current);
     const secretIds = new Set(questions.filter(({ secret }) => secret).map(({ id }) => id));
     setValues(Object.fromEntries(Object.entries(typed).filter(([id]) => !secretIds.has(id))));
     const sent = await send(
@@ -229,10 +234,11 @@ export function ToolFormCard(props: {
     );
     if (sent) return;
     flushSync(() => setValues(typed));
-    returnToPrivateField(focused);
+    returnFocus();
   };
-  const decline = () =>
-    send(
+  const decline = async () => {
+    const returnFocus = keepFocusInForm(formRef.current);
+    const sent = await send(
       () =>
         late
           ? dismiss({ environmentId, input: { threadId, requestId: request.requestId } })
@@ -242,14 +248,17 @@ export function ToolFormCard(props: {
             }),
       describe,
     );
+    if (!sent) returnFocus();
+  };
 
   const { tool } = form;
   return (
     <form
       ref={formRef}
       data-tool-request="form"
+      tabIndex={-1}
       aria-labelledby={`${formId}-title`}
-      className={CARD_CLASS}
+      className={`${CARD_CLASS} outline-none`}
       onSubmit={(event) => void submit(event)}
       autoComplete="off"
       noValidate

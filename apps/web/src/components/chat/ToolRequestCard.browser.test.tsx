@@ -242,6 +242,8 @@ it("sends a hidden answer only to the private channel, and keeps it when that fa
 
   await expect.element(form.getByRole("alert")).toBeVisible();
   expect((key.element() as HTMLInputElement).value.length).toBe(PRACTICE_KEY.length);
+  // The button that sent it is not where a corrected key goes.
+  await expect.element(key).toHaveFocus();
   fails = false;
   await userEvent.click(form.getByRole("button", { name: "Send" }));
   await vi.waitFor(() => expect(answers).toHaveLength(2));
@@ -531,9 +533,19 @@ it("leads typing back to the message box after a key is saved", async () => {
   await userEvent.keyboard(FIRST_HALF);
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(field.query()).toBeNull());
+  await expect.element(composer(thread)).toHaveFocus();
   await userEvent.keyboard("Thanks");
   await expect.element(composer(thread)).toHaveTextContent("Thanks");
 });
+
+function returnToWindow() {
+  // The app waits two frames before it answers a window's return.
+  using _frames = vi.spyOn(window, "requestAnimationFrame").mockImplementation((run) => {
+    run(performance.now());
+    return 0;
+  });
+  window.dispatchEvent(new Event("focus"));
+}
 
 it("leaves the message box alone on return from another window after its form closed", async () => {
   await page.viewport(1000, 900);
@@ -551,45 +563,46 @@ it("leaves the message box alone on return from another window after its form cl
   const now = performance.now.bind(performance);
   using _later = vi.spyOn(performance, "now").mockImplementation(() => now() + 5_000);
   using focus = vi.spyOn(composer(thread).element() as HTMLElement, "focus");
-  {
-    // The app waits two frames before it answers a window's return.
-    using _frames = vi.spyOn(window, "requestAnimationFrame").mockImplementation((run) => {
-      run(now());
-      return 0;
-    });
-    window.dispatchEvent(new Event("focus"));
-  }
+  returnToWindow();
   expect(focus).not.toHaveBeenCalled();
   await userEvent.keyboard(SECOND_HALF);
   expect(composer(thread).element().textContent.includes("exam")).toBe(false);
 });
 
-it("puts the caret back into the field when saving a key fails", async () => {
-  await page.viewport(1000, 900);
-  const { thread } = privateForm("private-save-refused");
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-  const refusal = Promise.withResolvers<void>();
-  using _answer = answerRpc(WS_METHODS.secretsAnswerRequest, () =>
-    Effect.promise(() => refusal.promise).pipe(
-      Effect.andThen(Effect.fail(new SecretRequestError({ reason: "store_failed" }))),
-    ),
-  );
-  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
-  await using stack = new AsyncDisposableStack();
-  stack.defer(startWorkspaceFocus(app.router));
-  const field = page.getByLabelText("PRACTICE_KEY", { exact: true });
-  await expect.element(field, opened).toBeVisible();
-  await userEvent.click(field);
-  await userEvent.keyboard(FIRST_HALF);
-  await userEvent.keyboard("{Enter}");
-  // The field is switched off while the answer is on its way, which drops the focus.
-  await vi.waitFor(() => expect(document.activeElement).toBe(document.body));
-  refusal.resolve();
-  await expect.element(page.getByRole("alert")).toBeVisible();
-  await expect.element(field).toHaveFocus();
-  await userEvent.keyboard(SECOND_HALF);
-  expect((field.element() as HTMLInputElement).value.length).toBe(
-    FIRST_HALF.length + SECOND_HALF.length,
-  );
-  expect(composer(thread).element().textContent.includes("exam")).toBe(false);
-});
+it.each(["with Enter", "with a click"])(
+  "keeps the caret in the form when saving a key %s fails",
+  async (how) => {
+    await page.viewport(1000, 900);
+    const { thread } = privateForm(`private-refused-${how.length}`);
+    using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+    const refusal = Promise.withResolvers<void>();
+    using _answer = answerRpc(WS_METHODS.secretsAnswerRequest, () =>
+      Effect.promise(() => refusal.promise).pipe(
+        Effect.andThen(Effect.fail(new SecretRequestError({ reason: "store_failed" }))),
+      ),
+    );
+    await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+    await using stack = new AsyncDisposableStack();
+    stack.defer(startWorkspaceFocus(app.router));
+    const field = page.getByLabelText("PRACTICE_KEY", { exact: true });
+    await expect.element(field, opened).toBeVisible();
+    await userEvent.click(field);
+    await userEvent.keyboard(FIRST_HALF);
+    if (how === "with Enter") await userEvent.keyboard("{Enter}");
+    else await userEvent.click(page.getByRole("button", { name: "Save securely" }));
+    await expect.element(field).toBeDisabled();
+    // Neither typing nor a trip to another window leads to the message box meanwhile.
+    returnToWindow();
+    await userEvent.keyboard(SECOND_HALF);
+    refusal.resolve();
+    await expect.element(page.getByRole("alert")).toBeVisible();
+    await expect.element(field).toHaveFocus();
+    returnToWindow();
+    await expect.element(field).toHaveFocus();
+    await userEvent.keyboard(SECOND_HALF);
+    expect((field.element() as HTMLInputElement).value.length).toBe(
+      FIRST_HALF.length + SECOND_HALF.length,
+    );
+    expect(composer(thread).element().textContent.includes("exam")).toBe(false);
+  },
+);
