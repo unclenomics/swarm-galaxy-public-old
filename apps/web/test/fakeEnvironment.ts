@@ -716,6 +716,15 @@ export function installFakeEnvironment(
   };
 }
 
+/** Announces providers whose state changed, such as after a sign-in. */
+export function announceProviders(providers: ReadonlyArray<unknown>): void {
+  baseServerConfig = {
+    ...baseServerConfig,
+    providers: makeServerConfig(providers).providers,
+  };
+  publishSnapshots();
+}
+
 /** Adds a project and announces it, as the server does once a folder is added. */
 export function announceProject(added: Pick<OrchestrationProjectShell, "id" | "title">): void {
   projects = [...projects, { ...project, ...added, workspaceRoot: `/workspace/${added.title}` }];

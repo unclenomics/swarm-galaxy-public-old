@@ -1,3 +1,6 @@
+// oxlint-disable effecttsgo/node-builtin-import -- a bare localhost listener stands in for the one Claude Code opens.
+import * as NodeHttp from "node:http";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -139,6 +142,42 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude Code si
       yield* fs.writeFileString(`${dir}/callback`, "done\n");
       assert.strictEqual((yield* finished).phase, "succeeded");
       assert.strictEqual((yield* fs.readFileString(`${dir}/method`)).trim(), "--claudeai");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.live("passes on what the page answered to a browser on another computer", () =>
+    Effect.gen(function* () {
+      let answered: string | undefined;
+      const server = yield* Effect.acquireRelease(
+        Effect.callback<NodeHttp.Server>((resume) => {
+          const listening = NodeHttp.createServer((request, response) => {
+            answered = request.url;
+            response.end("Signed in.");
+          });
+          listening.listen(0, "localhost", () => resume(Effect.succeed(listening)));
+        }),
+        (listening) => Effect.sync(() => listening.close()),
+      );
+      const { port } = server.address() as { readonly port: number };
+      const redirectUri = `http://localhost:${port}/callback`;
+      const openedUrl = `https://claude.com/cai/oauth/authorize?code=true&response_type=code&redirect_uri=${encodeURIComponent(redirectUri)}&state=practice-state`;
+      const { fs, dir, controller, waiting, finished } = yield* makeHarness({ openedUrl });
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      yield* spawner.exitCode(ChildProcess.make("mkfifo", [`${dir}/callback`]));
+      yield* controller.start(owner, Effect.void, undefined, undefined, "relay");
+      const prompt = yield* waiting;
+      assert.deepInclude(prompt.interaction, {
+        url: openedUrl,
+        acceptsCallback: true,
+        callbackKind: "url",
+      });
+      const complete = (callbackUrl: string) =>
+        controller.complete(owner, { flowId: prompt.flowId!, callbackUrl });
+      yield* Effect.flip(complete(`${redirectUri}?code=practice&state=another-state`));
+      yield* complete(`${redirectUri}?code=practice&state=practice-state`);
+      assert.strictEqual(answered, "/callback?code=practice&state=practice-state");
+      yield* fs.writeFileString(`${dir}/callback`, "done\n");
+      assert.strictEqual((yield* finished).phase, "succeeded");
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 

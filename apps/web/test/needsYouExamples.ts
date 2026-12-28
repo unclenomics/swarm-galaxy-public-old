@@ -15,7 +15,7 @@ import type {
   OrchestrationV2RuntimeRequest,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
 import type {
@@ -495,6 +495,18 @@ export const OTHER_EXAMPLES = {
       message: "Continue in your browser.",
       expiresAt: iso(10),
     },
+  },
+  "provider-sign-in": {
+    ...waits,
+    type: "provider-sign-in",
+    key: "sign-in:example",
+    environmentId: ENVIRONMENT_ID,
+    environmentLabel: "Laptop",
+    instanceId: ProviderInstanceId.make("codex"),
+    driver: ProviderDriverKind.make("codex"),
+    provider: "Codex",
+    reason: "signed-out",
+    endsAt: null,
   },
   device: {
     ...waits,

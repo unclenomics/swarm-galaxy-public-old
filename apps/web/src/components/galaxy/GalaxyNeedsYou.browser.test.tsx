@@ -89,8 +89,11 @@ function Page({ opened }: { readonly opened: ScopedThreadRef[] }) {
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (!isTrustedGalaxyFrameEvent(event, board.current, window.location.href)) return;
-      receiveNeedsYouBoardMessage(event.data, board.current, () =>
-        useNeedsYouList.getState().setOpen(true),
+      receiveNeedsYouBoardMessage(
+        event.data,
+        board.current,
+        () => useNeedsYouList.getState().setOpen(true),
+        () => undefined,
       );
     };
     window.addEventListener("message", onMessage);

@@ -14,6 +14,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
   buildClaudeCapabilitiesProbeQueryOptions,
+  claudeSignInEnd,
   probeClaudeCapabilities,
   probeClaudeWorkspaceSnapshot,
 } from "./ClaudeProvider.ts";
@@ -21,6 +22,21 @@ import {
 const hostPath = process.env.PATH;
 
 const decodeClaudeSettings = Schema.decodeEffect(ClaudeSettings);
+
+it("reads when a claude.ai sign-in ends, and nothing else", () => {
+  const loginExpiresAt = "2027-01-20T10:00:00.000Z";
+  const status = (value: object) => JSON.stringify({ loggedIn: true, ...value });
+  assert.strictEqual(
+    claudeSignInEnd(status({ authMethod: "claude.ai", loginExpiresAt })),
+    loginExpiresAt,
+  );
+  assert.isUndefined(claudeSignInEnd(status({ authMethod: "claude.ai" })));
+  assert.isUndefined(claudeSignInEnd(status({ authMethod: "api_key", loginExpiresAt })));
+  assert.isUndefined(
+    claudeSignInEnd(status({ authMethod: "claude.ai", loginExpiresAt: "one day" })),
+  );
+  assert.isUndefined(claudeSignInEnd("Not logged in"));
+});
 
 function makeMachineSnapshot(slashCommands: ServerProvider["slashCommands"] = []): ServerProvider {
   return {

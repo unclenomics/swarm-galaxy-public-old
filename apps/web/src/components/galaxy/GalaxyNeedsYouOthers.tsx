@@ -16,6 +16,7 @@ import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { answerWorkerQuestion } from "./galaxyNeedsYouBoard";
 import { useReply } from "./GalaxyRequests";
+import { ProviderSignInAsk } from "./GalaxySignIn";
 import { type NeedsYouOther, needsYouOthersAtom } from "./needsYouState";
 
 type Other<T extends NeedsYouOther["type"]> = Extract<NeedsYouOther, { readonly type: T }>;
@@ -299,6 +300,8 @@ export function OtherRequest({
           action={entry.action}
         />
       );
+    case "provider-sign-in":
+      return <ProviderSignInAsk entry={entry} />;
     case "device":
       return <DeviceAsk entry={entry} />;
     case "host-request":
@@ -344,6 +347,8 @@ export function useOtherTitle(): (entry: NeedsYouOther) => string {
         return gt`Workflow`;
       case "agent-sign-in":
         return gt`Sign in to ${{ agent: entry.agent }}`;
+      case "provider-sign-in":
+        return gt`Sign in to ${{ agent: entry.provider }}`;
       case "device":
         return gt`New device`;
       case "host-request":

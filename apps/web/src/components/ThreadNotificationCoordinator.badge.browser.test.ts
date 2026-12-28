@@ -791,3 +791,28 @@ it("withdraws the notification of a question that closed", async () => {
   registry.set(waitingOthersAtom, []);
   expect(TestNotification.sent[0]!.close).toHaveBeenCalled();
 });
+
+const signedOut = (computer: string, reason: "signed-out" | "asked" = "signed-out") =>
+  ({
+    type: "provider-sign-in",
+    key: `sign-in:codex:${computer}`,
+    closesAt: null,
+    since: 0,
+    environmentLabel: computer,
+    reason,
+  }) as NeedsYouOther;
+
+it("sends one message for all computers that are signed out", async () => {
+  await using app = setup();
+  registry.set(waitingOthersAtom, []);
+  app.start();
+  // One the user asked to see is not waiting.
+  registry.set(waitingOthersAtom, [signedOut("one", "asked")]);
+  registry.set(waitingOthersAtom, [signedOut("one"), signedOut("two")]);
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  expect(TestNotification.sent[0]!.title).toBe("Sign-ins wait for you");
+  registry.set(waitingOthersAtom, [signedOut("one"), signedOut("two"), signedOut("three")]);
+  registry.set(waitingOthersAtom, [signedOut("one"), workerQuestion("next")]);
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
+  expect(TestNotification.sent[1]!.title).toBe("A worker asks you something");
+});

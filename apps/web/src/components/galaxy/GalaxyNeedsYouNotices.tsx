@@ -23,6 +23,7 @@ import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "../sidebar/
 import { Button } from "../ui/button";
 import { SidebarMenu } from "../ui/sidebar";
 import { finishedUnreadChats } from "./needsYou.logic";
+import { providerSignInsAtom } from "./needsYouState";
 
 function Notice({
   children,
@@ -65,6 +66,7 @@ export function NeedsYouNotices() {
   const { environments } = useEnvironments();
   const toolFails = useAtomValue(hasMcpFailuresAtom);
   const providers = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
+  const signInCards = useAtomValue(providerSignInsAtom);
   const reconnect = useAtomCommand(environmentCatalog.retryNow, { reportFailure: false });
   return (
     <div
@@ -89,7 +91,11 @@ export function NeedsYouNotices() {
                 provider.enabled &&
                 provider.installed &&
                 provider.auth.status === "unauthenticated" &&
-                provider.auth.action === undefined,
+                provider.auth.action === undefined &&
+                !signInCards.some(
+                  (card) =>
+                    card.environmentId === environmentId && card.instanceId === provider.instanceId,
+                ),
             )
             .map((provider) => (
               <Notice

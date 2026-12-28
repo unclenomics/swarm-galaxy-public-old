@@ -39,6 +39,7 @@ import {
 } from "../threadNotifications";
 import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
 import {
+  isWaiting,
   needsYouCountAtom,
   type NeedsYouOther,
   needsYouOthersAtom,
@@ -300,7 +301,9 @@ export function startThreadNotifications(
       const notification = new Notification(
         entry.type === "worker-question"
           ? m(msg("A worker asks you something"))
-          : m(msg("Something waits for you")),
+          : entry.type === "provider-sign-in"
+            ? m(msg("Sign-ins wait for you"))
+            : m(msg("Something waits for you")),
         {
           body:
             entry.type === "worker-question"
@@ -324,7 +327,11 @@ export function startThreadNotifications(
       // Some browsers expose Notification but reject desktop presentation.
     }
   };
-  const observeOthers = (entries: ReadonlyArray<NeedsYouOther>) => {
+  const observeOthers = (waiting: ReadonlyArray<NeedsYouOther>) => {
+    // However many computers are signed out, one message says so.
+    const signIn = waiting.find((entry) => entry.type === "provider-sign-in" && isWaiting(entry));
+    const entries: NeedsYouOther[] = waiting.filter((entry) => entry.type !== "provider-sign-in");
+    if (signIn) entries.push({ ...signIn, key: "sign-ins" });
     const keys = new Set(entries.map((entry) => entry.key));
     for (const [key, notification] of otherNotifications) {
       if (keys.has(key)) continue;

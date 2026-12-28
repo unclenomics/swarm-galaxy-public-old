@@ -30,11 +30,13 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { FinishedChats, NeedsYouNotices } from "./GalaxyNeedsYouNotices";
 import { OtherRequest, useOtherTitle } from "./GalaxyNeedsYouOthers";
 import { AnsweringContext, ChatRequests } from "./GalaxyRequests";
+import { SignInAllRow } from "./GalaxySignIn";
 import { forgetNeedsYouBoards, showNeedsYouCountOnBoards } from "./galaxyNeedsYouBoard";
 import { buildGalaxyThemeStyle, useGalaxyTheme } from "./galaxyTheme";
 import "./galaxyTheme.css";
 import { holdNeedsYouOrder, orderNeedsYou } from "./needsYou.logic";
 import {
+  isWaiting,
   mountNeedsYouWindow,
   needsYouCountAtom,
   needsYouEntriesAtom,
@@ -290,6 +292,8 @@ function NeedsYouList({
   // While a field is being filled in, its card keeps its place.
   const [held, setHeld] = useState<ReadonlyArray<string> | null>(null);
   const entries = held === null ? ordered : holdNeedsYouOrder(held, ordered);
+  const waiting = entries.filter(isWaiting).length;
+  const asked = useNeedsYouList((state) => state.asked);
   const keys = entries.map((entry) => entry.key).join("\n");
   const working = useRef<{ readonly key: string; readonly index: number } | null>(null);
   // The card the user answered last, with nothing typed since.
@@ -308,6 +312,12 @@ function NeedsYouList({
       if (before?.isConnected) before.focus({ preventScroll: true });
     };
   }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the board can ask for a provider while the list is open, further down
+  useEffect(() => {
+    if (asked === null) return;
+    list.current?.querySelector<HTMLElement>("[data-needs-you-kind='provider-sign-in']")?.focus();
+  }, [asked]);
 
   /**
    * Gives the focus to a card after its field, or the card before it, went away. Only the user's
@@ -439,13 +449,13 @@ function NeedsYouList({
         >
           {gt`Needs you`}
         </h2>
-        <NeedsYouCount count={entries.length} />
+        <NeedsYouCount count={waiting} />
         <span className="sr-only" role="status">
           {gt`${plural(
-            { count: entries.length },
+            { count: waiting },
             {
-              one: part`${{ count: entries.length }} thing waits for you`,
-              other: part`${{ count: entries.length }} things wait for you`,
+              one: part`${{ count: waiting }} thing waits for you`,
+              other: part`${{ count: waiting }} things wait for you`,
             },
           )}`}
         </span>
@@ -460,6 +470,7 @@ function NeedsYouList({
         </button>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <SignInAllRow />
         {entries.length === 0 ? (
           <p className="border-b border-(--line-default) px-3 py-4 text-sm text-muted-foreground">
             {gt`Nothing waits for you.`}

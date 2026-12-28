@@ -49,6 +49,7 @@ import { moveOldUnsentText } from "./galaxyOldChat";
 import { galaxyPanes, useGalaxyPaneStore } from "./galaxyPaneStore";
 import type { GalaxyWindowId } from "./galaxyPaneWindows";
 import { useSmallWindows } from "./galaxySmallWindows";
+import { askForSignIns } from "./providerSignIns";
 import { setTicketNames, useGalaxyTicketLinks, useTicketsOpenOnBoard } from "./galaxyTicketLinks";
 import { useGalaxyViewState } from "./galaxyViewState";
 import { GALAXY_HOME_PATH } from "../sidebar/mainAppLocation";
@@ -176,7 +177,8 @@ function BoardFrame({
     const onMessage = (event: MessageEvent) => {
       const frame = iframeRef.current;
       if (!isTrustedGalaxyFrameEvent(event, frame, window.location.href)) return;
-      if (receiveNeedsYouBoardMessage(event.data, frame, () => openNeedsYou())) return;
+      if (receiveNeedsYouBoardMessage(event.data, frame, () => openNeedsYou(), askForSignIns))
+        return;
       if (
         event.data?.type === "sg-shell-new-chat-support" ||
         event.data?.type === "sg-shell-usage-support"

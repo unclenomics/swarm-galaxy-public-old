@@ -1,3 +1,5 @@
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { hasKnownSignInPage } from "@t3tools/shared/providerSignInPages";
 import * as Atom from "effect/reactivity/Atom";
 
 import { resolvePostMessageOrigin } from "../../lib/gamepadNav";
@@ -23,6 +25,7 @@ export interface WorkerQuestion {
 export type NeedsYouBoardMessage =
   | { readonly type: "sg-needs-you-support" }
   | { readonly type: "sg-needs-you-open" }
+  | { readonly type: "sg-sign-in-open"; readonly driver: ProviderDriverKind }
   | {
       readonly type: "sg-worker-questions";
       readonly questions: ReadonlyArray<WorkerQuestion>;
@@ -83,6 +86,10 @@ export function parseNeedsYouBoardMessage(
     case "sg-needs-you-support":
     case "sg-needs-you-open":
       return { type: record.type };
+    case "sg-sign-in-open":
+      return typeof record.driver === "string" && hasKnownSignInPage(record.driver)
+        ? { type: record.type, driver: ProviderDriverKind.make(record.driver) }
+        : null;
     case "sg-worker-questions": {
       if (!Array.isArray(record.questions)) return null;
       const { now } = record;
@@ -138,12 +145,14 @@ function publish() {
 
 /**
  * Takes a message from a board whose sender the caller has checked. Returns whether it was one of
- * the list's own. `onOpen` runs when the board's own button asks for the list.
+ * the list's own. `onOpen` runs when the board's own button asks for the list, and `onSignIn` when
+ * a provider's button asks for its sign-ins.
  */
 export function receiveNeedsYouBoardMessage(
   data: unknown,
   frame: BoardFrame | null,
   onOpen: () => void,
+  onSignIn: (driver: ProviderDriverKind) => void,
 ): boolean {
   const message = parseNeedsYouBoardMessage(data, Date.now());
   if (message === null || frame === null) return false;
@@ -151,10 +160,15 @@ export function receiveNeedsYouBoardMessage(
     case "sg-needs-you-support":
       boards.set(frame, []);
       publish();
+      // A board that does not hear this offers a way of its own to sign in.
+      post(frame, { type: "sg-sign-in-support" });
       post(frame, { type: "sg-needs-you-count", count: shownCount });
       break;
     case "sg-needs-you-open":
       onOpen();
+      break;
+    case "sg-sign-in-open":
+      onSignIn(message.driver);
       break;
     case "sg-worker-questions":
       boards.set(frame, message.questions);

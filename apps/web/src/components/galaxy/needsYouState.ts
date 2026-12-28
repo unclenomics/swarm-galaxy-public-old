@@ -1,13 +1,20 @@
 import { toServerClock } from "@t3tools/client-runtime/clock";
+import { providerNames } from "@t3tools/client-runtime/provider-sign-in";
 import { threadKey, parseThreadKey } from "@t3tools/client-runtime/state/entities";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import type { AcpRegistryUrlAuthAction } from "@t3tools/contracts/acpRegistry";
-import { type AuthPairingLink, AuthAccessWriteScope } from "@t3tools/contracts/auth";
+import {
+  type AuthPairingLink,
+  AuthAccessWriteScope,
+  AuthProvidersManageScope,
+} from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { type WorkflowQuestion, workflowQuestionKey } from "@t3tools/contracts/workflow";
+import { hasKnownSignInPage } from "@t3tools/shared/providerSignInPages";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type { RelayHostRequest } from "@t3tools/contracts/relay";
@@ -18,6 +25,11 @@ import {
   readRelayClientInstallDialogState,
   subscribeRelayClientInstallDialog,
 } from "../../cloud/relayClientInstallDialog";
+import {
+  readLocalStorageValue,
+  subscribeLocalStorageKey,
+  writeLocalStorageValue,
+} from "../../hooks/useLocalStorage";
 import { formatProviderDriverKindLabel } from "../../providerModels";
 import { authEnvironment } from "../../state/auth";
 import { environmentPresentations, environmentSummaries } from "../../state/presentation";
@@ -32,9 +44,24 @@ import { readPromptQueue, subscribePromptQueue } from "../desktop/SshPasswordPro
 import { type WorkerQuestion, workerQuestionsAtom } from "./galaxyNeedsYouBoard";
 import { type NeedsYouChat, needsYouChats, type NeedsYouOrder } from "./needsYou.logic";
 
+/** A provider on a computer that has to be signed in there, or can be. */
+export interface ProviderSignInCard extends NeedsYouOrder {
+  readonly type: "provider-sign-in";
+  readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string;
+  readonly instanceId: ProviderInstanceId;
+  readonly driver: ProviderDriverKind;
+  readonly provider: string;
+  /** `asked`: it works, and shows because the user asked for this provider on the board. */
+  readonly reason: "signed-out" | "ends-soon" | "asked";
+  /** When its sign-in ends however much it is used, or null where the provider does not say. */
+  readonly endsAt: number | null;
+}
+
 /** Everything that waits for the user besides the chats. Each is one card, and counts once. */
 export type NeedsYouOther = NeedsYouOrder &
   (
+    | ProviderSignInCard
     | { readonly type: "worker-question"; readonly question: WorkerQuestion }
     | {
         readonly type: "workflow-question";
@@ -160,8 +187,98 @@ const accessRequestsAtom = Atom.family((environmentId: EnvironmentId) =>
 );
 
 /** The server's time on this computer's clock. */
-const localTime = (environmentId: EnvironmentId, serverMs: number) =>
+export const localTime = (environmentId: EnvironmentId, serverMs: number) =>
   serverMs - toServerClock(environmentId, 0);
+
+const DAY_MS = 24 * 60 * 60_000;
+/** One click renews it, so a warning weeks ahead would only be in the way. */
+const ENDS_SOON_MS = 7 * DAY_MS;
+
+const PUT_OFF_KEY = "t3code:needs-you:sign-ins-put-off";
+const PutOff = Schema.Record(Schema.String, Schema.Number);
+const readPutOff = () => readLocalStorageValue(PUT_OFF_KEY, {}, PutOff);
+const putOffAtom = storeAtom(
+  "sign-ins-put-off",
+  (listener) => subscribeLocalStorageKey(PUT_OFF_KEY, listener),
+  readPutOff,
+);
+
+/** Takes a sign-in off the list for a day. */
+export function putOffSignIn(key: string): void {
+  const now = Date.now();
+  const waiting = Object.entries(readPutOff()).filter(([, until]) => until > now);
+  writeLocalStorageValue(
+    PUT_OFF_KEY,
+    { ...Object.fromEntries(waiting), [key]: now + DAY_MS },
+    {},
+    PutOff,
+  );
+}
+
+const askedProviderAtom = storeAtom(
+  "asked-provider",
+  (listener) => useNeedsYouList.subscribe(listener),
+  () => useNeedsYouList.getState().asked,
+);
+
+export const providerSignInsAtom = Atom.make((get): ReadonlyArray<ProviderSignInCard> => {
+  const nowMs = Date.now();
+  const asked = get(askedProviderAtom);
+  const putOff = get(putOffAtom);
+  const presentations = get(environmentPresentations.presentationsAtom);
+  const cards: ProviderSignInCard[] = [];
+  const changesAt: number[] = [];
+  for (const environmentId of get(environmentSummaries.connectedEnvironmentIdsAtom)) {
+    const session = get(environmentSession.sessionStateAtom(environmentId));
+    if (!sessionHasScope(session, AuthProvidersManageScope)) continue;
+    for (const provider of get(serverEnvironment.providersValueAtom(environmentId)) ?? []) {
+      const { auth, driver, instanceId } = provider;
+      if (
+        !provider.enabled ||
+        !provider.installed ||
+        provider.setup?.canAuthenticate !== true ||
+        !hasKnownSignInPage(driver)
+      ) {
+        continue;
+      }
+      // One service after the other, so its page is still signed in for the next computer.
+      const key = `sign-in:${driver}:${environmentId}:${instanceId}`;
+      const endsAt =
+        auth.signInEndsAt === undefined
+          ? null
+          : localTime(environmentId, Date.parse(auth.signInEndsAt));
+      const signedOut = auth.status === "unauthenticated";
+      const endsSoon = !signedOut && endsAt !== null && endsAt - ENDS_SOON_MS <= nowMs;
+      if (asked !== driver) {
+        const later = Math.max(putOff[key] ?? 0, signedOut ? 0 : (endsAt ?? 0) - ENDS_SOON_MS);
+        if (later > nowMs) changesAt.push(later);
+        if (later > nowMs || !(signedOut || endsSoon)) continue;
+      }
+      cards.push({
+        type: "provider-sign-in",
+        key,
+        closesAt: null,
+        // What was asked for comes first.
+        since: asked === driver ? -1 : 0,
+        environmentId,
+        environmentLabel: presentations.get(environmentId)?.entry.target.label ?? "",
+        instanceId,
+        driver,
+        provider: providerNames(provider).name,
+        reason: signedOut ? "signed-out" : endsSoon ? "ends-soon" : "asked",
+        endsAt,
+      });
+    }
+  }
+  if (changesAt.length > 0) {
+    const timer = setTimeout(
+      () => get.refreshSelf(),
+      Math.min(Math.min(...changesAt) - nowMs + 50, MAX_TIMER_MS),
+    );
+    get.addFinalizer(() => clearTimeout(timer));
+  }
+  return cards;
+}).pipe(Atom.withLabel("galaxy-needs-you:provider-sign-ins"));
 
 export const needsYouOthersAtom = Atom.make((get): ReadonlyArray<NeedsYouOther> => {
   const nowMs = Date.now();
@@ -175,6 +292,7 @@ export const needsYouOthersAtom = Atom.make((get): ReadonlyArray<NeedsYouOther> 
       question,
     });
   }
+  entries.push(...get(providerSignInsAtom));
   const presentations = get(environmentPresentations.presentationsAtom);
   for (const environmentId of get(environmentSummaries.connectedEnvironmentIdsAtom)) {
     for (const provider of get(serverEnvironment.providersValueAtom(environmentId)) ?? []) {
@@ -277,9 +395,13 @@ export const needsYouOthersAtom = Atom.make((get): ReadonlyArray<NeedsYouOther> 
   return open;
 }).pipe(Atom.withLabel("galaxy-needs-you:others"));
 
+/** A sign-in that works is on the list for the asking, and does not wait. */
+export const isWaiting = (entry: NeedsYouEntry) =>
+  entry.type !== "provider-sign-in" || entry.reason !== "asked";
+
 /** The one count: on the board, in Chat and on the taskbar. */
 export const needsYouCountAtom = Atom.make(
-  (get) => get(needsYouChatsAtom).length + get(needsYouOthersAtom).length,
+  (get) => get(needsYouChatsAtom).length + get(needsYouOthersAtom).filter(isWaiting).length,
 ).pipe(Atom.withLabel("galaxy-needs-you:count"));
 
 /** When the chat's private form closes. The chat list does not know it, so the chat is read. */
@@ -319,6 +441,8 @@ export type NeedsYouPlace = "page" | "window" | `window:${string}`;
 interface NeedsYouListState {
   readonly open: boolean;
   readonly place: NeedsYouPlace;
+  /** The provider whose sign-ins the user asked for on the board, until the list closes. */
+  readonly asked: ProviderDriverKind | null;
   readonly setOpen: (open: boolean, place?: NeedsYouPlace) => void;
 }
 
@@ -326,7 +450,8 @@ interface NeedsYouListState {
 export const useNeedsYouList = create<NeedsYouListState>((set) => ({
   open: false,
   place: "page",
-  setOpen: (open, place = "page") => set({ open, place }),
+  asked: null,
+  setOpen: (open, place = "page") => set({ open, place, ...(open ? {} : { asked: null }) }),
 }));
 
 /** A window that can show the list. */
