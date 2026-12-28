@@ -27,15 +27,16 @@ export function useFocusComposerOnThreadOpen(
         // Keep focus on a sidebar rename input or the draft project picker trigger.
         const active = root.ownerDocument.activeElement;
         if (active?.matches("[data-sidebar-row] input, [data-draft-project-trigger]")) return;
-        // Of chats side by side, one is entered by going to a field in it. What is typed next, a
-        // password among it, belongs there. A field that outlives a switch of chats is no such field.
+        // The rest of a password belongs in its field, wherever that is on the page.
+        if (isInPrivateForm(active) || active?.matches('input[type="password"]')) return;
+        // Of chats side by side, one is entered by going to a field in it. What is typed next
+        // belongs there. A field that outlives a switch of chats is no such field.
         if (
+          sameThread &&
           active &&
           root.contains(active) &&
-          (isInPrivateForm(active) ||
-            (sameThread &&
-              active.matches("input, textarea:not(.xterm-helper-textarea)") &&
-              !active.closest("[inert]")))
+          active.matches("input, textarea:not(.xterm-helper-textarea)") &&
+          !active.closest("[inert]")
         ) {
           return;
         }

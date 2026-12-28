@@ -57,3 +57,25 @@ it("leaves a field alone when its own chat comes into use, not when another chat
   await screen.rerender(<ThreadProbe threadId="beta" />);
   await expect.element(screen.getByRole("textbox", { name: "Message" })).toHaveFocus();
 });
+
+it.each(["Key in the waiting list", "Password of a file"])(
+  "never takes the caret from a private field: %s",
+  async (name) => {
+    const page = (threadId: string, enabled: boolean) => (
+      <>
+        <div data-v2-item-type="secret_request">
+          <input aria-label="Key in the waiting list" />
+        </div>
+        <input aria-label="Password of a file" type="password" />
+        <ThreadProbe threadId={threadId} enabled={enabled} />
+      </>
+    );
+    await using screen = await render(page("alpha", false), { router: false });
+    const field = screen.getByLabelText(name);
+    field.element().focus();
+    await screen.rerender(page("alpha", true));
+    await expect.element(field).toHaveFocus();
+    await screen.rerender(page("beta", true));
+    await expect.element(field).toHaveFocus();
+  },
+);
