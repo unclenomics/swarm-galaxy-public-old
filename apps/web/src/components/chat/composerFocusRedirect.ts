@@ -1,3 +1,4 @@
+import { PRIVATE_FORM_SELECTOR, privateTypingWasCutOff } from "~/lib/privateTyping";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { eventDocument, isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { splitTransferredFiles } from "./workspaceFileDrop";
@@ -69,7 +70,6 @@ export function eventPathContainsSelector(event: Event, selector: string): boole
     : false;
 }
 
-const SECRET_REQUEST_SELECTOR = '[data-v2-item-type="secret_request"]';
 const SURFACE_LAUNCHER_KEYS_ATTRIBUTE = "data-surface-launcher-keys";
 const PENDING_USER_INPUT_OPTIONS_ATTRIBUTE = "data-pending-user-input-options";
 
@@ -113,9 +113,11 @@ export function shouldRedirectInputToComposer(event: Event): boolean {
   if (event.defaultPrevented) return false;
   if (eventPathContainsSelector(event, TYPE_TO_FOCUS_EDITABLE_SELECTOR)) return false;
   // Never persist or send secret-request typing through the composer.
-  if (eventPathContainsSelector(event, SECRET_REQUEST_SELECTOR)) return false;
+  if (eventPathContainsSelector(event, PRIVATE_FORM_SELECTOR)) return false;
   if (eventPathContainsSelector(event, TYPE_TO_FOCUS_INTERACTIVE_SELECTOR)) return false;
   const doc = eventDocument(event);
+  if (privateTypingWasCutOff(doc)) return false;
+  if (doc.fullscreenElement) return false;
   if (doc.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)) return false;
   if (doc.querySelector('[data-chat-column-maximized-away="true"]')) return false;
   return true;

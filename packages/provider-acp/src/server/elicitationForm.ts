@@ -104,6 +104,19 @@ function titledOption(entry: unknown): Option | undefined {
   return { label, description: text(option.description) ?? label, value: option.const };
 }
 
+/** MCP servers from before titled `oneOf` entries name their choices in `enumNames`. */
+function namedEnumOptions(property: Readonly<Record<string, unknown>>): Option[] | undefined {
+  const names = property.enumNames;
+  return Array.isArray(property.enum) &&
+    Array.isArray(names) &&
+    names.length === property.enum.length
+    ? choiceOptions(
+        property.enum.map((value, index) => ({ const: value, title: names[index] })),
+        titledOption,
+      )
+    : undefined;
+}
+
 function parseField(
   property: Readonly<Record<string, unknown>>,
 ): { readonly field: Field; readonly options: Option[] } | undefined {
@@ -116,7 +129,7 @@ function parseField(
       }
       const options = Array.isArray(property.oneOf)
         ? choiceOptions(property.oneOf, titledOption)
-        : enumOptions(property.enum);
+        : (namedEnumOptions(property) ?? enumOptions(property.enum));
       return options === undefined
         ? undefined
         : {
@@ -273,16 +286,72 @@ export function withOptionalChoices(
   };
 }
 
+/** A field typed in hidden: its answer must not be shown, sent as chat text or recorded. */
+function isSecretField(property: Readonly<Record<string, unknown>>): boolean {
+  return (
+    (property.type === "string" || property.type === "number" || property.type === "integer") &&
+    (property.format === "password" || property.writeOnly === true)
+  );
+}
+
+/** Whether a form asks for a secret, which only `parseElicitationForm` marks as one. */
+export function asksForSecret(requestedSchema: unknown): boolean {
+  return Object.values(unknownRecord(unknownRecord(requestedSchema)?.properties) ?? {}).some(
+    (value) => {
+      const property = unknownRecord(value);
+      return property !== undefined && isSecretField(property);
+    },
+  );
+}
+
+/** What a tool's form card needs to know about a field beyond how to ask it as a question. */
+function toolFormDetails(
+  property: Readonly<Record<string, unknown>>,
+  field: Field,
+): Pick<OrchestrationV2UserInputQuestion, "valueType" | "initialAnswer"> {
+  const format =
+    typeof property.format === "string" ? TEXT_FORMATS.get(property.format) : undefined;
+  const valueType =
+    field.kind === "number"
+      ? field.integer
+        ? "integer"
+        : "number"
+      : field.kind === "text"
+        ? format
+        : undefined;
+  // A secret's default would put it in the chat's history.
+  const initial = isSecretField(property) ? undefined : property.default;
+  const fits =
+    (typeof initial === "string" || typeof initial === "number" || typeof initial === "boolean") &&
+    typedAnswer(field, typeof initial === "string" ? initial : String(initial)) !== undefined;
+  return {
+    ...(valueType === undefined ? {} : { valueType }),
+    ...(fits ? { initialAnswer: String(initial) } : {}),
+  };
+}
+
+const TEXT_FORMATS = new Map([
+  ["email", "email"],
+  ["uri", "url"],
+  ["date", "date"],
+]);
+
 // Decline unaskable forms; validate types and selection counts, leaving other constraints to the agent.
 // `allowOther` lets single choices take typed text, sent as the field's value unless a companion field takes it.
+// `toolForm` is for a card that shows the fields together: it names each by its id when it has no
+// title, carries defaults and formats, and leaves out optional text that was left empty.
 export function parseElicitationForm(
   requestedSchema: unknown,
   message: string,
-  { allowOther = false }: { readonly allowOther?: boolean } = {},
+  {
+    allowOther = false,
+    toolForm = false,
+  }: { readonly allowOther?: boolean; readonly toolForm?: boolean } = {},
 ): ElicitationForm | undefined {
   const schema = unknownRecord(requestedSchema);
   const required = requiredIds(schema);
   const fields = new Map<string, Field>();
+  const secrets = new Set<string>();
   const parsedFields: Array<{
     readonly id: string;
     readonly property: Readonly<Record<string, unknown>>;
@@ -294,16 +363,22 @@ export function parseElicitationForm(
     // Question ids must survive the contract's trim to round-trip answers.
     if (property === undefined || parsed === undefined || text(id) !== id) return undefined;
     fields.set(id, parsed.field);
+    // Options are listed in the open, so picking one is no secret.
+    if (parsed.options.length === 0 && isSecretField(property)) secrets.add(id);
     parsedFields.push({ id, property, options: parsed.options });
   }
   // An optional `<id>__other` or `<id>_other` text field is the free-text answer to optional
   // single choice `<id>`: ask them as one question and send custom text to the companion.
-  // Multi-select keeps both fields, since it can answer with options and text.
+  // Multi-select keeps both fields, since it can answer with options and text. So does a secret
+  // text field, which is typed in hidden and on its own.
   const companions = new Map<string, string>();
   for (const [id, field] of fields) {
     if (field.kind !== "choice" || required.has(id)) continue;
     const companionId = [`${id}__other`, `${id}_other`].find(
-      (candidate) => fields.get(candidate)?.kind === "text" && !required.has(candidate),
+      (candidate) =>
+        fields.get(candidate)?.kind === "text" &&
+        !required.has(candidate) &&
+        !secrets.has(candidate),
     );
     if (companionId !== undefined) {
       companions.set(id, companionId);
@@ -317,7 +392,7 @@ export function parseElicitationForm(
     const kind = field?.kind;
     questions.push({
       id,
-      header: text(property.title) ?? `Question ${questions.length + 1}`,
+      header: text(property.title) ?? (toolForm ? id : `Question ${questions.length + 1}`),
       question: text(property.description) ?? message,
       options,
       ...(kind === "text" ||
@@ -330,11 +405,19 @@ export function parseElicitationForm(
       ...(field?.kind === "multiChoice" && field.minItems > 1
         ? { minSelections: field.minItems }
         : {}),
+      ...(field?.kind === "multiChoice" && field.maxItems < field.values.size
+        ? { maxSelections: field.maxItems }
+        : {}),
       // An empty selection answers "none" unless the schema demands a choice.
       ...(field?.kind === "multiChoice" && field.minItems > 0 && required.has(id)
         ? { required: true }
         : {}),
       ...(kind !== "multiChoice" && !required.has(id) ? { required: false } : {}),
+      ...(secrets.has(id) ? { secret: true } : {}),
+      // A secret is asked for in a form too, whoever asks.
+      ...((toolForm || secrets.has(id)) && field !== undefined
+        ? toolFormDetails(property, field)
+        : {}),
     });
   }
   return {
@@ -343,7 +426,8 @@ export function parseElicitationForm(
       const entries: Array<[string, EffectAcpSchema.ElicitationContentValue]> = [];
       for (const [id, field] of fields) {
         if (folded.has(id)) continue;
-        const answer = Object.hasOwn(answers, id) ? answers[id] : undefined;
+        const given = Object.hasOwn(answers, id) ? answers[id] : undefined;
+        const answer = toolForm && given === "" && !required.has(id) ? undefined : given;
         const typed = answer === undefined ? undefined : typedAnswer(field, answer);
         const companionId = companions.get(id);
         const companion = companionId === undefined ? undefined : fields.get(companionId);

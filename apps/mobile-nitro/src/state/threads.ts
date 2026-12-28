@@ -6,6 +6,8 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { createEnvironmentProjectAtoms } from "@t3tools/client-runtime/state/projects";
 import {
+  createAppReturningAtom,
+  createShownConnectionPhaseAtom,
   createSteadyShellAtoms,
   type EnvironmentProject,
 } from "@t3tools/client-runtime/state/shell";
@@ -116,10 +118,28 @@ export const threadEnvironment = createThreadEnvironmentAtoms(
 // The trial has no thread-tag filter setting, so no tag hides a thread.
 const NO_HIDDEN_TAGS = Atom.make<ReadonlyArray<string> | null>(null);
 
+/** When the app was last opened: null in the background, 0 since its launch. */
+const appOpenedAtAtom = Atom.make((get) => {
+  let openedAt = currentAppState() === "background" ? null : 0;
+  get.addFinalizer(
+    onAppStateChange((state) => {
+      openedAt = state === "background" ? null : (openedAt ?? Date.now());
+      get.setSelf(openedAt);
+    }),
+  );
+  return openedAt;
+}).pipe(Atom.keepAlive, Atom.withLabel("nitro:app-opened-at"));
+export const appReturningAtom = createAppReturningAtom(appOpenedAtAtom);
+
+export const shownConnectionPhaseAtom = createShownConnectionPhaseAtom({
+  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
+  appReturningAtom,
+});
+
 /** Threads across every connected environment, with run and request state for list rows. */
 export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
-  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
+  connectionPhaseAtom: shownConnectionPhaseAtom,
   snapshotAtom: threadEnvironment.snapshotAtom,
   shellStateAtom: environmentShell.stateValueAtom,
   threadFamilyAtom: threadFamilies.familyAtom,
@@ -168,19 +188,22 @@ const steadyShells = createSteadyShellAtoms({
   connectionStateAtom: environmentCatalog.stateAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
   foregroundAtom: foregroundReturnsAtom,
+  appOpenedAtAtom,
   onScreenAtom: Atom.make((get) => get(threadListOnScreen.flag) && !get(liveThreadRowView.flag)),
 });
 
 /**
  * True while lists show older rows than the client holds. After the app returns or an
- * environment reconnects, rows wait so that a list changes in one update, and once more for
- * environments that miss it, not once per environment. Requests and removals do not wait.
+ * environment reconnects, rows wait briefly so that environments that answer close together
+ * change a list in one update. Requests and removals do not wait.
  */
 export const steadyShellsHoldingAtom = steadyShells.holdingAtom;
 /** Environments whose listed rows may be out of date, after a short delay; see client-runtime. */
 export const staleThreadRowEnvironmentIdsAtom = steadyShells.staleRowEnvironmentIdsAtom;
 /** The same, for hosts checking in rather than retrying: the header's syncing status. */
 export const syncingThreadsEnvironmentIdsAtom = steadyShells.syncingEnvironmentIdsAtom;
+/** A connected environment still syncs, but the list does not wait for it; see client-runtime. */
+export const quietThreadSyncAtom = steadyShells.quietSyncAtom;
 /** The environment's socket has not answered since the app came back. */
 export const unconfirmedEnvironmentAtom = steadyShells.unconfirmedAtom;
 /** The environments `steadyShellsHoldingAtom` holds rows for. */
@@ -235,7 +258,7 @@ export function useSidebarRowThreadKey(openThreadKey: string | null): string | n
 /** The threads that lists arrange; see `steadyShellsHoldingAtom`. Search reads the live rows. */
 export const steadyNavigationThreadShellsAtom = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
-  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
+  connectionPhaseAtom: shownConnectionPhaseAtom,
   snapshotAtom: steadyShells.snapshotAtom,
   shellStateAtom: environmentShell.stateValueAtom,
   threadFamilyAtom: threadFamilies.familyAtom,
@@ -266,7 +289,7 @@ export function projectAtomOrNone(
     : environmentProjects.projectAtom({ environmentId, projectId });
 }
 
-type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+export type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
 /** The composer's pending picks for a thread, as apps/mobile keeps them in its draft settings. */
 export type ComposerSettings = {
@@ -360,6 +383,25 @@ const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
   "waiting",
 ]);
 
+/** How a message sent now reaches the thread: the picked mode while a turn runs, else the setting. */
+export function messageDispatchMode(
+  input: ThreadRef & {
+    readonly followUp?: ActiveTurnComposerAction | undefined;
+    readonly canSteer?: boolean | undefined;
+  },
+) {
+  const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
+  const running =
+    thread?.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status)) ?? false;
+  if (running && input.followUp !== undefined) return input.followUp;
+  return resolveComposerDispatchMode({
+    running,
+    alternateModifier: false,
+    activeTurnDefault: readPreferences().followUpBehavior,
+    ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
+  });
+}
+
 /**
  * Sends `text` into an existing thread with the composer's picks, else the thread's own; a busy
  * thread gets the follow-up setting (queue or steer).
@@ -390,18 +432,8 @@ export function sendMessage(
   const pick = input.modelSelection ?? settings.modelSelection;
   const modelSelection =
     pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection) ? pick : undefined;
-  const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
   // Queued, since steering a running turn with a compaction is rejected.
-  const dispatchMode = input.compactFirst
-    ? ("queue" as const)
-    : running && input.followUp !== undefined
-      ? input.followUp
-      : resolveComposerDispatchMode({
-          running,
-          alternateModifier: false,
-          activeTurnDefault: readPreferences().followUpBehavior,
-          ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
-        });
+  const dispatchMode = input.compactFirst ? ("queue" as const) : messageDispatchMode(input);
   const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
   const interactionMode = thread.projection.thread.interactionMode;
   const compaction = input.compactFirst

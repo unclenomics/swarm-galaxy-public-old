@@ -1,0 +1,12 @@
+/* A link to a chat inside Swarm Galaxy: a small tile on one line, whatever theme T3 itself has. */
+.ge-theme-root [data-chat-tile] {
+  padding: 0 0.35em;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  background: var(--bg-surface-2);
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+.ge-theme-root [data-chat-tile]:hover {
+  border-color: var(--accent-50);
+}

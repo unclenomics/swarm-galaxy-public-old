@@ -33,8 +33,20 @@ const CustomFrontend = Schema.Union([
 ]);
 export type CustomFrontend = typeof CustomFrontend.Type;
 
+/** The main Chat window, or another one by its id. */
+export const GalaxyChatView = Schema.Union([
+  Schema.Literal("chat"),
+  Schema.TemplateLiteral(["chat:", Schema.String]),
+]);
+export type GalaxyChatView = typeof GalaxyChatView.Type;
+
 export const GalaxyPlacement = Schema.Struct({
-  view: Schema.Literals(["galaxy", "chat", "backlog"]),
+  view: Schema.Union([
+    Schema.Literals(["galaxy", "backlog"]),
+    GalaxyChatView,
+    /** One chat in a small window of its own, by its thread. */
+    Schema.TemplateLiteral(["thread:", Schema.String]),
+  ]),
   displays: Schema.String,
   displayId: Schema.Int,
   x: Schema.Finite,

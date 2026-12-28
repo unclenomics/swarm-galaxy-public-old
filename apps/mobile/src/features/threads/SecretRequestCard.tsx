@@ -1,4 +1,8 @@
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
+  canExtendSecretRequest,
+  requestSecondsLeft,
+  requestTimeLeft,
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
@@ -45,6 +49,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
+import { useVisibleSecondClock } from "./use-visible-second-clock";
 
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
 const PRIVATE_SYMBOL: AppSymbolName = { ios: "checkmark.shield", android: "lock" };
@@ -98,6 +103,53 @@ export function SecretRequestCard(props: {
   );
 }
 
+/** How long the form stays open by the server's clock, and the button that moves it. */
+function PrivateFormTime(props: {
+  readonly environmentId: EnvironmentId;
+  readonly item: SecretRequestItem;
+  readonly onError: (message: string | null) => void;
+}) {
+  const { environmentId, item, onError } = props;
+  const gt = useGT();
+  const m = useMessages();
+  const extend = useAtomCommand(serverEnvironment.extendSecretRequest, {
+    label: "keep a private form open",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const [extending, setExtending] = useState(false);
+  const nowMs = useVisibleSecondClock(item.expiresAt !== undefined);
+  const secondsLeft = requestSecondsLeft(item.expiresAt, toServerClock(environmentId, nowMs));
+  if (secondsLeft === null) return null;
+  const giveMoreTime = async () => {
+    setExtending(true);
+    onError(null);
+    const result = await extend({
+      environmentId,
+      input: { threadId: item.threadId, turnItemId: item.id },
+    });
+    setExtending(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      onError(secretRequestFailureMessage(squashAtomCommandFailure(result), m));
+    }
+  };
+  return (
+    <View className="flex-row items-center justify-between gap-2">
+      <Text className="font-sans text-xs text-warning-foreground">
+        {gt`Closes in ${{ time: requestTimeLeft(secondsLeft) }}`}
+      </Text>
+      {canExtendSecretRequest(item) ? (
+        <Button
+          label={gt`Give me longer`}
+          tone="text"
+          disabled={extending}
+          onPress={() => void giveMoreTime()}
+        />
+      ) : null}
+    </View>
+  );
+}
+
 function PendingSecretRequestForm(props: {
   readonly environmentId: EnvironmentId;
   readonly item: SecretRequestItem;
@@ -113,6 +165,10 @@ function PendingSecretRequestForm(props: {
     reportDefect: false,
   });
   const inputs = secretRequestInputs(item, m);
+  const nowMs = useVisibleSecondClock(item.expiresAt !== undefined);
+  // The server closes the form a moment later. What is typed until then could not be saved.
+  const expired =
+    requestSecondsLeft(item.expiresAt, toServerClock(props.environmentId, nowMs)) === 0;
   const multiple = item.fields !== undefined;
   const configAtom = serverEnvironment.configValueAtom(props.environmentId);
   const supportsReferences = useAtomValue(
@@ -141,7 +197,7 @@ function PendingSecretRequestForm(props: {
   const inFlight = useRef(false);
   const inputRefs = useRef<Array<SecretTextInputHandle | null>>([]);
   const fill = useEffectEvent((value: string) => {
-    if (inFlight.current || source !== null) return false;
+    if (inFlight.current || expired || source !== null) return false;
     const input = inputs.find(
       (candidate) => candidate.secret && !secretRequestValue(values, candidate.key).trim(),
     );
@@ -202,6 +258,7 @@ function PendingSecretRequestForm(props: {
 
   return (
     <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
+      <PrivateFormTime environmentId={props.environmentId} item={item} onError={setError} />
       <View className="gap-1">
         <Text
           className="font-t3-bold text-base text-foreground"
@@ -278,7 +335,7 @@ function PendingSecretRequestForm(props: {
               placeholder={input.placeholder}
               value={secretRequestValue(values, input.key)}
               onChangeText={(value) => setValues((current) => ({ ...current, [input.key]: value }))}
-              editable={!submitting}
+              editable={!submitting && !expired}
               returnKeyType={last ? "done" : "next"}
               onSubmitEditing={(value) =>
                 last
@@ -311,7 +368,7 @@ function PendingSecretRequestForm(props: {
             setReference(next);
             setError(null);
           }}
-          editable={!submitting}
+          editable={!submitting && !expired}
           autoCorrect={false}
           autoCapitalize="none"
           autoComplete="off"
@@ -335,7 +392,7 @@ function PendingSecretRequestForm(props: {
         label={gt`Save securely`}
         tone="primary"
         fullWidth
-        disabled={submitting || !canSave}
+        disabled={submitting || expired || !canSave}
         onPress={() => save(values)}
       />
       <View className="flex-row items-center justify-between gap-2">

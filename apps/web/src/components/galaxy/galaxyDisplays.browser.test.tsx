@@ -1,6 +1,4 @@
-import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 import type * as Context from "effect/Context";
-import * as Effect from "effect/Effect";
 import { page, userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -8,14 +6,15 @@ import "~/index.css";
 
 import * as primaryAuth from "~/environments/primary/auth";
 import {
-  answerRpc,
   dispatchedCommands,
+  ENVIRONMENT_ID,
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
 import { openApp } from "../../../test/openApp";
-import { useGalaxyChatDrafts } from "./galaxyChatDrafts";
+import { useComposerDraftStore } from "../../composerDraftStore";
+import { useGalaxyPaneStore } from "./galaxyPaneStore";
 
 vi.mock("~/environments/primary/auth", { spy: true });
 vi.mock("~/state/galaxy", async (importOriginal) => ({
@@ -37,17 +36,28 @@ vi.mock(
 const harbor = threadWithHistory("harbor", 2);
 const forest = threadWithHistory("forest", 1);
 
+const HARBOR = { environmentId: ENVIRONMENT_ID, threadId: harbor.id };
+
 /** The Galaxy page in a desktop window whose monitors the test plugs and unplugs. */
 async function openGalaxy(monitors: number, width: number, height: number) {
   localStorage.clear();
-  useGalaxyChatDrafts.setState({ drafts: {} });
+  useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
+  useGalaxyPaneStore.setState({
+    panes: [{ id: "harbor", target: { kind: "server", threadRef: HARBOR } }],
+    layout: 1,
+    activeId: "harbor",
+    fullId: null,
+    used: ["harbor"],
+    closed: [],
+  });
   localStorage.setItem(
     "swarm-galaxy:view",
-    JSON.stringify({
-      environmentId: null,
-      chatOpen: true,
-      chatThreadKey: "environment-render:harbor",
-    }),
+    JSON.stringify({ environmentId: null, chatOpen: true, chatThreadKey: null }),
+  );
+  // What the small chat of the last version had saved.
+  localStorage.setItem(
+    "swarm-galaxy:chat-drafts:v1",
+    JSON.stringify({ state: { text: { "environment-render:harbor": "Half a" } }, version: 0 }),
   );
   await using stack = new AsyncDisposableStack();
   let count = monitors;
@@ -69,6 +79,7 @@ async function openGalaxy(monitors: number, width: number, height: number) {
     allowThreadPopout: async () => {},
     revealThreadPopout: async () => {},
     revealWindow: reveal,
+    getWindowZoomFactor: () => 1,
     getLocalEnvironmentEnabled: () => true,
     getLocalEnvironmentBearerToken: async () => "render",
     getLocalEnvironmentBootstraps: () => [
@@ -133,73 +144,43 @@ async function openGalaxy(monitors: number, width: number, height: number) {
 const box = (element: Element) => element.getBoundingClientRect();
 const dock = () => document.querySelector("[data-galaxy-chat-dock]")!;
 const board = () => document.querySelector("iframe[data-galaxy-board-frame]")!;
+const messageBox = (page: Document | undefined) =>
+  page?.querySelector<HTMLElement>("[data-galaxy-chat-dock] [data-testid=composer-editor]") ?? null;
+const until = <T,>(check: () => T) => vi.waitFor(check, { timeout: 10_000 });
 
-it("keeps an unsent message, its caret and the open chat through every monitor change", async () => {
+it("keeps an unsent message and the open chat through every monitor change", async () => {
   const galaxy = await openGalaxy(1, 1280, 640);
   await using _app = galaxy.app;
-  const { screen } = galaxy;
-  const message = screen.getByRole("textbox", { name: "Chat message" });
-  await userEvent.fill(message, "Half a thought");
-  (message.element() as HTMLTextAreaElement).setSelectionRange(4, 6);
+  // The text typed in the last version's chat is there, and only moved once.
+  await until(() => expect(messageBox(document)?.textContent).toBe("Half a"));
+  expect(localStorage.getItem("swarm-galaxy:chat-drafts:v1")).toBeNull();
+  await userEvent.click(messageBox(document)!);
+  await userEvent.keyboard("{End} thought");
+  await until(() => expect(messageBox(document)!.textContent).toBe("Half a thought"));
 
   galaxy.plug(2);
   const popped = await galaxy.chatWindowOpens();
-  const poppedBox = popped.querySelector("textarea")!;
-  expect(poppedBox.value).toBe("Half a thought");
-  expect([poppedBox.selectionStart, poppedBox.selectionEnd]).toEqual([4, 6]);
-  expect(popped.body.textContent).toContain("Answer 1 for harbor");
+  await until(() => expect(messageBox(popped)?.textContent).toBe("Half a thought"));
+  await until(() => expect(popped.body.textContent).toContain("Answer 1 for harbor"));
   expect(document.querySelector("[data-galaxy-chat-dock]")).toBeNull();
+  // The search field gets a microphone, and the hidden field of the list's filter does not.
+  await until(() => expect(popped.querySelectorAll(".galaxy-field-mic")).toHaveLength(1));
 
   galaxy.plug(3);
-  await vi.waitFor(() => expect(galaxy.windows()).toBe(2));
-  expect(galaxy.chatWindow()!.document.querySelector("textarea")!.value).toBe("Half a thought");
+  await until(() => expect(galaxy.windows()).toBe(2));
+  expect(messageBox(galaxy.chatWindow()!.document)?.textContent).toBe("Half a thought");
 
   galaxy.plug(1);
-  await expect.element(message).toHaveValue("Half a thought");
+  await until(() => expect(messageBox(document)?.textContent).toBe("Half a thought"));
   expect(galaxy.chatWindow()).toBeUndefined();
-  const docked = message.element() as HTMLTextAreaElement;
-  expect([docked.selectionStart, docked.selectionEnd]).toEqual([4, 6]);
-  expect(document.activeElement).toBe(docked);
-  expect(dock().textContent).toContain("Answer 1 for harbor");
+  await until(() => expect(dock().textContent).toContain("Answer 1 for harbor"));
   // Chat shares the laptop screen with the board instead of covering it.
   expect(box(dock()).right).toBeLessThanOrEqual(box(board()).left + 1);
   expect(box(board()).width).toBeGreaterThanOrEqual(680);
 
   galaxy.plug(2);
-  await galaxy.chatWindowOpens();
-  expect(galaxy.chatWindow()!.document.querySelector("textarea")!.value).toBe("Half a thought");
-});
-
-it("sends a new chat that moves to another window on its way", async () => {
-  const release = Promise.withResolvers<void>();
-  const launched: string[] = [];
-  using _launch = answerRpc(
-    ORCHESTRATION_V2_WS_METHODS.launchThread,
-    (input: { readonly threadId: string }) =>
-      Effect.promise(async () => {
-        launched.push(input.threadId);
-        await release.promise;
-        return { threadId: input.threadId, sequence: 2 };
-      }),
-  );
-  const galaxy = await openGalaxy(1, 1280, 640);
-  await using _app = galaxy.app;
-  const { screen } = galaxy;
-  await screen.getByRole("button", { name: "New chat", exact: true }).click();
-  await userEvent.fill(screen.getByRole("textbox", { name: "Chat message" }), "Plan the pier");
-  await screen.getByRole("button", { name: "Send message" }).click();
-  await vi.waitFor(() => expect(launched).toHaveLength(1));
-  galaxy.plug(2);
-  const popped = await galaxy.chatWindowOpens();
-  // The message is still on its way, so it cannot be sent twice from the new window.
-  expect(popped.querySelector("textarea")!.readOnly).toBe(true);
-  release.resolve();
-  await vi.waitFor(() => {
-    expect(popped.querySelector("textarea")!.value).toBe("");
-    expect(JSON.parse(localStorage.getItem("swarm-galaxy:view")!).chatThreadKey).toBe(
-      `environment-render:${launched[0]}`,
-    );
-  });
+  const again = await galaxy.chatWindowOpens();
+  await until(() => expect(messageBox(again)?.textContent).toBe("Half a thought"));
 });
 
 it.each([
@@ -212,38 +193,32 @@ it.each([
     const galaxy = await openGalaxy(1, width, height);
     await using _app = galaxy.app;
     const { screen } = galaxy;
-    const message = screen.getByRole("textbox", { name: "Chat message" });
-    await userEvent.fill(message, "Unsent on the laptop");
-    const send = screen.getByRole("button", { name: "Send message" });
+    await until(() => expect(messageBox(document)?.textContent).toBe("Half a"));
+    const send = () => dock().querySelector("[data-chat-composer-form] button[type=submit]")!;
     const back = screen.getByRole("button", { name: covers ? "Back to board" : "Close chat" });
-    await vi.waitFor(() => {
-      for (const control of [message, send, back]) {
-        const { left, top, right, bottom } = box(control.element());
+    await until(() => {
+      for (const control of [messageBox(document)!, send(), back.first().element()]) {
+        const { left, top, right, bottom } = box(control);
         expect(Math.min(left, top)).toBeGreaterThanOrEqual(0);
         expect(right).toBeLessThanOrEqual(width);
         expect(bottom).toBeLessThanOrEqual(height);
       }
-      expect(box(document.querySelector("[data-galaxy-chat-scroll]")!).height).toBeGreaterThan(120);
+      expect(box(dock().querySelector(".messages-timeline-scroll")!).height).toBeGreaterThan(120);
       expect(box(dock()).right > box(board()).left + 1).toBe(covers);
     });
 
-    await back.click();
-    expect(document.querySelector("[data-galaxy-chat-dock]")).toBeNull();
+    await back.first().click();
+    await until(() => expect(document.querySelector("[data-galaxy-chat-dock]")).toBeNull());
     expect(box(board()).width).toBe(width);
-    expect(JSON.parse(localStorage.getItem("swarm-galaxy:chat-drafts:v1")!).state.text).toEqual({
-      "environment-render:harbor": "Unsent on the laptop",
-    });
 
     // The board's CHAT tab reopens it.
     galaxy.openChat();
-    await expect.element(message).toHaveValue("Unsent on the laptop");
-    (message.element() as HTMLTextAreaElement).focus();
-    await userEvent.keyboard(" today");
-    await expect.element(message).toHaveValue("Unsent on the laptop today");
-    await send.click();
-    await vi.waitFor(() =>
-      expect(JSON.stringify(dispatchedCommands())).toContain("Unsent on the laptop today"),
-    );
-    await expect.element(message).toHaveValue("");
+    await until(() => expect(messageBox(document)?.textContent).toBe("Half a"));
+    await userEvent.click(messageBox(document)!);
+    await userEvent.keyboard("{End} plan");
+    await until(() => expect(messageBox(document)!.textContent).toBe("Half a plan"));
+    await userEvent.click(send());
+    await until(() => expect(JSON.stringify(dispatchedCommands())).toContain("Half a plan"));
+    await until(() => expect(messageBox(document)!.textContent).toBe(""));
   },
 );

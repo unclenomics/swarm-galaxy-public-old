@@ -1,5 +1,5 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
@@ -81,6 +81,17 @@ vi.mock(import("../state/projects"), async (original) => {
     },
   };
 });
+vi.mock(import("./galaxy/needsYouState"), async (original) => {
+  const [actual, { keepAlive, make }] = await Promise.all([
+    original(),
+    import("effect/reactivity/Atom"),
+  ]);
+  return {
+    ...actual,
+    needsYouCountAtom: make(0).pipe(keepAlive),
+    needsYouOthersAtom: make<ReadonlyArray<NeedsYouOther>>([]).pipe(keepAlive),
+  };
+});
 vi.mock(import("../hooks/useSettings"), async (original) => ({
   ...(await original()),
   subscribeClientSettings: ((listener: () => void) => {
@@ -102,6 +113,14 @@ vi.mock(import("../threadNotifications"), async (original) => ({
   setNotificationBadge: state.badge,
 }));
 
+import {
+  mountNeedsYouWindow,
+  needsYouCountAtom,
+  type NeedsYouOther,
+  needsYouOthersAtom,
+  useNeedsYouList,
+} from "./galaxy/needsYouState";
+import { useRightPanelStore } from "../rightPanelStore";
 import { useUiStateStore } from "../uiStateStore";
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
@@ -123,6 +142,8 @@ const projectsAtom = Atom.make(
     scripts: [],
   })),
 );
+const waitingCountAtom = needsYouCountAtom as Atom.Writable<number>;
+const waitingOthersAtom = needsYouOthersAtom as Atom.Writable<ReadonlyArray<NeedsYouOther>>;
 state.shells = { set: (id, value) => registry.set(shellAtom(id), value) };
 
 class TestNotification extends EventTarget {
@@ -293,13 +314,12 @@ it("notifies for a request added while a cursor-only snapshot keeps the thread l
 });
 
 it.each(["hasPendingApprovals"] as const)(
-  "badges %s and clears when notifications are disabled",
+  "notifies of %s and withdraws it when notifications are turned off",
   async (flag) => {
     await using app = setup();
     app.start();
     state.shells.set("one", shell({ [flag]: true }));
     await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
-    expect(state.badge).toHaveBeenLastCalledWith(1);
     const notification = TestNotification.sent[0]!;
     notification.dispatchEvent(new Event("click"));
     expect(state.navigate).toHaveBeenCalledWith({
@@ -308,7 +328,6 @@ it.each(["hasPendingApprovals"] as const)(
     });
     state.mode = "sound";
     app.changeSettings();
-    expect(state.badge).toHaveBeenLastCalledWith(0);
     expect(notification.close).toHaveBeenCalled();
   },
 );
@@ -468,11 +487,9 @@ it("closes a completion notification once the thread is read on another client",
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   const notification = TestNotification.sent[0]!;
   expect(notification.title).toBe("Thread completed");
-  expect(state.badge).toHaveBeenLastCalledWith(1);
 
   state.shells.set("one", completed("2026-09-13T07:06:00.000Z"));
   expect(notification.close).toHaveBeenCalled();
-  expect(state.badge).toHaveBeenLastCalledWith(0);
 });
 
 it("stays quiet for finished turns but still alerts approvals when only notifying on need", async () => {
@@ -493,7 +510,7 @@ it("stays quiet for finished turns but still alerts approvals when only notifyin
   expect(state.sound).toHaveBeenCalledWith("input", expect.any(Function));
 });
 
-it("clears the macOS badge on focus without withdrawing the clickable banner", async () => {
+it("keeps the clickable macOS banner on focus", async () => {
   await using app = setup();
   const onNotificationBadgeClear = vi.fn<(_listener: () => void) => () => void>(() => () => {});
   using _bridge = stubGlobal("desktopBridge", {
@@ -507,12 +524,10 @@ it("clears the macOS badge on focus without withdrawing the clickable banner", a
   const first = TestNotification.sent[0]!;
   onNotificationBadgeClear.mock.calls[0]![0]();
   window.dispatchEvent(new Event("focus"));
-  expect(state.badge).toHaveBeenLastCalledWith(0);
   expect(first.close).not.toHaveBeenCalled();
 
   state.shells.set("two", shell({ hasPendingApprovals: true }));
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
-  expect(state.badge).toHaveBeenLastCalledWith(1);
   window.dispatchEvent(new Event("focus"));
   expect(first.close).not.toHaveBeenCalled();
   first.dispatchEvent(new Event("click"));
@@ -528,7 +543,6 @@ it("clears the macOS badge on focus without withdrawing the clickable banner", a
   const replacement = TestNotification.sent[2]!;
   expect(replacement.tag).not.toBe(second.tag);
   second.dispatchEvent(new Event("close"));
-  expect(state.badge).toHaveBeenLastCalledWith(1);
   window.dispatchEvent(new Event("focus"));
   app.openThread("two", "thread");
   expect(replacement.close).toHaveBeenCalledOnce();
@@ -546,7 +560,6 @@ it("gives each Windows notification for a thread its own tag and closes the prev
   const [first, second] = TestNotification.sent;
   expect(second!.tag).not.toBe(first!.tag);
   expect(first!.close).toHaveBeenCalled();
-  expect(state.badge).toHaveBeenLastCalledWith(1);
   second!.dispatchEvent(new Event("click"));
   expect(state.navigate).toHaveBeenCalledWith({
     to: "/$environmentId/$threadId",
@@ -579,7 +592,6 @@ it("follows this tab's project filter without replaying suppressed alerts", asyn
 
   useUiStateStore.setState({ sidebarProjectScopeKeys: ["one:/repo/other"] });
   expect(TestNotification.sent[0]!.close).toHaveBeenCalled();
-  expect(state.badge).toHaveBeenLastCalledWith(0);
 });
 
 it("notifies like the sidebar when the filtered project has not loaded", async () => {
@@ -596,31 +608,32 @@ it("notifies like the sidebar when the filtered project has not loaded", async (
   expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
 });
 
+const sideChat = (latestTurn: (typeof thread)["latestTurn"], hasPendingApprovals = false) => ({
+  status: "live",
+  snapshot: Option.some({
+    threads: [
+      toV2ThreadShell({ ...thread, id: "parent" }),
+      {
+        ...toV2ThreadShell({
+          ...thread,
+          id: "side-chat",
+          title: "Side question",
+          latestTurn,
+          hasPendingApprovals,
+        }),
+        lineage: {
+          rootThreadId: "parent",
+          parentThreadId: "parent",
+          relationshipToParent: "fork",
+          sideChat: true,
+        },
+      },
+    ],
+  }),
+});
+
 it("notifies when a side chat finishes", async () => {
   await using app = setup();
-  const sideChat = (latestTurn: (typeof thread)["latestTurn"], hasPendingApprovals = false) => ({
-    status: "live",
-    snapshot: Option.some({
-      threads: [
-        toV2ThreadShell({ ...thread, id: "parent" }),
-        {
-          ...toV2ThreadShell({
-            ...thread,
-            id: "side-chat",
-            title: "Side question",
-            latestTurn,
-            hasPendingApprovals,
-          }),
-          lineage: {
-            rootThreadId: "parent",
-            parentThreadId: "parent",
-            relationshipToParent: "fork",
-            sideChat: true,
-          },
-        },
-      ],
-    }),
-  });
   state.shells.set("one", sideChat(thread.latestTurn));
   app.start();
   // Its requests notify through the parent, so only the result is its own.
@@ -637,4 +650,144 @@ it("notifies when a side chat finishes", async () => {
     to: "/$environmentId/$threadId",
     params: { environmentId: EnvironmentId.make("one"), threadId: "parent" },
   });
+});
+
+it.each([
+  ["completed", "Thread completed"],
+  ["error", "Thread failed"],
+])("notifies once when a finished side chat's follow-up is %s offline", async (result, title) => {
+  await using app = setup();
+  const firstTurn = { turnId: "first", state: result, completedAt: "2026-09-13T07:00:01.000Z" };
+  const first = sideChat(firstTurn);
+  const followUp = sideChat({
+    turnId: "follow-up",
+    state: result,
+    completedAt: "2026-09-13T07:05:00.000Z",
+  });
+  state.shells.set("one", sideChat(firstTurn, true));
+  app.start();
+  // Closing a request that hid the first result must not announce it.
+  state.shells.set("one", first);
+  state.shells.set("one", { ...first, status: "cached" });
+  state.shells.set("one", followUp);
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  state.shells.set("one", { ...followUp, status: "cached" });
+  state.shells.set("one", followUp);
+  expect(TestNotification.sent.map((sent) => sent.title)).toEqual([title]);
+});
+
+it.each(["macOS notification", "toast"])(
+  "closes a side chat's %s when its parent opens with it in the panel",
+  async (surface) => {
+    await using app = setup();
+    using _bridge = stubGlobal("desktopBridge", {
+      getClientPlatform: () => "darwin",
+      onNotificationBadgeClear: () => () => {},
+      revealWindow: async () => {},
+    });
+    const parentRef = {
+      environmentId: EnvironmentId.make("one"),
+      threadId: ThreadId.make("parent"),
+    };
+    useRightPanelStore.getState().openThread(parentRef, ThreadId.make("side-chat"));
+    await using cleanup = new AsyncDisposableStack();
+    cleanup.defer(() => useRightPanelStore.getState().removeThread(parentRef));
+    state.inApp = true;
+    focused = surface === "toast";
+    state.toast.mockReturnValue("side-chat-toast");
+    state.shells.set("one", sideChat(thread.latestTurn));
+    app.start();
+    app.openThread("one", "elsewhere");
+    state.shells.set(
+      "one",
+      sideChat({ turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" }),
+    );
+    const sent = () => (surface === "toast" ? state.toast.mock.calls : TestNotification.sent);
+    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+
+    focused = true;
+    window.dispatchEvent(new Event("focus"));
+    app.openThread("one", "parent");
+    if (surface === "toast") expect(state.closeToast).toHaveBeenCalledWith("side-chat-toast");
+    else expect(TestNotification.sent[0]!.close).toHaveBeenCalledOnce();
+  },
+);
+
+it("counts what waits on the taskbar, whatever the notification setting", async () => {
+  await using app = setup();
+  state.mode = "off";
+  registry.set(waitingCountAtom, 2);
+  app.start();
+  expect(state.badge).toHaveBeenLastCalledWith(2);
+  registry.set(waitingCountAtom, 3);
+  expect(state.badge).toHaveBeenLastCalledWith(3);
+
+  // The desktop app took it off while a window had the focus.
+  state.badge.mockClear();
+  window.dispatchEvent(new Event("blur"));
+  expect(state.badge).toHaveBeenLastCalledWith(3);
+
+  registry.set(waitingCountAtom, 0);
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+});
+
+const workerQuestion = (token: string): NeedsYouOther => ({
+  type: "worker-question",
+  key: `worker:${token}`,
+  closesAt: SHELL_NOW.epochMilliseconds,
+  since: 0,
+  question: {
+    key: `worker:${token}`,
+    task: "AB-12",
+    ask: "Which password does the shop use?",
+    options: [{ label: "The old one", consequence: null }],
+    recommendation: null,
+    steps: [],
+    verify: null,
+    token,
+    closesAt: SHELL_NOW.epochMilliseconds,
+  },
+});
+
+it("tells of a worker's question without its words, and opens the list from it", async () => {
+  await using app = setup();
+  useNeedsYouList.getState().setOpen(false);
+  registry.set(waitingOthersAtom, [workerQuestion("before")]);
+  app.start();
+  registry.set(waitingOthersAtom, [workerQuestion("before"), workerQuestion("new")]);
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  const notification = TestNotification.sent[0]!;
+  expect(notification.title).toBe("A worker asks you something");
+  expect(notification.options.body).toBe("AB-12");
+
+  notification.dispatchEvent(new Event("click"));
+  expect(state.navigate).toHaveBeenCalledWith({ to: "/galaxy" });
+  expect(useNeedsYouList.getState().open).toBe(true);
+});
+
+it("leaves the list in the window where something is typed in it", async () => {
+  await using app = setup();
+  const bringForward = vi.fn();
+  using stack = new DisposableStack();
+  stack.defer(mountNeedsYouWindow("window:second", { holdsText: () => true, bringForward }));
+  useNeedsYouList.getState().setOpen(true, "window:second");
+  registry.set(waitingOthersAtom, []);
+  app.start();
+  registry.set(waitingOthersAtom, [workerQuestion("new")]);
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  state.navigate.mockClear();
+  TestNotification.sent[0]!.dispatchEvent(new Event("click"));
+  expect(bringForward).toHaveBeenCalledOnce();
+  expect(state.navigate).not.toHaveBeenCalled();
+  expect(useNeedsYouList.getState()).toMatchObject({ open: true, place: "window:second" });
+});
+
+it("withdraws the notification of a question that closed", async () => {
+  await using app = setup();
+  registry.set(waitingOthersAtom, []);
+  app.start();
+  registry.set(waitingOthersAtom, [workerQuestion("new")]);
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  registry.set(waitingOthersAtom, []);
+  expect(TestNotification.sent[0]!.close).toHaveBeenCalled();
 });

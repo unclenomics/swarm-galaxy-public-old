@@ -32,6 +32,8 @@ export interface SideChatParentPanel {
   readonly hostRef: ScopedThreadRef;
   readonly openToolDiff: (target: ToolCallDiffTarget) => void;
   readonly runShellCommand: (command: string) => void;
+  /** Set for one of several chats side by side. The one in use takes the keyboard. */
+  readonly pane?: { readonly active: boolean };
 }
 
 /**

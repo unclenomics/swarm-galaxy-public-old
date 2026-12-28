@@ -10,13 +10,12 @@ export function isGalaxyPage(pathname: string) {
   return pathname === GALAXY_HOME_PATH || pathname === `${GALAXY_HOME_PATH}/`;
 }
 
-/** Legacy T3 chat/thread/index routes that Settings/Usage must never return to in the GE-first shell. */
+/** Paths that only lead somewhere else, which Settings and Usage must never return to. */
 export function isLegacyChatReturnPath(pathname: string) {
   return (
     pathname === "/" ||
     pathname === "/new" ||
     pathname === "/new/" ||
-    pathname.startsWith("/draft/") ||
     pathname.startsWith("/threads/") ||
     pathname.startsWith("/linked/")
   );
@@ -39,7 +38,8 @@ export function isAppModalPage(pathname: string) {
 
 export function isSidebarUtilityPage(pathname: string) {
   return (
-    pathname.startsWith("/projects/") || /^\/(pull-requests|issues|workflows)\/?$/.test(pathname)
+    pathname.startsWith("/projects/") ||
+    /^\/(pull-requests|issues|workflows|wrapped)\/?$/.test(pathname)
   );
 }
 
@@ -123,7 +123,7 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
     appModalEntryKeys = [];
     const returnLocation = appModalReturnLocations.at(-1);
     const threadTarget = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
-    const isLegacyChatReturn = threadTarget !== null || isLegacyChatReturnPath(pathname);
+    const isLegacyChatReturn = isLegacyChatReturnPath(pathname);
     // Leaving the importer forward closes Settings too: step back to the page Settings opened
     // over and push again, so the modal's entries are dropped as when Settings closes.
     if (
@@ -148,7 +148,7 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
       href,
       historyIndex,
       isHistoryEntry: href === router.state.location.href,
-      threadTarget: null,
+      threadTarget,
       isImporterOverAppModal: isOverAppModal && isImporterPage(pathname),
     });
     if (!isSidebarUtilityPage(pathname)) mainAppHref = href;
@@ -180,6 +180,11 @@ export function isAppModalReturningToGalaxy(): boolean {
   return isGalaxyHref(href);
 }
 
+/** The board or a chat, which stay mounted under Settings and Usage. */
+function returnsToWorkspace(location: AppModalReturnLocation): boolean {
+  return location.threadTarget !== null || isGalaxyHref(location.href);
+}
+
 export function useNavigateToMainApp() {
   const navigate = useNavigate();
   return () => {
@@ -191,12 +196,13 @@ export function useNavigateToMainApp() {
   };
 }
 
-/** Closes Settings or Usage directly to `/galaxy`, preserving a mounted `/galaxy` entry when present. */
+/** Closes Settings or Usage to the board or the chats it opened over, or else to `/galaxy`. */
 export function useReturnToGalaxy() {
   const navigate = useNavigate();
   const closeAppModal = useCloseAppModal();
   return () => {
-    if (isAppModalReturningToGalaxy()) {
+    const returnLocation = appModalReturnLocations.at(-1);
+    if (returnLocation !== undefined && returnsToWorkspace(returnLocation)) {
       return closeAppModal();
     }
     dismissAppModalEntries(appModalEntryKeys);
@@ -214,9 +220,7 @@ export function useCloseAppModal() {
     const candidateHref = returnLocation?.href;
     const candidatePathname = candidateHref?.split(/[?#]/, 1)[0] ?? "";
     const isValidReturn =
-      returnLocation !== undefined &&
-      returnLocation.threadTarget === null &&
-      !isLegacyChatReturnPath(candidatePathname);
+      returnLocation !== undefined && !isLegacyChatReturnPath(candidatePathname);
     if (!isValidReturn) {
       dismissAppModalEntries(appModalEntryKeys);
       appModalEntryKeys = [];
@@ -229,11 +233,11 @@ export function useCloseAppModal() {
     // client navigation.
     if (!(returnIndex >= initialHistoryIndex && steps > 0))
       return navigate({ href, replace: true });
-    // Stepping back past this document's first entry reloads the page, and stepping past a
-    // mounted /galaxy entry to an earlier route (e.g. /pair or /welcome) would unmount
-    // GalaxyPage and reload the board iframe. Step directly back to the return entry and
-    // dismiss the modal entries so Forward does not reopen Settings.
-    if (returnIndex === initialHistoryIndex || isGalaxyHref(href)) {
+    // Stepping back past this document's first entry reloads the page, and stepping past the
+    // board or a chat to an earlier route (e.g. /pair or /welcome) would unmount GalaxyPage
+    // and reload the board iframe. Step directly back to the return entry and dismiss the
+    // modal entries so Forward does not reopen Settings.
+    if (returnIndex === initialHistoryIndex || returnsToWorkspace(returnLocation)) {
       dismissAppModalEntries(appModalEntryKeys);
       return router.history.go(-steps);
     }

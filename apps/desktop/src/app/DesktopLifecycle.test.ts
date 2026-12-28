@@ -130,6 +130,7 @@ function layerDesktopWindow(
     zoomMain: () => Effect.void,
     allowThreadPopout: () => Effect.void,
     revealThreadPopout: () => Effect.void,
+    copyGalaxyPlacements: () => Effect.void,
     threadPopout: () => Effect.succeedNone,
     runMainContentsCommand: () => Effect.void,
     syncAppearance: Effect.void,

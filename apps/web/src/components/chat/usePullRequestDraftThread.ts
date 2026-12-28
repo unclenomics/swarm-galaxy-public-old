@@ -19,6 +19,7 @@ import {
   useComposerDraftStore,
   DraftId,
 } from "../../composerDraftStore";
+import { isPaneDraft } from "../../paneDrafts";
 import { openPullRequestThreadDialog } from "./ChatOverlayHosts";
 interface PullRequestDraftThreadInput {
   readonly routeKind: "server" | "draft";
@@ -80,7 +81,11 @@ export function usePullRequestDraftThread(input: PullRequestDraftThreadInput) {
       activeProject,
       projectGroupingSettings,
     );
-    const storedDraftSession = getDraftSessionByLogicalProjectKey(logicalProjectKey);
+    // Of several unsent chats in the project, the one the dialog was opened from takes it.
+    const storedDraftSession =
+      draftId && isPaneDraft(draftId)
+        ? null
+        : getDraftSessionByLogicalProjectKey(logicalProjectKey);
     if (storedDraftSession) {
       setDraftThreadContext(storedDraftSession.draftId, input);
       setLogicalProjectDraftThreadId(

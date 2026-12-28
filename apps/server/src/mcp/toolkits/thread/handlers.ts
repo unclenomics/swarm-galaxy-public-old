@@ -37,6 +37,10 @@ import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
+import {
+  isUserOnlyQuestion,
+  USER_ONLY_QUESTION_NOTE,
+} from "../../../orchestration-v2/userOnlyQuestion.ts";
 import { ThreadToolkit } from "./tools.ts";
 
 function cutQueuedText(text: string, limit: number) {
@@ -356,7 +360,11 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         }
         const requestId = yield* required(input.requestId, "requestId");
         const { item } = yield* readQuestion({ threadId: input.threadId, requestId });
-        return { requestId, questions: item.questions };
+        return {
+          requestId,
+          ...(isUserOnlyQuestion(item) ? { userOnly: USER_ONLY_QUESTION_NOTE } : {}),
+          questions: item.questions,
+        };
       }),
     ),
     writesThread((input) =>
@@ -370,6 +378,12 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           threadId: input.threadId,
           requestId,
         });
+        if (isUserOnlyQuestion(item)) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: USER_ONLY_QUESTION_NOTE,
+          });
+        }
         const questionIds = new Set(item.questions.map((question) => question.id));
         const result = yield* threads
           .dispatch({
@@ -470,7 +484,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                   : dispatchFailure(error),
               ),
             );
-            const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
+            const result = yield* threads
+              .dispatch({ ...command, keepContextLinks: true })
+              .pipe(Effect.mapError(dispatchFailure));
             return { sequence: result.sequence };
           }
           case "reorder": {
@@ -483,7 +499,23 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             }));
           }
           case "promote_to_steer": {
-            const targetRunId = yield* required(input.targetRunId, "targetRunId");
+            const { targetRunId } = input;
+            if (targetRunId === undefined) {
+              const { threads, projection } = yield* readThread(input.threadId);
+              const steered = yield* threads
+                .steerQueuedRun({
+                  threadId: projection.thread.id,
+                  commandId: yield* newCommandId(),
+                  queuedRunId: runId,
+                })
+                .pipe(Effect.mapError(dispatchFailure));
+              if (steered) return { delivery: "steered" as const };
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message:
+                  "The thread has no running turn that can take this message now, so it stays queued.",
+              });
+            }
             return yield* dispatch(input.threadId, (common) => ({
               ...common,
               type: "queued-message.promote-to-steer",

@@ -28,6 +28,7 @@ import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
+import { GalaxyMessageActions } from "../galaxy/GalaxyMessageActions";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
@@ -304,6 +305,13 @@ function AssistantMessageMeta({
       ) : null}
       {!message.streaming && projectedItem ? (
         <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
+      ) : null}
+      {!message.streaming && message.text ? (
+        <GalaxyMessageActions
+          threadRef={ctx.threadRef}
+          messageId={message.id}
+          text={message.text}
+        />
       ) : null}
       {!copyStreaming && message.text?.trim() && (
         <ReadAloudButton

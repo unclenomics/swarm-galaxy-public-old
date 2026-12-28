@@ -9,7 +9,11 @@ import {
   feedbackTraceLines,
   feedbackTraceSummary,
 } from "@t3tools/client-runtime/feedback-request";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
+  canExtendSecretRequest,
+  requestSecondsLeft,
+  requestTimeLeft,
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
@@ -52,6 +56,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { openUrl } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
@@ -190,6 +195,51 @@ function SecretRequestCard(props: {
   );
 }
 
+/** How long the form stays open by the server's clock, and the button that moves it. */
+function PrivateFormTime(props: {
+  readonly environmentId: EnvironmentId;
+  readonly item: SecretRequestItem;
+  readonly onError: (message: string | null) => void;
+}) {
+  const { environmentId, item, onError } = props;
+  const theme = useTheme();
+  const m = useMessages();
+  const [extending, setExtending] = useState(false);
+  const nowMs = useSecondClock(item.expiresAt !== undefined);
+  const secondsLeft = requestSecondsLeft(item.expiresAt, toServerClock(environmentId, nowMs));
+  if (secondsLeft === null) return null;
+  const giveMoreTime = async () => {
+    setExtending(true);
+    onError(null);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.extendSecretRequest,
+      { environmentId, input: { threadId: item.threadId, turnItemId: item.id } },
+      answerOptions,
+    );
+    setExtending(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      onError(secretRequestFailureMessage(squashAtomCommandFailure(result), mNow));
+    }
+  };
+  return (
+    <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <Text fontSize={12} color={theme.warning} layout={{ flex: 1 }}>
+        {m(msg`Closes in ${{ time: requestTimeLeft(secondsLeft) }}`)}
+      </Text>
+      {canExtendSecretRequest(item) ? (
+        <Button
+          label={m(msg("Give me longer"))}
+          tone="text"
+          compact
+          disabled={extending}
+          onPress={() => void giveMoreTime()}
+        />
+      ) : null}
+    </View>
+  );
+}
+
 /**
  * The value is typed into a native secure alert (no inline field: alpha.17's TextInput cannot
  * mask), handed straight to the RPC and dropped; it never enters React state, so a failed
@@ -203,6 +253,10 @@ function PendingSecretRequest(props: {
   const m = useMessages();
   const { item } = props;
   const inputs = secretRequestInputs(item, m);
+  const nowMs = useSecondClock(item.expiresAt !== undefined);
+  // The server closes the form a moment later. What is typed until then could not be saved.
+  const expired =
+    requestSecondsLeft(item.expiresAt, toServerClock(props.environmentId, nowMs)) === 0;
   const multiple = item.fields !== undefined;
   const configAtom = serverEnvironment.configValueAtom(props.environmentId);
   const supportsReferences = useAtomValue(
@@ -264,7 +318,8 @@ function PendingSecretRequest(props: {
   // With no inline field to fill, a pasted key is confirmed in an alert, then answers the request.
   const fill = useEffectEvent((value: string, consume: () => void) => {
     const [input] = inputs;
-    if (inFlight.current || source !== null || multiple || input === undefined) return false;
+    if (inFlight.current || expired || source !== null || multiple || input === undefined)
+      return false;
     void guarded(async () => {
       const confirmed = await confirmAlert({
         title: alertTitle,
@@ -326,6 +381,7 @@ function PendingSecretRequest(props: {
 
   return (
     <Card>
+      <PrivateFormTime environmentId={props.environmentId} item={item} onError={setError} />
       <RequestTitle title={item.label} detail={item.reason} singleLine />
       {link !== null ? (
         <View layout={{ gap: 6 }}>
@@ -372,7 +428,7 @@ function PendingSecretRequest(props: {
         <RequestField
           key={source.id}
           placeholder={source.referencePlaceholder}
-          editable={!submitting}
+          editable={!submitting && !expired}
           onChange={(text) => {
             setReference(text);
             setError(null);
@@ -386,7 +442,7 @@ function PendingSecretRequest(props: {
           icon="lock"
           tone="primary"
           fullWidth
-          disabled={submitting}
+          disabled={submitting || expired}
           onPress={() => void enterValues()}
         />
       ) : (
@@ -394,7 +450,7 @@ function PendingSecretRequest(props: {
           label={m(msg("Save securely"))}
           tone="primary"
           fullWidth
-          disabled={submitting || reference.trim().length === 0}
+          disabled={submitting || expired || reference.trim().length === 0}
           onPress={() => void saveReference()}
         />
       )}

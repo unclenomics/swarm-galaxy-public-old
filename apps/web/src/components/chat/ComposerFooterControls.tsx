@@ -1,7 +1,7 @@
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { createModelSelection } from "@t3tools/shared/model";
+import { createModelSelection, normalizeSelectionOptions } from "@t3tools/shared/model";
 import { T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, memo, use, useId, useRef, useState } from "react";
 
@@ -13,6 +13,7 @@ import { focusRequestedPermission, useComposerMenuProps } from "./composerEventS
 import { ComposerPrimaryActions, type ComposerStopHandle } from "./ComposerPrimaryActions";
 import { resolveModelPickerSelectedModel } from "./ModelPickerContent";
 import { ProviderModelPicker } from "./ProviderModelPicker";
+import { rememberedModelOptions } from "./useComposerSelection";
 import { resolveRuntimeModeOption } from "./runtimeModeConfig";
 import { useComposerMenuState } from "./useComposerMenuState";
 import {
@@ -272,19 +273,7 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
   );
 });
 
-/**
- * The composer's model picker. It owns the single- and multi-model selection
- * handlers so they are cached against the selection state, not rebuilt on
- * every ChatComposer render.
- */
-export function ComposerModelPicker({
-  multipleModelsEnabled,
-  multipleModelSelections,
-  onMultipleModelSelectionsChange,
-  selectedModelSelection,
-  onProviderModelSelect,
-  ...pickerProps
-}: Omit<
+type ComposerModelPickerProps = Omit<
   ComponentProps<typeof ProviderModelPicker>,
   "selectedModels" | "onToggleModel" | "onInstanceModelChange"
 > & {
@@ -299,34 +288,88 @@ export function ComposerModelPicker({
     model: string,
     options?: { focusComposer?: boolean },
   ) => void;
-}) {
-  const { instanceEntries, modelOptionsByInstance } = pickerProps;
-  const toggleModel = (instanceId: ProviderInstanceId, model: string) => {
-    const current = multipleModelSelections ?? [selectedModelSelection];
-    const matchesModel = (selection: ModelSelection) => {
-      if (selection.instanceId !== instanceId) return false;
-      const entry = instanceEntries.find((entry) => entry.instanceId === selection.instanceId);
-      const resolvedModel = resolveModelPickerSelectedModel({
-        driverKind: entry?.driverKind,
-        model: selection.model,
-        options: modelOptionsByInstance?.get(selection.instanceId) ?? [],
-      });
-      return (resolvedModel?.slug ?? selection.model) === model;
-    };
-    const exists = current.some(matchesModel);
-    const next = exists
-      ? current.filter((selection) => !matchesModel(selection))
-      : [...current, createModelSelection(instanceId, model)];
-    if (next.length > 1) {
-      onMultipleModelSelectionsChange(next);
-    } else {
-      onMultipleModelSelectionsChange(null);
-      const remaining = next[0] ?? selectedModelSelection;
-      onProviderModelSelect(remaining.instanceId, remaining.model, {
-        focusComposer: false,
-      });
-    }
+};
+
+/** Adds a model to the ones the message goes to, or takes it out. One model is always left. */
+export function toggleComposerModel(
+  {
+    instanceEntries,
+    modelOptionsByInstance,
+    multipleModelSelections,
+    onMultipleModelSelectionsChange,
+    selectedModelSelection,
+    onProviderModelSelect,
+  }: Pick<
+    ComposerModelPickerProps,
+    | "instanceEntries"
+    | "modelOptionsByInstance"
+    | "multipleModelSelections"
+    | "onMultipleModelSelectionsChange"
+    | "selectedModelSelection"
+    | "onProviderModelSelect"
+  >,
+  instanceId: ProviderInstanceId,
+  model: string,
+) {
+  const current = multipleModelSelections ?? [selectedModelSelection];
+  const entry = instanceEntries.find((entry) => entry.instanceId === instanceId);
+  const matchesModel = (selection: ModelSelection) => {
+    if (selection.instanceId !== instanceId) return false;
+    const resolvedModel = resolveModelPickerSelectedModel({
+      driverKind: entry?.driverKind,
+      model: selection.model,
+      options: modelOptionsByInstance?.get(selection.instanceId) ?? [],
+    });
+    return (resolvedModel?.slug ?? selection.model) === model;
   };
+  const exists = current.some(matchesModel);
+  const next = exists
+    ? current.filter((selection) => !matchesModel(selection))
+    : [
+        ...current,
+        normalizeSelectionOptions(
+          createModelSelection(instanceId, model, rememberedModelOptions(instanceId, model)),
+          entry?.driverKind,
+          entry?.models.find((candidate) => candidate.slug === model)?.capabilities,
+        ),
+      ];
+  if (next.length > 1) {
+    onMultipleModelSelectionsChange(next);
+  } else {
+    onMultipleModelSelectionsChange(null);
+    const remaining = next[0] ?? selectedModelSelection;
+    onProviderModelSelect(remaining.instanceId, remaining.model, {
+      focusComposer: false,
+    });
+  }
+}
+
+/**
+ * The composer's model picker. It owns the single- and multi-model selection
+ * handlers so they are cached against the selection state, not rebuilt on
+ * every ChatComposer render.
+ */
+export function ComposerModelPicker({
+  multipleModelsEnabled,
+  multipleModelSelections,
+  onMultipleModelSelectionsChange,
+  selectedModelSelection,
+  onProviderModelSelect,
+  ...pickerProps
+}: ComposerModelPickerProps) {
+  const toggleModel = (instanceId: ProviderInstanceId, model: string) =>
+    toggleComposerModel(
+      {
+        instanceEntries: pickerProps.instanceEntries,
+        modelOptionsByInstance: pickerProps.modelOptionsByInstance,
+        multipleModelSelections,
+        onMultipleModelSelectionsChange,
+        selectedModelSelection,
+        onProviderModelSelect,
+      },
+      instanceId,
+      model,
+    );
   return (
     <ProviderModelPicker
       {...pickerProps}

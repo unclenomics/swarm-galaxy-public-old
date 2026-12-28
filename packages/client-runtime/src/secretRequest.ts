@@ -187,6 +187,54 @@ export function secretRequestReasonParts(item: Pick<SecretRequestItem, "url" | "
   return { before, link, after };
 }
 
+/** Seconds until `at` by the server's clock, never below zero; null without a readable time. */
+export function requestSecondsLeft(at: string | undefined, serverNowMs: number): number | null {
+  const closesAtMs = at === undefined ? Number.NaN : Date.parse(at);
+  return Number.isFinite(closesAtMs)
+    ? Math.max(0, Math.ceil((closesAtMs - serverNowMs) / 1_000))
+    : null;
+}
+
+/** A countdown as `8:41`, or `1:08:41` from an hour up. */
+export function requestTimeLeft(secondsLeft: number): string {
+  const seconds = String(secondsLeft % 60).padStart(2, "0");
+  const minutes = Math.floor(secondsLeft / 60);
+  return minutes < 60
+    ? `${minutes}:${seconds}`
+    : `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}:${seconds}`;
+}
+
+/** Whether the server still lets the user move the form's close time. */
+export function canExtendSecretRequest(
+  item: Pick<SecretRequestItem, "expiresAt" | "extendableUntil">,
+): boolean {
+  return (
+    item.expiresAt !== undefined &&
+    item.extendableUntil !== undefined &&
+    Date.parse(item.expiresAt) < Date.parse(item.extendableUntil)
+  );
+}
+
+type PrivateFormItem =
+  | Pick<SecretRequestItem, "type" | "secretStatus">
+  | { readonly type: Exclude<OrchestrationV2TurnItem["type"], "secret_request"> };
+
+/** Whether a person can still fill in this item. */
+export function isOpenPrivateForm(item: PrivateFormItem): boolean {
+  return item.type === "secret_request" && item.secretStatus === "pending";
+}
+
+/**
+ * Whether the thread has a private form a person can still fill in. A message that reaches the
+ * running turn closes it, so clients ask before they send one. Reads the thread's own items, which
+ * keep an open form whose row is outside the loaded history.
+ */
+export function hasOpenPrivateForm(
+  thread: { readonly turnItems: ReadonlyArray<PrivateFormItem> } | null,
+): boolean {
+  return thread?.turnItems.some(isOpenPrivateForm) ?? false;
+}
+
 export type SecretRequestDisplay =
   | { readonly kind: "pending" }
   | { readonly kind: "pending-elsewhere"; readonly label: string }

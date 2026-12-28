@@ -6,6 +6,7 @@ import { useNavigate } from "@tanstack/react-router";
 import * as Atom from "effect/reactivity/Atom";
 import { useGT, useMessages } from "gt-react";
 import { MessagesSquareIcon } from "lucide-react";
+import { use } from "react";
 import {
   formatHostedThreadLink,
   guessThreadLinkRef,
@@ -20,6 +21,7 @@ import { useThreadRefs } from "../../state/entities";
 import { readPreparedConnection } from "../../state/session";
 import { useEnvironmentConnected, useEnvironmentSaved } from "../../state/environments";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { openLinkedThreadRead } from "../../lib/sideChatPane";
 import { useLinkedEnvironmentLabel } from "../../state/peerLinks";
 import { orchestrationEnvironment } from "../../state/orchestration";
@@ -27,6 +29,9 @@ import { useEnvironmentQuery } from "../../state/query";
 import { environmentThreadShells } from "../../state/threads";
 import { ContextChip, ContextChipLabel } from "../ContextChip";
 import { UnresolvedChip } from "../contextChipParts";
+import { rememberLinkedChat } from "../galaxy/galaxyLinkedChats";
+import { GalaxyPaneContext } from "../galaxy/galaxyPaneContext";
+import { useOpenChatBeside } from "../galaxy/useOpenChatBeside";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -63,6 +68,9 @@ export function MarkdownThreadLink(props: {
   const messages = useMessages();
   const navigate = useNavigate();
   const trigger = useSideThreadTrigger();
+  const openChatBeside = useOpenChatBeside();
+  const inPane = use(GalaxyPaneContext);
+  const view = useOwnerWindow();
   const panelRef = props.threadRef ?? null;
   const candidates = threadLinkCandidates(props.link, props.environmentId);
   const writtenRef = candidates[0]!;
@@ -118,22 +126,28 @@ export function MarkdownThreadLink(props: {
         render={
           <ContextChip
             kind="thread"
+            data-chat-tile=""
             render={
               <button
                 type="button"
                 {...trigger(
-                  (intent) =>
-                    openLinkedThreadRead({
-                      panelRef,
-                      target: {
-                        viaEnvironmentId: props.environmentId,
-                        ...writtenRef,
-                        label: linkedLabel,
-                        title: knownTitle,
-                      },
-                      intent,
-                      navigate,
-                    }),
+                  (intent) => {
+                    const target = {
+                      viaEnvironmentId: props.environmentId,
+                      ...writtenRef,
+                      label: linkedLabel,
+                      title: knownTitle,
+                    };
+                    // Swarm Galaxy reads it in a pane of its own unless the side panel was asked for.
+                    if (inPane && intent !== "panel") {
+                      openChatBeside(
+                        rememberLinkedChat(target),
+                        view.document.querySelector("[data-galaxy-chat-dock]"),
+                      );
+                      return;
+                    }
+                    openLinkedThreadRead({ panelRef, target, intent, navigate });
+                  },
                   // Outside a thread there is no panel to read it in.
                   { panel: panelRef !== null },
                 )}
@@ -144,6 +158,9 @@ export function MarkdownThreadLink(props: {
           >
             <MessagesSquareIcon />
             <ContextChipLabel>{title}</ContextChipLabel>
+            <span className="ms-[0.3em] max-w-[8em] shrink-0 self-center truncate text-xs text-muted-foreground">
+              {linkedLabel}
+            </span>
           </ContextChip>
         }
         label={gt`Read the thread on ${{ label: linkedLabel }}`}

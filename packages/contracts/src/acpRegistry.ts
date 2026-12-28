@@ -146,6 +146,10 @@ export const AcpRegistryAcceptUrlAuthResult = Schema.Struct({
 });
 export type AcpRegistryAcceptUrlAuthResult = typeof AcpRegistryAcceptUrlAuthResult.Type;
 
+export const AcpRegistryDeclineUrlAuthResult = Schema.Struct({
+  declined: Schema.Boolean,
+});
+
 const AcpRegistrySessionId = TrimmedNonEmptyString.check(Schema.isMaxLength(1_024));
 const AcpRegistrySessionPath = NonBlankString.check(Schema.isMaxLength(4_096));
 

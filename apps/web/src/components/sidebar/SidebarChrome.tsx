@@ -1,4 +1,4 @@
-import { ArrowLeftIcon, ArrowRightIcon, OrbitIcon, SettingsIcon } from "lucide-react";
+import { ArrowLeftIcon, ArrowRightIcon, GiftIcon, OrbitIcon, SettingsIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -14,6 +14,7 @@ import {
 } from "../../navigationHistory";
 import { hasMcpFailuresAtom } from "../../state/presentation";
 import { primaryServerKeybindingsAtom } from "../../state/server";
+import { useWrappedUnopened } from "../../state/wrappedNotice";
 import { cn } from "../../lib/utils";
 import { T3Wordmark } from "../T3Wordmark";
 import {
@@ -240,6 +241,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
   const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
+  const isWrappedUnopened = useWrappedUnopened();
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -252,6 +254,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const handleGalaxyClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/galaxy" });
+  };
+
+  const handleWrappedClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/wrapped" });
   };
 
   const handleBackClick = () => {
@@ -292,6 +299,21 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             icon={<OrbitIcon />}
             label={GALAXY_VIEW_NAME}
             onClick={handleGalaxyClick}
+          />
+          <SidebarUtilityItem
+            icon={
+              <>
+                <GiftIcon />
+                {isWrappedUnopened ? (
+                  <span
+                    aria-hidden
+                    className="absolute right-1 top-1 size-2 rounded-full bg-primary ring-2 ring-sidebar"
+                  />
+                ) : null}
+              </>
+            }
+            label={gt`Wrapped 2026`}
+            onClick={handleWrappedClick}
           />
         </>
       )}

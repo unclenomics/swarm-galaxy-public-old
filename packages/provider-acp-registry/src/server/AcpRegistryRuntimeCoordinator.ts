@@ -98,6 +98,10 @@ export class AcpRegistryRuntimeCoordinator extends Context.Service<
     readonly acceptUrlAuthentication: (
       input: AcpRegistryAcceptUrlAuthInput,
     ) => Effect.Effect<boolean>;
+    /** Answers the agent now, instead of leaving it to wait out the link. */
+    readonly declineUrlAuthentication: (
+      input: AcpRegistryAcceptUrlAuthInput,
+    ) => Effect.Effect<boolean>;
     readonly getUrlAuthAction: (
       instanceId: ProviderInstanceId,
     ) => Effect.Effect<Option.Option<AcpRegistryUrlAuthAction>>;
@@ -303,6 +307,13 @@ const make = Effect.gen(function* () {
       return yield* Deferred.succeed(pending.consent, true);
     });
 
+  const declineUrlAuthentication: AcpRegistryRuntimeCoordinator["Service"]["declineUrlAuthentication"] =
+    Effect.fn("AcpRegistryRuntimeCoordinator.declineUrlAuthentication")(function* (input) {
+      const pending = (yield* SubscriptionRef.get(pendingUrlAuthActions)).get(input.instanceId);
+      if (pending?.action.elicitationId !== input.elicitationId) return false;
+      return yield* Deferred.succeed(pending.consent, false);
+    });
+
   const getUrlAuthAction: AcpRegistryRuntimeCoordinator["Service"]["getUrlAuthAction"] = Effect.fn(
     "AcpRegistryRuntimeCoordinator.getUrlAuthAction",
   )(function* (instanceId) {
@@ -334,6 +345,7 @@ const make = Effect.gen(function* () {
     getLiveConfigurationWithRevision,
     watchLiveConfiguration,
     requestUrlAuthentication,
+    declineUrlAuthentication,
     acceptUrlAuthentication,
     getUrlAuthAction,
     watchUrlAuthAction,

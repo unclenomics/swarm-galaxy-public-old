@@ -28,14 +28,22 @@ let state: WorktreeLayoutApprovalState = { request: null, open: false };
 let resolvePending: ((approved: boolean) => void) | null = null;
 let lastRequestId = 0;
 const listeners = new Set<() => void>();
+const watchers = new Set<() => void>();
 
 function publish(next: WorktreeLayoutApprovalState): void {
   state = next;
   for (const listener of listeners) listener();
+  for (const watcher of watchers) watcher();
 }
 
 export function readWorktreeLayoutApprovalState(): WorktreeLayoutApprovalState {
   return state;
+}
+
+/** For a view that only counts the open question. It does not stand in for the dialog host. */
+export function watchWorktreeLayoutApproval(watcher: () => void): () => void {
+  watchers.add(watcher);
+  return () => void watchers.delete(watcher);
 }
 
 /** Only the dialog host subscribes; when it unmounts, an open question resolves as declined. */

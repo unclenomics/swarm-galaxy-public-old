@@ -3,7 +3,13 @@ import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { dismissContextMenu } from "../contextMenuFallback";
 import { useRightPanelStore } from "../rightPanelStore";
 import { threadPopoutWindow } from "../threadPopoutStore";
-import { isShadowRootOfAnyWindow } from "./ownerWindow";
+import { privateTypingWasCutOff, watchPrivateTyping } from "./privateTyping";
+import { isInSideChatPane } from "./sideChatPane";
+import {
+  isElementOfAnyWindow,
+  isHTMLElementOfAnyWindow,
+  isShadowRootOfAnyWindow,
+} from "./ownerWindow";
 
 const AREA_SELECTOR = "[data-workspace-area]";
 // Excludes non-modal notifications and non-dialog popups; recovery focuses only open dialogs.
@@ -50,7 +56,7 @@ function isWorkspaceElementVisible(element: HTMLElement): boolean {
   const root = element.getRootNode();
   if (
     isShadowRootOfAnyWindow(root) &&
-    root.host instanceof HTMLElement &&
+    isHTMLElementOfAnyWindow(root.host) &&
     !isWorkspaceElementVisible(root.host)
   )
     return false;
@@ -133,7 +139,7 @@ export function createWorkspaceFocusController(doc: Document) {
     // Window activation refocuses the same element; only focus arriving from elsewhere counts.
     const arrived = event.target !== previousTarget;
     previousTarget = event.target;
-    if (!(event.target instanceof HTMLElement)) return;
+    if (!isHTMLElementOfAnyWindow(event.target)) return;
     const area = workspaceArea(event.target);
     if (!area?.dataset.workspaceArea) return;
     if (arrived && standsInFor(event.target, area)) markKeyboardArea(event.target);
@@ -141,8 +147,8 @@ export function createWorkspaceFocusController(doc: Document) {
     const key = area.dataset.workspaceFocusKey ?? lastArea;
     lastFocused.delete(key);
     // Custom file trees retarget focusin to their nonfocusable shadow host.
-    const target = event.composedPath().find((element) => element instanceof HTMLElement);
-    lastFocused.set(key, target instanceof HTMLElement ? target : event.target);
+    const target = event.composedPath().find(isHTMLElementOfAnyWindow);
+    lastFocused.set(key, target ?? event.target);
     // Surface history must not retain an unbounded number of detached panel trees.
     if (lastFocused.size > 64) lastFocused.delete(lastFocused.keys().next().value!);
   };
@@ -225,9 +231,10 @@ export function createWorkspaceFocusController(doc: Document) {
     return false;
   };
   const focus = (name: string, restore = true, selector?: string, keepScroll = false) => {
-    const areas = Array.from(doc.querySelectorAll<HTMLElement>(AREA_SELECTOR)).filter(
-      isWorkspaceElementVisible,
-    );
+    const areas = Array.from(doc.querySelectorAll<HTMLElement>(AREA_SELECTOR))
+      .filter(isWorkspaceElementVisible)
+      // Of several chats side by side, the one in use comes first.
+      .sort((left, right) => Number(isInSideChatPane(left)) - Number(isInSideChatPane(right)));
     const area =
       name === "content"
         ? (areas.find((element) => element.dataset.workspaceArea === "composer") ??
@@ -244,7 +251,7 @@ export function createWorkspaceFocusController(doc: Document) {
     // behind the selected tab. Only the selected tab's own nodes count as its content.
     const content = surface
       ? Array.from(surface.childNodes).flatMap((node) =>
-          node instanceof Element && node.hasAttribute("data-right-panel-kept-surface")
+          isElementOfAnyWindow(node) && node.hasAttribute("data-right-panel-kept-surface")
             ? node.hasAttribute("inert")
               ? []
               : Array.from(node.childNodes)
@@ -290,22 +297,30 @@ export function createWorkspaceFocusController(doc: Document) {
     )
       return false;
     const order = (area: HTMLElement) => Number(area.dataset.workspaceOrder);
+    // Chats side by side are visited one after the other, as they appear on screen.
+    const groupOf = (area: HTMLElement) => area.closest<HTMLElement>("[data-workspace-group]");
     // Nested areas, like a side chat's in the panel, take their outer area's place in the cycle.
     const place = (area: HTMLElement): number => {
       const outer = area.parentElement?.closest<HTMLElement>(AREA_SELECTOR);
-      return outer ? place(outer) : order(area);
+      return outer && (groupOf(area)?.contains(outer) ?? true) ? place(outer) : order(area);
     };
+    const turn = (area: HTMLElement) =>
+      Number(groupOf(area)?.dataset.workspaceGroup ?? place(area));
     const areas = Array.from((appModal ?? doc).querySelectorAll<HTMLElement>(AREA_SELECTOR))
       .filter(isWorkspaceElementVisible)
-      .sort((left, right) => place(left) - place(right) || order(left) - order(right));
+      .sort(
+        (left, right) =>
+          turn(left) - turn(right) || place(left) - place(right) || order(left) - order(right),
+      );
     if (areas.length === 0) return false;
     const activeArea = doc.activeElement?.closest<HTMLElement>(AREA_SELECTOR);
     const currentId = fromArea ?? activeArea?.dataset.workspaceArea ?? lastArea;
     // A side chat nests areas with the main chat's names, so prefer the focused element.
     const activeIndex = fromArea || !activeArea ? -1 : areas.indexOf(activeArea);
+    const named = areas.filter((area) => area.dataset.workspaceArea === currentId);
     const current =
       activeIndex === -1
-        ? areas.findIndex((area) => area.dataset.workspaceArea === currentId)
+        ? areas.indexOf(named.find((area) => !isInSideChatPane(area)) ?? named[0]!)
         : activeIndex;
     const index =
       current === -1
@@ -321,11 +336,10 @@ export function createWorkspaceFocusController(doc: Document) {
   // returns to a remounted control, else its area, or the composer for a finished timeline prompt.
   const recover = (event: FocusEvent) => {
     const lost = event.target;
-    if (!(lost instanceof HTMLElement) || event.relatedTarget) return;
+    if (!isHTMLElementOfAnyWindow(lost) || event.relatedTarget) return;
     const dialog = lost.closest<HTMLElement>(DIALOG_SELECTOR);
     const area = workspaceArea(lost);
     const areaName = area?.dataset.workspaceArea;
-    const recoveryArea = areaName === "conversation" ? "composer" : areaName;
     // A side chat reuses the main chat's area names and control labels, so focus stays in its chat.
     const pane = lost.closest("[data-side-chat-pane]");
     const inSameChat = (element: Element) => element.closest("[data-side-chat-pane]") === pane;
@@ -341,6 +355,9 @@ export function createWorkspaceFocusController(doc: Document) {
         deferredRecovery = attempt;
         return;
       }
+      // The rest of a password must not reach the message box, or a button beside the lost field.
+      const wasPrivate = privateTypingWasCutOff(doc);
+      const recoveryArea = areaName === "conversation" && !wasPrivate ? "composer" : areaName;
       if (
         doc.activeElement !== doc.body ||
         !doc.hasFocus() ||
@@ -354,6 +371,7 @@ export function createWorkspaceFocusController(doc: Document) {
       }
       const remounted = Array.from(doc.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
         (element) =>
+          !wasPrivate &&
           inSameChat(element) &&
           element.tagName === lost.tagName &&
           ((lost.id && element.id === lost.id) ||
@@ -364,7 +382,7 @@ export function createWorkspaceFocusController(doc: Document) {
       const distance = (element: HTMLElement) =>
         Math.abs(element.getBoundingClientRect().top - lostTop);
       const neighbour =
-        !lost.isConnected && list?.isConnected && recoveryArea === areaName
+        !wasPrivate && !lost.isConnected && list?.isConnected && recoveryArea === areaName
           ? Array.from(list.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
               .filter(
                 (element) =>
@@ -388,12 +406,12 @@ export function createWorkspaceFocusController(doc: Document) {
       else if (
         !recoveryArea ||
         !(paneArea
-          ? focusArea(paneArea, true, true, true)
-          : focus(recoveryArea, true, undefined, true))
+          ? focusArea(paneArea, !wasPrivate, true, true)
+          : focus(recoveryArea, !wasPrivate, undefined, true))
       ) {
         if (dialog && isWorkspaceElementVisible(dialog)) dialog.focus({ preventScroll: true });
         // A dialog without a tabindex cannot take focus.
-        if (doc.activeElement !== dialog) focus("content");
+        if (doc.activeElement !== dialog && !wasPrivate) focus("content");
       }
     };
     if (!busy) {
@@ -471,6 +489,7 @@ export function createWorkspaceFocusController(doc: Document) {
   };
   doc.addEventListener("pointerdown", onPointerDown, true);
   doc.addEventListener("keydown", onUserInput, true);
+  const stopPrivateTyping = watchPrivateTyping(doc);
 
   return {
     move: (direction: 1 | -1, fromArea?: string, closingPalette = false) => {
@@ -480,6 +499,7 @@ export function createWorkspaceFocusController(doc: Document) {
     focus,
     request,
     dispose: () => {
+      stopPrivateTyping();
       cancelBusyRecovery();
       cancelRequest();
       unmarkKeyboardArea();

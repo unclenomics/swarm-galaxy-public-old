@@ -463,6 +463,33 @@ describe("threadHistoryMerge", () => {
     },
   );
 
+  it("shows an open private form retained outside the window when its history is paged in", () => {
+    const recent = row(5);
+    const form = {
+      ...row(1),
+      item: {
+        ...row(1).item,
+        type: "secret_request" as const,
+        status: "waiting" as const,
+        label: "Token",
+        reason: "Deploy",
+        secretStatus: "pending" as const,
+      },
+    };
+    const coldOpen = {
+      ...v2Projection,
+      turnItems: [form.item, recent.item],
+      visibleTurnItems: [{ ...recent, position: 0 }],
+    };
+    const merged = mergeOlderHistoryIntoProjection(coldOpen, [{ ...row(0), position: 0 }, form]);
+    expect(merged.visibleTurnItems.map((entry) => String(entry.sourceItemId))).toEqual([
+      "item-0",
+      "item-1",
+      "item-5",
+    ]);
+    expect(merged.turnItems.filter((item) => item.type === "secret_request")).toEqual([form.item]);
+  });
+
   it("keeps paging across notifications and agent turns when hasEarlierUserMessage is set, within per-click bounds", () => {
     const notification = {
       ...row(1),

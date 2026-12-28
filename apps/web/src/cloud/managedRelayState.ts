@@ -38,6 +38,7 @@ import { useSyncExternalStore } from "react";
 
 import { isElectron } from "../env";
 import { readLocalStorageValue, writeLocalStorageValue } from "../hooks/useLocalStorage";
+import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { getDocumentActivity, subscribeDocumentActivity } from "../lib/documentActivity";
 import { useWorkingThreadPopout } from "../threadPopoutStore";
 import { runtime } from "../lib/runtime";
@@ -169,6 +170,27 @@ export const decideManagedRelayHostRequestCommand = createRuntimeCommand(managed
       ),
     ),
 });
+
+/** Machines that wait to be let in to this account. It listens to the list and does not poll it. */
+export const pendingHostRequestsAtom = Atom.make((get) => {
+  if (!isElectron) return [];
+  // The setting also turns off the window they are answered in.
+  get.addFinalizer(subscribeClientSettings(() => get.refreshSelf()));
+  const accountId = get(managedRelaySessionAtom)?.accountId;
+  if (!accountId || !getClientSettings().hostRequestNotificationsEnabled) return [];
+  const requests = AsyncResult.getOrElse(
+    get(managedRelayQueryManager.hostRequestListAtom(accountId)),
+    () => [],
+  );
+  return requests
+    .filter((request) => request.status === "pending")
+    .map((request) => ({ accountId, request }));
+}).pipe(Atom.withLabel("managed-relay:web:pending-host-requests"));
+
+/** Opens the window that shows a machine's code and lets it in or not. */
+export function reviewHostRequest(accountId: string, request: RelayHostRequest) {
+  updateNotice(accountId, { review: request });
+}
 
 const EMPTY_HOST_REQUESTS_ATOM = Atom.make(
   AsyncResult.success<ReadonlyArray<RelayHostRequest>>([]),

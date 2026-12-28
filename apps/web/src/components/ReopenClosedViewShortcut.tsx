@@ -54,6 +54,7 @@ import {
   buildThreadRouteParams,
   resolveThreadRouteTarget,
 } from "../threadRoutes";
+import { galaxyPanes, useGalaxyPaneStore } from "./galaxy/galaxyPaneStore";
 import { toastManager } from "./ui/toast";
 import { readIssueListPreferences } from "./issue/issueListPreferences";
 import { readPullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
@@ -144,7 +145,8 @@ export function ReopenClosedViewShortcut() {
     (state) => selectThreadRightPanelState(state.byThreadKey, threadRef ?? pagePanelRef).isOpen,
   );
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const hasHistory = useClosedViewStore((state) => state.entries.length > 0);
+  const hasClosedChat = useGalaxyPaneStore((state) => state.closed.length > 0);
+  const hasHistory = useClosedViewStore((state) => state.entries.length > 0) || hasClosedChat;
   const openPreview = useAtomCommand(previewEnvironment.open);
   const pending = useRef(Promise.resolve());
   type ReopenNavigation = { location: typeof router.history.location };
@@ -356,6 +358,14 @@ export function ReopenClosedViewShortcut() {
   });
 
   const enqueueReopen = useEffectEvent(() => {
+    const chat = galaxyPanes.takeClosed();
+    if (chat?.kind === "server") {
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(chat.threadRef),
+      });
+      return;
+    }
     const location = router.history.location;
     const previous = reopenNavigation.current;
     const request = previous?.location === location ? previous : { location };
@@ -377,7 +387,7 @@ export function ReopenClosedViewShortcut() {
       if (
         event.defaultPrevented ||
         isCommandPaletteOpen() ||
-        useClosedViewStore.getState().entries.length === 0 ||
+        !hasHistory ||
         (event.target instanceof HTMLElement && event.target.closest("[data-keybinding-capture]"))
       )
         return;
@@ -407,7 +417,7 @@ export function ReopenClosedViewShortcut() {
       window.removeEventListener("keydown", onKeyDown, true);
       unsubscribe?.();
     };
-  }, [keybindings, previewOpen, rightPanelOpen, terminalOpen]);
+  }, [hasHistory, keybindings, previewOpen, rightPanelOpen, terminalOpen]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers forwarded shortcut chords with the desktop preview bridge and clears them on cleanup
   useEffect(() => {

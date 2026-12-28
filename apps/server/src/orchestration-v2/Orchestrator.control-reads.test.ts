@@ -55,6 +55,7 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
+import { USER_ONLY_QUESTION_NOTE } from "./userOnlyQuestion.ts";
 
 declare module "node:sqlite" {
   interface StatementSync {
@@ -1754,14 +1755,51 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
       "request:upgraded-question",
       "live",
     );
-    yield* eventSink.write({ events: [upgradedQuestion] });
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("event:upgraded-question-item"),
+          type: "turn-item.updated",
+          threadId: task.childThreadId!,
+          runId: childRun.id,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make("item:upgraded-question"),
+            threadId: task.childThreadId!,
+            runId: childRun.id,
+            nodeId: upgradedQuestion.payload.nodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "waiting",
+            title: null,
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+            type: "user_input_request",
+            requestId: upgradedQuestion.payload.id,
+            questions: [
+              { id: "key", header: "Key", question: "Which key?", options: [], secret: true },
+            ],
+          },
+        },
+        upgradedQuestion,
+      ],
+    });
     yield* reactor.handle(upgradedQuestion);
-    assert.equal(
-      (yield* projections.getThreadProjection(parentThreadId)).messages.filter(
-        (message) => message.notification !== undefined,
-      ).length,
-      4,
+    const wokenBySecret = (yield* projections.getThreadProjection(parentThreadId)).messages.filter(
+      (message) => message.notification !== undefined,
     );
+    assert.equal(wokenBySecret.length, 4);
+    // The parent must not collect a secret in its own chat, or answer for the user.
+    const secretWake = wokenBySecret.find((message) =>
+      message.id.includes(upgradedQuestion.payload.id),
+    );
+    assert.include(secretWake?.text, USER_ONLY_QUESTION_NOTE);
+    assert.include(secretWake?.text, task.childThreadId!);
+    assert.notInclude(secretWake?.text, "ask the user, then answer it");
     const waitDelivered = requestEvent("event:wait-delivered", "request:wait-delivered", "live");
     const waitDeliveredParentCompleted = {
       ...parentCompleted,
@@ -2128,6 +2166,162 @@ it.effect("drops a stale question wake", () =>
       )?.status,
       "starting",
     );
+  }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(layerTest)))),
+);
+
+it.effect("a peer follow-up's question wakes the parent only once the parent joined it", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const reactor = yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const parentThreadId = ThreadId.make("thread:peer-question-parent");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-peer-question-parent"),
+      threadId: parentThreadId,
+      projectId: ProjectId.make("project:peer-question"),
+      title: "Parent",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("start-peer-question-parent"),
+      threadId: parentThreadId,
+      messageId: MessageId.make("message:peer-question-parent"),
+      text: "Delegate the proof",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const parentRun = (yield* projections.getThreadProjection(parentThreadId)).runs[0]!;
+    yield* orchestrator.dispatch({
+      type: "delegated_task.request",
+      commandId: CommandId.make("delegate-peer-question-task"),
+      parentThreadId,
+      parentRunId: parentRun.id,
+      parentNodeId: parentRun.rootNodeId!,
+      task: "Capture the proof",
+      completionWake: "always",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    const task = (yield* projections.getThreadProjection(parentThreadId)).subagents[0]!;
+    const childThreadId = task.childThreadId!;
+    const childRun = (yield* projections.getThreadRecords(childThreadId, ["runs"])).runs[0]!;
+    const now = yield* DateTime.now;
+    yield* eventSink.write({
+      commandId: CommandId.make("command:runtime-reconcile:peer-question"),
+      events: [
+        {
+          id: EventId.make("event:peer-question-child-completed"),
+          type: "run.updated",
+          threadId: childThreadId,
+          runId: childRun.id,
+          occurredAt: now,
+          payload: { ...childRun, status: "completed", completedAt: now },
+        },
+        {
+          id: EventId.make("event:peer-question-task-completed"),
+          type: "subagent.updated",
+          threadId: parentThreadId,
+          occurredAt: now,
+          payload: { ...task, status: "completed", result: "Proof captured.", completedAt: now },
+        },
+      ],
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("peer-question-followup"),
+      threadId: childThreadId,
+      messageId: MessageId.make("message:peer-question-followup"),
+      text: "Capture another proof",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "agent",
+      creationSource: "mcp",
+      senderThreadId: ThreadId.make("thread:peer-question-peer"),
+    });
+    const child = yield* projections.getThreadRecords(childThreadId, ["runs", "messages"]);
+    const followup = child.runs.find(
+      (run) => run.userMessageId === "message:peer-question-followup",
+    )!;
+    const wakesFor = Effect.fn("Test.wakesFor")(function* (id: string, run: OrchestrationV2Run) {
+      const question = {
+        id: EventId.make(`event:${id}`),
+        type: "runtime-request.updated",
+        threadId: childThreadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: {
+          id: RuntimeRequestId.make(`request:${id}`),
+          nodeId: run.rootNodeId!,
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "user_input",
+          status: "pending",
+          responseCapability: { type: "live", providerSessionId: ProviderSessionId.make("peer") },
+          createdAt: now,
+          resolvedAt: null,
+        },
+      } satisfies OrchestrationV2DomainEvent;
+      yield* eventSink.write({ events: [question] });
+      yield* reactor.handle(question);
+      const { runs } = yield* projections.getThreadRecords(parentThreadId, ["runs"]);
+      return runs.some(
+        (run) =>
+          run.userMessageId ===
+          `message:delegated-task-question:${parentThreadId}:${question.payload.id}`,
+      );
+    });
+    assert.isFalse(yield* wakesFor("peer-question", followup));
+
+    // The parent's steer joins the run while the turn that owns the task is still live.
+    const peerMessage = child.messages.find((message) => message.id === followup.userMessageId)!;
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("event:peer-question-steer"),
+          type: "message.updated",
+          threadId: childThreadId,
+          runId: followup.id,
+          occurredAt: now,
+          payload: {
+            ...peerMessage,
+            id: MessageId.make("message:peer-question-steer"),
+            senderThreadId: parentThreadId,
+          },
+        },
+      ],
+    });
+    // The child's own next step continues the task without another message from the parent.
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("peer-question-next-step"),
+      threadId: childThreadId,
+      messageId: MessageId.make("message:peer-question-next-step"),
+      text: "Check the proof",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "mcp",
+      senderThreadId: childThreadId,
+    });
+    const nextStep = (yield* projections.getThreadRecords(childThreadId, ["runs"])).runs.find(
+      (run) => run.userMessageId === "message:peer-question-next-step",
+    )!;
+    assert.equal(nextStep.delegatedTaskId, followup.delegatedTaskId);
+    assert.isTrue(yield* wakesFor("joined-question", nextStep));
   }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(layerTest)))),
 );
 

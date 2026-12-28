@@ -1,15 +1,52 @@
 import type { BrowserWindow, Rectangle, Screen } from "electron";
-import type { GalaxyPlacement } from "../settings/DesktopAppSettings.ts";
+import type { GalaxyChatView, GalaxyPlacement } from "../settings/DesktopAppSettings.ts";
 import { GALAXY_DISPLAYS_CHANNEL, WINDOW_FULLSCREEN_STATE_CHANNEL } from "../ipc/channels.ts";
 
 type View = GalaxyPlacement["view"];
 type Monitor = { readonly id: number; readonly workArea: Rectangle };
 const order: readonly View[] = ["galaxy", "chat", "backlog"];
 
-export function galaxyView(name: string): View | undefined {
-  if (name === "sg-workspace-chat" || name.startsWith("sg-workspace-chat-")) return "chat";
+/** What a window of the workspace shows. */
+export function galaxyView(name: string): GalaxyChatView | "backlog" | undefined {
   if (name === "sg-workspace-backlog") return "backlog";
-  return undefined;
+  if (name !== "sg-workspace-chat" && !name.startsWith("sg-workspace-chat-")) return undefined;
+  const id = name.split("~")[1];
+  return id === undefined ? "chat" : `chat:${id}`;
+}
+
+/** What a window is remembered as, including a chat in a small window of its own. */
+export function placementView(name: string): Exclude<View, "galaxy"> | undefined {
+  const thread = /^t3-thread-popout:\d+:(.+)$/.exec(name)?.[1];
+  return thread === undefined ? galaxyView(name) : `thread:${thread}`;
+}
+
+const isThread = (view: View) => view.startsWith("thread:");
+/** A Chat window next to the main one. The user can have any number of them. */
+const isOtherChat = (view: View) => view.startsWith("chat:");
+const isMain = (view: View) => order.includes(view);
+
+/** Each kind has a limit of its own, so many small windows cannot push out the board's place. */
+export function keepPlacements(placements: readonly GalaxyPlacement[]): readonly GalaxyPlacement[] {
+  const limits = [
+    { of: isMain, left: 24 },
+    { of: isOtherChat, left: 96 },
+    { of: isThread, left: 48 },
+  ];
+  return placements.filter(({ view }) => limits.some((kind) => kind.of(view) && kind.left-- > 0));
+}
+
+/** Gives a Chat window the places another one has. Without any, it goes where it would at first. */
+export function copyPlacements(
+  placements: readonly GalaxyPlacement[],
+  copies: readonly (readonly [from: GalaxyChatView, to: GalaxyChatView])[],
+): readonly GalaxyPlacement[] {
+  const targets = new Set<View>(copies.map(([, to]) => to));
+  return keepPlacements([
+    ...copies.flatMap(([from, view]) =>
+      placements.filter((p) => p.view === from).map((p) => ({ ...p, view })),
+    ),
+    ...placements.filter((p) => !targets.has(p.view)),
+  ]);
 }
 
 // The main renderer also owns the React content portaled into named pop-outs.
@@ -79,14 +116,20 @@ export function locateGalaxyWindow(
   view: View,
   screens: readonly Monitor[],
   placements: readonly GalaxyPlacement[],
+  /** The monitors with another window of the workspace on them. */
+  occupied: readonly number[] = [],
 ) {
   const arranged = placements.filter((p) => p.displays === key(screens));
   const saved = arranged.find((p) => p.view === view);
   const preferred = screens.find((d) => d.id === saved?.displayId);
-  const index = order.indexOf(view);
-  // Open a new window on a monitor the user has not already given to another one.
+  // Another Chat window has no usual monitor: it takes a free one, or lies over the main chats.
+  const index = isMain(view) ? order.indexOf(view) : 1;
   const usual = screens[index % screens.length];
-  const taken = (d: Monitor | undefined) => arranged.some((p) => p.displayId === d?.id);
+  // Open a new window on a monitor the user has not already given to another one.
+  const taken = (d: Monitor | undefined) =>
+    isMain(view)
+      ? arranged.some((p) => isMain(p.view) && p.displayId === d?.id)
+      : occupied.some((id) => id === d?.id);
   const target = preferred ?? (taken(usual) ? (screens.find((d) => !taken(d)) ?? usual) : usual);
   if (!target) return undefined;
   const a = target.workArea;
@@ -99,7 +142,11 @@ export function locateGalaxyWindow(
     };
   }
   // Keep a displaced window's title bar accessible, even with just one screen left.
-  const inset = index >= screens.length ? 40 * index : 0;
+  const inset = isMain(view)
+    ? index >= screens.length
+      ? 40 * index
+      : 0
+    : 40 * occupied.filter((id) => id === target.id).length;
   const width = Math.min(
     a.width,
     Math.max(400, Math.round(saved ? a.width * saved.width : a.width - 2 * inset)),
@@ -145,17 +192,24 @@ export function watchGalaxyWindows(
     pending.get(view)?.();
     pending.delete(view);
   }
+  /** The monitors that have another window on them. */
+  function occupiedBeside(view: View) {
+    return [...windows].flatMap(([other, win]) =>
+      other === view || isThread(other) || win.isDestroyed()
+        ? []
+        : [screen.getDisplayMatching(win.getBounds()).id],
+    );
+  }
   const isPlaced = (view: View) =>
     placements.some((p) => p.view === view && p.displays === key(screens));
-  function fitMain() {
+  function fit(win: BrowserWindow) {
     // A smaller or more scaled monitor would leave the message box below the screen.
-    if (main.isDestroyed() || main.isMinimized() || main.isFullScreen() || main.isMaximized())
-      return;
-    const bounds = main.getBounds();
+    if (win.isDestroyed() || win.isMinimized() || win.isFullScreen() || win.isMaximized()) return;
+    const bounds = win.getBounds();
     const fitted = fitGalaxyWindow(bounds, screen.getDisplayMatching(bounds).workArea);
-    if (JSON.stringify(fitted) !== JSON.stringify(bounds)) main.setBounds(fitted);
+    if (JSON.stringify(fitted) !== JSON.stringify(bounds)) win.setBounds(fitted);
   }
-  function place(view: View, win: BrowserWindow) {
+  function place(view: View, win: BrowserWindow, isNew = false) {
     cancel(view);
     if (win.isDestroyed()) return;
     if (win.isMinimized() || win.isFullScreen()) {
@@ -163,17 +217,26 @@ export function watchGalaxyWindows(
       return;
     }
     deferred.delete(view);
-    const target = locateGalaxyWindow(view, screens, placements);
-    if (!target) return;
-    if (view === "galaxy" && screens.length === 1 && !isPlaced(view)) {
-      // The only monitor's main window stays as the user sized it.
-      fitMain();
+    // The only monitor's main window stays as the user sized it. A small window, and another Chat
+    // window that is open already, stay where they are when these monitors are new to them.
+    const stays =
+      view === "galaxy" ? screens.length === 1 : isThread(view) || (isOtherChat(view) && !isNew);
+    if (stays && !isPlaced(view)) {
+      fit(win);
       return;
     }
+    const target = locateGalaxyWindow(view, screens, placements, occupiedBeside(view));
+    if (!target) return;
     if (win.isMaximized()) win.unmaximize();
     win.setBounds(target.bounds);
     if (target.maximized) win.maximize();
     cancel(view);
+    // Its first place depends on what else is open, which can be different next time.
+    if (isOtherChat(view) && !isPlaced(view)) remember(view, win);
+  }
+  function setPlacements(next: readonly GalaxyPlacement[]) {
+    placements = keepPlacements(next);
+    save(placements);
   }
   function remember(view: View, win: BrowserWindow) {
     cancel(view);
@@ -191,12 +254,11 @@ export function watchGalaxyWindows(
     const normal = win.isMaximized() ? win.getNormalBounds() : bounds;
     const saved = rememberGalaxyWindow(view, screens, display, normal, win.isMaximized());
     const rest = placements.filter((p) => p.view !== view || p.displays !== saved.displays);
-    placements = [saved, ...rest.slice(0, 23)];
-    save(placements);
+    setPlacements([saved, ...rest]);
   }
   function register(view: View, win: BrowserWindow) {
     windows.set(view, win);
-    place(view, win);
+    place(view, win, true);
     const moved = () => {
       cancel(view);
       if (!changed)
@@ -237,8 +299,10 @@ export function watchGalaxyWindows(
       if (next.length === 0) return;
       const previousCount = screens.length;
       screens = next;
-      for (const [view, win] of windows) place(view, win);
-      if (!windows.has("galaxy")) fitMain();
+      // The other Chat windows take what the main windows leave free.
+      for (const [view, win] of windows) if (isMain(view)) place(view, win);
+      for (const [view, win] of windows) if (!isMain(view)) place(view, win);
+      if (!windows.has("galaxy")) fit(main);
       if (previousCount !== screens.length) notify();
     });
   };
@@ -258,10 +322,20 @@ export function watchGalaxyWindows(
     screen.off("display-removed", displaysChanged);
     screen.off("display-metrics-changed", displaysChanged);
   });
-  return (frameName: string, child: BrowserWindow) => {
-    const view = galaxyView(frameName);
-    if (!view) return;
-    if (!windows.has("galaxy")) register("galaxy", main);
-    register(view, child);
+  return {
+    register: (frameName: string, child: BrowserWindow) => {
+      const view = placementView(frameName);
+      if (!view) return;
+      if (!isThread(view) && !windows.has("galaxy")) register("galaxy", main);
+      register(view, child);
+    },
+    copy: (copies: Parameters<typeof copyPlacements>[1]) => {
+      for (const [view, win] of windows) if (pending.has(view)) remember(view, win);
+      setPlacements(copyPlacements(placements, copies));
+      for (const [, view] of copies) {
+        const win = windows.get(view);
+        if (win) place(view, win, true);
+      }
+    },
   };
 }

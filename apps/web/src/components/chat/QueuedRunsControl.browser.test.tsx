@@ -7,7 +7,7 @@ import type * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { createRef, Profiler, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   threadState: null as unknown as Atom.Writable<AsyncResult.AsyncResult<EnvironmentThreadState>>,
@@ -107,6 +107,8 @@ import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/th
 
 import { act, render as renderUi } from "../../../test/render";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsControl";
 
 function setup() {
@@ -190,6 +192,53 @@ it("does not re-render while assistant text streams into the thread", async () =
 
   await act(() => registry.set(state.threadState, thread("Hello there", true)));
   expect(renders).toBeGreaterThan(settled);
+});
+
+it("asks before a queued message closes an open private form", async () => {
+  setup();
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:first"), userMessageId: "message:first" },
+        text: "First follow up",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  const before = appAtomRegistry.get(state.threadState);
+  appAtomRegistry.set(
+    state.threadState,
+    AsyncResult.success({
+      ...EMPTY_ENVIRONMENT_THREAD_STATE,
+      data: Option.some({
+        ...makeThreadProjectionFixture(),
+        // The form's row is outside the loaded history; only the thread's own items hold it.
+        visibleTurnItems: [],
+        turnItems: [{ type: "secret_request", secretStatus: "pending" }] as never,
+      }),
+    }),
+  );
+  try {
+    await using _screen = await renderUi(
+      <>
+        <QueuedRunsControl {...baseProps} />
+        <ConfirmDialogHost />
+      </>,
+    );
+    const sendNow = page.getByRole("button", { name: "Send now", exact: true });
+    await userEvent.click(sendNow);
+    await userEvent.click(page.getByRole("button", { name: "Keep the form" }));
+    await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+    expect(state.commandCalls).toBe(0);
+    await userEvent.click(sendNow);
+    await userEvent.click(page.getByRole("button", { name: "Send now and close the form" }));
+    await vi.waitFor(() => expect(state.commandCalls).toBe(1));
+  } finally {
+    appAtomRegistry.set(state.threadState, before);
+  }
 });
 
 it("keeps the send shortcut without sending while editing the first queued message", async () => {

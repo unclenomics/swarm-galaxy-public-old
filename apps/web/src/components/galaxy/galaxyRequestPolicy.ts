@@ -4,109 +4,79 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 
-// Review new protocol members explicitly, even if they do not end in "_request".
-// An unknown runtime kind must never enter T3's default approval branch.
-const runtime = {
+/**
+ * How each kind of request is drawn. Both maps are complete on purpose: a kind added to the
+ * protocol does not compile until someone decides how the user sees it.
+ */
+export const RUNTIME_REQUEST_ROLES = {
   command: "approval",
   "file-read": "approval",
   "file-change": "approval",
   permission: "approval",
   "mcp-elicitation": "approval",
   user_input: "question",
+  // Answered by the app itself.
   dynamic_tool_call: "internal",
-  auth_refresh: "recover",
+  // The agent's own account. The provider's card asks for the sign-in.
+  auth_refresh: "sign-in",
 } as const satisfies Record<
   OrchestrationV2RuntimeRequest["kind"],
-  "approval" | "question" | "internal" | "recover"
+  "approval" | "question" | "internal" | "sign-in"
 >;
 
-const items = {
+export const TURN_ITEM_ROLES = {
   approval_request: "approval",
   user_input_request: "question",
   secret_request: "card",
   feedback_request: "card",
   link_request: "card",
   handoff_request: "card",
+  // Asks only when it carries a sign-in or a request this app is too old for.
   system_notice: "notice",
-  run_interrupt_request: "notice",
-  run_interrupt_result: "notice",
-  notification: "notice",
-  proposed_plan: "notice",
-  error: "notice",
-  user_message: "other",
-  assistant_message: "other",
-  reasoning: "other",
-  todo_list: "other",
-  file_change: "other",
-  command_execution: "other",
-  file_search: "other",
-  web_search: "other",
-  checkpoint: "other",
-  compaction: "other",
-  handoff: "other",
-  fork: "other",
-  thread_created: "other",
-  subagent: "other",
-  dynamic_tool: "other",
+  run_interrupt_request: "stop",
+  proposed_plan: "plan",
+  run_interrupt_result: "none",
+  notification: "none",
+  error: "none",
+  user_message: "none",
+  assistant_message: "none",
+  reasoning: "none",
+  todo_list: "none",
+  file_change: "none",
+  command_execution: "none",
+  file_search: "none",
+  web_search: "none",
+  checkpoint: "none",
+  compaction: "none",
+  handoff: "none",
+  fork: "none",
+  thread_created: "none",
+  subagent: "none",
+  dynamic_tool: "none",
 } as const satisfies Record<
   OrchestrationV2TurnItem["type"],
-  "approval" | "question" | "card" | "notice" | "other"
+  "approval" | "question" | "card" | "notice" | "stop" | "plan" | "none"
 >;
 
-export const isApproval = (kind: OrchestrationV2RuntimeRequest["kind"]) =>
-  Object.hasOwn(runtime, kind) && runtime[kind] === "approval";
+export type RuntimeRequestRole =
+  | (typeof RUNTIME_REQUEST_ROLES)[keyof typeof RUNTIME_REQUEST_ROLES]
+  | "unknown";
 
-export function needsRecovery(item: ThreadStructure["turnItems"][number]) {
+/** A kind from a newer server is "unknown", which never gets an Approve button. */
+export const runtimeRequestRole = (kind: OrchestrationV2RuntimeRequest["kind"]) =>
+  (Object.hasOwn(RUNTIME_REQUEST_ROLES, kind)
+    ? RUNTIME_REQUEST_ROLES[kind]
+    : "unknown") as RuntimeRequestRole;
+
+export const isApproval = (kind: OrchestrationV2RuntimeRequest["kind"]) =>
+  runtimeRequestRole(kind) === "approval";
+
+/** A row that waits for the user in a form this app does not know. */
+export function needsNewerApp(item: ThreadStructure["turnItems"][number]) {
   if (item.type === "system_notice") return item.unsupportedRequest === true;
   return (
-    !Object.hasOwn(items, item.type) &&
-    (item.type.endsWith("_request") || item.status === "waiting")
-  );
-}
-
-// The action, the visible row and the projection must agree, including after
-// a fork, a bounded snapshot or switching environments during a reconnect.
-export function actionableRequests(structure: ThreadStructure) {
-  let incomplete = false;
-  const local = structure.visibleTurnItems.filter(
-    ({ item, sourceThreadId, visibility }) =>
-      visibility === "local" &&
-      sourceThreadId === structure.thread.id &&
-      item.threadId === structure.thread.id,
-  );
-  const actions = local.flatMap(({ item }) =>
-    item.type === "approval_request" || item.type === "user_input_request" ? [item] : [],
-  );
-  const runtimeRequests = structure.runtimeRequests.filter((request) => {
-    if (request.status !== "pending" || request.kind === "dynamic_tool_call") return false;
-    const item = actions.findLast((i) => i.requestId === request.id);
-    const mode = request.responseCapability?.type;
-    if (item && (mode === "live" || mode === "message" || mode === "not_resumable")) {
-      if (
-        isApproval(request.kind) &&
-        item.type === "approval_request" &&
-        item.requestKind === request.kind
-      )
-        return true;
-      if (request.kind === "user_input" && item.type === "user_input_request") {
-        const ids = new Set(item.questions.map((q) => q.id));
-        if (ids.size === item.questions.length && ids.size > 0) return true;
-      }
-    }
-    incomplete = true;
-    return false;
-  });
-  return { runtimeRequests, turnItems: actions, local, incomplete };
-}
-
-export function validPrivateFields(
-  item: Extract<OrchestrationV2TurnItem, { type: "secret_request" }>,
-) {
-  if (item.fields === undefined) return true;
-  return (
-    item.delivery === "file" &&
-    item.fields.length > 0 &&
-    new Set(item.fields.map((f) => f.name)).size === item.fields.length &&
-    item.fields.every((f) => f.name.trim() !== "" && f.label.trim() !== "")
+    !Object.hasOwn(TURN_ITEM_ROLES, item.type) &&
+    ((item as { type: string }).type.endsWith("_request") ||
+      (item as { status: string }).status === "waiting")
   );
 }

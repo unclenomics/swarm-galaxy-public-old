@@ -31,14 +31,14 @@ function scriptedHistory(snapshots: ReadonlyArray<CitedThreadSnapshot | null>) {
 }
 
 const notLoaded = {
-  message: null,
+  found: false,
   hasMoreHistory: true,
   deferredTurnFolds: 0,
 } satisfies CitedThreadSnapshot;
 
 describe("loadCitedHistory", () => {
   it("pages history toward a response outside the loaded window", async () => {
-    const history = scriptedHistory([notLoaded, notLoaded, { ...notLoaded, message: "assistant" }]);
+    const history = scriptedHistory([notLoaded, notLoaded, { ...notLoaded, found: true }]);
     await expect(history.run()).resolves.toEqual({ _tag: "found" });
     expect(history.loads).toBe(2);
   });
@@ -164,14 +164,14 @@ describe("citedThreadSnapshot", () => {
         status: "live",
         thread: threadWithAnchor(true),
       }),
-    ).toEqual({ message: null, hasMoreHistory: true, deferredTurnFolds: 1 });
+    ).toEqual({ found: false, hasMoreHistory: true, deferredTurnFolds: 1 });
     expect(
       citedThreadSnapshot({
         ...unloaded,
         status: "live",
         thread: threadWithAnchor(false),
       }),
-    ).toEqual({ message: null, hasMoreHistory: false, deferredTurnFolds: 0 });
+    ).toEqual({ found: false, hasMoreHistory: false, deferredTurnFolds: 0 });
   });
 });
 

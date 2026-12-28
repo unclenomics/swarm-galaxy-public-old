@@ -10,7 +10,7 @@ import {
   type TextDirection,
 } from "@t3tools/shared/textDirection";
 import { useNavigation } from "@react-navigation/native";
-import { T, useGT, plural, part } from "gt-react-native";
+import { T, useGT, useMessages, plural, part } from "gt-react-native";
 import { useRef } from "react";
 import { Platform, Pressable, ScrollView, View, type LayoutChangeEvent } from "react-native";
 import Animated, {
@@ -26,6 +26,7 @@ import { Chip } from "../../components/ui/Chip";
 import { useControlTheme } from "../../components/ui/useControlTheme";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { ListSection } from "../../components/ui/ListSection";
+import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import { cn } from "../../lib/cn";
 import { resolveMarkdownLinkPresentation } from "../../lib/markdownLinks";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
@@ -40,6 +41,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { useLiveThreadLinkLabels } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import {
+  draftAnswerProblem,
   isPendingUserInputOptionSelected,
   type PendingUserInputDraftAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
@@ -134,7 +136,9 @@ function QuestionText(props: {
 
 export function PendingUserInputCard(props: PendingUserInputCardProps) {
   const gt = useGT();
+  const m = useMessages();
   const { colorScheme } = useControlTheme();
+  const { form } = props.pendingUserInput;
   const count = props.pendingUserInput.questions.length;
   const canRespond = props.pendingUserInput.responseCapability !== "not_resumable";
   const isResponding = props.respondingUserInputId === props.pendingUserInput.requestId;
@@ -255,8 +259,14 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
             </T>
           </Text>
         ) : null}
+        {form?.tool === undefined ? null : (
+          <Text className="font-t3-medium text-sm text-foreground-muted">
+            {gt`${{ tool: form.tool.server }} needs some details`}
+          </Text>
+        )}
         {props.pendingUserInput.questions.map((question) => {
           const draft = props.drafts[question.id];
+          const problem = draftAnswerProblem(question, draft, m);
           return (
             <View key={question.id} className="gap-2 pt-1">
               <QuestionText
@@ -357,7 +367,20 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                   );
                 })}
               </ListSection>
-              {question.allowCustomAnswer !== false ? (
+              {question.allowCustomAnswer !== false && question.secret === true ? (
+                <SecretTextInput
+                  accessibilityLabel={question.header}
+                  placeholder={gt`Hidden answer`}
+                  value={draft?.customAnswer ?? ""}
+                  editable={!responseDisabled}
+                  saving={isResponding}
+                  returnKeyType="done"
+                  onChangeText={(value) =>
+                    props.onChangeCustomAnswer(props.pendingUserInput.requestId, question.id, value)
+                  }
+                  onSubmitEditing={() => undefined}
+                />
+              ) : question.allowCustomAnswer !== false ? (
                 <QuestionAttachments
                   key={`${props.pendingUserInput.requestId}:${question.id}`}
                   requestId={props.pendingUserInput.requestId}
@@ -371,6 +394,9 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                   onInputFocusChange={props.onInputFocusChange}
                 />
               ) : null}
+              {problem === null ? null : (
+                <Text className="font-sans text-xs text-danger-foreground">{problem}</Text>
+              )}
             </View>
           );
         })}
@@ -392,9 +418,18 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         </View>
         {stopButton(false)}
       </View>
-      {props.pendingUserInput.dismissible ? (
+      {form?.secret === true ? (
+        <Text className="font-sans text-xs text-foreground-muted">
+          <T>Hidden answers are not kept in the chat.</T>
+        </Text>
+      ) : null}
+      {props.pendingUserInput.dismissible || form !== undefined ? (
         <Button
-          label={gt`Dismiss without answering`}
+          label={
+            props.pendingUserInput.dismissible
+              ? gt`Dismiss without answering`
+              : gt({ context: "verb, refuses to fill in a form" })`Decline`
+          }
           tone="text"
           disabled={isResponding}
           onPress={() => void props.onDismiss()}

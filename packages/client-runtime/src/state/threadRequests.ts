@@ -1,4 +1,9 @@
-import type { EnvironmentId, ThreadId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import type {
+  EnvironmentId,
+  ThreadId,
+  RuntimeRequestId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
@@ -70,6 +75,8 @@ export interface ThreadPendingApproval {
   readonly options?: ReadonlyArray<ProviderApprovalOption>;
   readonly responseCapability: "live" | "not_resumable";
   readonly supportsFeedback?: boolean;
+  /** The page a connected tool asked the user to open. */
+  readonly link?: { readonly url: string };
 }
 
 export interface ApprovalTextPart {
@@ -350,6 +357,45 @@ export interface ThreadPendingUserInput {
   readonly responseCapability: OrchestrationV2RuntimeRequest["responseCapability"]["type"];
   readonly responseMode?: "message";
   readonly dismissible: boolean;
+  /** Set when the questions belong on one card with a field each, not in the message box. */
+  readonly form?: ThreadRequestForm;
+}
+
+export interface ThreadRequestForm {
+  readonly turnItemId: TurnItemId;
+  /** Absent for an agent's own questions, which get a form when one of them asks for a secret. */
+  readonly tool?: { readonly server: string; readonly message: string };
+  /** An answer is a secret: it is sent with `secrets.answerRequest`, never as a thread command. */
+  readonly secret: boolean;
+}
+
+/**
+ * Splits off the requests that a client draws as a card of their own: a form's fields and a page to
+ * open never belong in the message box.
+ */
+export function splitRequestCards(requests: PendingThreadRequests): {
+  readonly composer: PendingThreadRequests;
+  readonly forms: ReadonlyArray<ThreadPendingUserInput & { readonly form: ThreadRequestForm }>;
+  readonly links: ReadonlyArray<
+    ThreadPendingApproval & { readonly link: { readonly url: string } }
+  >;
+} {
+  const isForm = (
+    request: ThreadPendingUserInput,
+  ): request is ThreadPendingUserInput & { readonly form: ThreadRequestForm } =>
+    request.form !== undefined;
+  const isLink = (
+    approval: ThreadPendingApproval,
+  ): approval is ThreadPendingApproval & { readonly link: { readonly url: string } } =>
+    approval.link !== undefined;
+  return {
+    composer: {
+      approvals: requests.approvals.filter((approval) => !isLink(approval)),
+      userInputs: requests.userInputs.filter((request) => !isForm(request)),
+    },
+    forms: requests.userInputs.filter(isForm),
+    links: requests.approvals.filter(isLink),
+  };
 }
 
 export function questionAnswerModel(
@@ -427,7 +473,7 @@ export function unsentCustomAnswers(
 ): string[] {
   return unansweredRequestIds.flatMap((requestId) =>
     Object.values(draftsByRequestKey[userInputDraftKey(environmentId, threadId, requestId)] ?? {})
-      .map((draft) => draft.customAnswer?.trim() ?? "")
+      .map((draft) => (draft.secret === true ? "" : (draft.customAnswer?.trim() ?? "")))
       .filter((answer) => answer.length > 0),
   );
 }
@@ -437,7 +483,7 @@ export function displacedCustomAnswer(
   before: PendingUserInputDraftAnswer | undefined,
   after: PendingUserInputDraftAnswer,
 ): string {
-  const text = before?.customAnswer?.trim() ?? "";
+  const text = before?.secret === true ? "" : (before?.customAnswer?.trim() ?? "");
   return text.length > 0 && after.customAnswer !== before?.customAnswer ? text : "";
 }
 
@@ -559,6 +605,7 @@ export function derivePendingThreadRequests(
           candidate.type === "user_input_request" && candidate.requestId === request.id,
       );
       if (item === undefined || item.type !== "user_input_request") continue;
+      const secret = item.questions.some((question) => question.secret === true);
       userInputs.push({
         requestId: request.id,
         createdAt: DateTime.formatIso(request.createdAt),
@@ -571,6 +618,15 @@ export function derivePendingThreadRequests(
         ...(item.responseMode === "message" || responseCapability === "message"
           ? { responseMode: "message" as const }
           : {}),
+        ...(item.toolForm === undefined && !secret
+          ? {}
+          : {
+              form: {
+                turnItemId: item.id,
+                ...(item.toolForm === undefined ? {} : { tool: item.toolForm }),
+                secret,
+              },
+            }),
       });
       continue;
     }
@@ -597,6 +653,7 @@ export function derivePendingThreadRequests(
       ...(request.responseCapability.type === "live" && request.responseCapability.supportsFeedback
         ? { supportsFeedback: true }
         : {}),
+      ...(item?.type === "approval_request" && item.link ? { link: item.link } : {}),
     });
   }
 

@@ -1,6 +1,10 @@
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
-import { markdownLinkDestinationScanner, visitMarkdownLines } from "@t3tools/shared/markdownLinks";
+import {
+  inlineCodeRanges,
+  markdownLinkDestinationScanner,
+  visitMarkdownLines,
+} from "@t3tools/shared/markdownLinks";
 import { INDEX_DROPPED_ACCENTS } from "@t3tools/shared/paletteSearch";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -19,9 +23,12 @@ export const nonPlaceholderMessageCondition = (sql: SqlClient.SqlClient, row = "
   END COLLATE BINARY <> '${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT.replaceAll("'", "''")}'
 `);
 
-const excludedThreadSql = (alias: string) => `
+/** Search covers the threads in the list, or only the archived ones, which no index holds. */
+export type SearchedThreads = "listed" | "archived";
+
+const excludedThreadSql = (alias: string, threads: SearchedThreads = "listed") => `
   ${alias}.deleted_at IS NOT NULL
-  OR ${alias}.archived_at IS NOT NULL
+  OR ${alias}.archived_at ${threads === "listed" ? "IS NOT NULL" : "IS NULL"}
   OR (
     json_valid(${alias}.payload_json) IS 1
     AND (
@@ -35,10 +42,14 @@ const excludedThreadSql = (alias: string) => `
 `;
 
 /** Threads eligible for thread search (not archived, deleted, delegated, subagent, side chat, workflow step, or departed). */
-export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "threads") =>
+export const searchableThreadCondition = (
+  sql: SqlClient.SqlClient,
+  alias = "threads",
+  threads: SearchedThreads = "listed",
+) =>
   sql.literal(`(
   ${alias}.deleted_at IS NULL
-  AND ${alias}.archived_at IS NULL
+  AND ${alias}.archived_at ${threads === "listed" ? "IS NULL" : "IS NOT NULL"}
   AND (CASE WHEN json_valid(${alias}.payload_json) THEN json_extract(${alias}.payload_json, '$.lineage.relationshipToParent') END) IS NOT 'subagent'
   AND (CASE WHEN json_valid(${alias}.payload_json) THEN json_extract(${alias}.payload_json, '$.lineage.sideChat') END) IS NOT 1
   AND NOT (
@@ -56,7 +67,11 @@ export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "thr
  * (subagents, remote delegates, side chats, workflow steps, departed moves, archived, deleted).
  * Migration triggers, backfill, rebuild and scans share this predicate; `row` may be `new`.
  */
-export const indexedMessageCondition = (sql: SqlClient.SqlClient, row = "messages") =>
+export const indexedMessageCondition = (
+  sql: SqlClient.SqlClient,
+  row = "messages",
+  threads: SearchedThreads = "listed",
+) =>
   sql`
   ${sql.literal(`
   ${row}.streaming = 0
@@ -71,7 +86,7 @@ export const indexedMessageCondition = (sql: SqlClient.SqlClient, row = "message
   AND NOT EXISTS (
     SELECT 1 FROM orchestration_v2_projection_threads AS excluded_threads
     WHERE excluded_threads.thread_id = ${row}.thread_id
-      AND (${excludedThreadSql("excluded_threads")})
+      AND (${excludedThreadSql("excluded_threads", threads)})
   )
 `)}
   AND ${nonPlaceholderMessageCondition(sql, row)}
@@ -136,6 +151,8 @@ const decodeSearchText = (base: string) => {
   const activeLinks: Array<{ active: boolean }> = [];
   const backtickCursors = new Map<number, number>();
   let lineBackticks: Map<number, number[]> | null = null;
+  let codeRanges: ReadonlyMap<number, number> | undefined;
+  let codeEnd = 0;
   let scanDestination: ReturnType<typeof markdownLinkDestinationScanner> | undefined;
   let nextLf = -2;
   let nextCr = -2;
@@ -171,6 +188,11 @@ const decodeSearchText = (base: string) => {
       i = literal.end;
       continue;
     }
+    // Code keeps its escapes and brackets; only a quote in it is replaced, above.
+    if (i < codeEnd && ch !== "\n" && ch !== "\r") {
+      i += 1;
+      continue;
+    }
     // Keep drive paths intact across brackets, as in C:\logs[old]\.t3.
     if (ch === ":" && i > 0 && i >= driveEnd) {
       DRIVE_PATH.lastIndex = i - 1;
@@ -204,24 +226,18 @@ const decodeSearchText = (base: string) => {
         lineBackticks = indexLineBackticks(base, openEnd, currentLineEnd(openEnd));
       }
       const positions = lineBackticks.get(ticks);
-      let closeStart = -1;
+      let end: number | undefined;
       if (positions !== undefined) {
         let cursor = backtickCursors.get(ticks) ?? 0;
         while (cursor < positions.length && positions[cursor]! < openEnd) cursor += 1;
         if (cursor < positions.length) {
-          closeStart = positions[cursor]!;
+          end = positions[cursor]! + ticks;
           cursor += 1;
         }
         backtickCursors.set(ticks, cursor);
       }
-      if (closeStart !== -1) {
-        const closeEnd = closeStart + ticks;
-        flushRaw(i);
-        tokens.push(base.slice(i, closeEnd));
-        i = closeEnd;
-        sliceStart = i;
-        continue;
-      }
+      // Few messages leave a backtick open at the end of its line, so only they pay for this scan.
+      codeEnd = end ?? (codeRanges ??= inlineCodeRanges(base)).get(i) ?? 0;
       i = openEnd;
       continue;
     }

@@ -19,6 +19,10 @@ import { orchestrationEnvironment } from "~/state/orchestration";
 import { useEnvironmentQuery } from "~/state/query";
 import { environmentThreadShells } from "~/state/threads";
 import { ContextChip, ContextChipLabel } from "./ContextChip";
+import "./galaxy/GalaxyChatLinks.css";
+import { GalaxyChatStatus } from "./galaxy/GalaxyChatStatus";
+import { useShownChatTitle } from "./galaxy/galaxyTicketLinks";
+import { useOpenChatBeside } from "./galaxy/useOpenChatBeside";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { ThreadChipHoverCard } from "./ThreadChipHoverCard";
 import { ThreadHoverCardPopup } from "./ThreadHoverCard";
@@ -54,9 +58,10 @@ export function ThreadContextChip(props: {
   const project = useProject(projectId ? scopeProjectRef(environmentId, projectId) : null);
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const iconFallbacks = useProjectIconFallbacks(project, groupingSettings);
-  const title = shellTitle || metadata?.title.trim() || props.record.title;
+  const title = useShownChatTitle(shellTitle || metadata?.title.trim() || props.record.title);
   const navigate = useNavigate();
   const view = useOwnerWindow();
+  const openChatBeside = useOpenChatBeside();
   return (
     <Tooltip>
       <TooltipTrigger
@@ -69,9 +74,13 @@ export function ThreadContextChip(props: {
                 to="/$environmentId/$threadId"
                 params={{ environmentId, threadId }}
                 onClick={(event) => {
-                  const shell = readThreadShell(threadRef);
-                  if (shell?.lineage.sideChat !== true || event.button !== 0) return;
+                  if (event.button !== 0) return;
                   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  const shell = readThreadShell(threadRef);
+                  if (shell?.lineage.sideChat !== true) {
+                    if (openChatBeside(threadRef, event.currentTarget)) event.preventDefault();
+                    return;
+                  }
                   // A side chat opens as a tab beside its parent, not as its own page.
                   event.preventDefault();
                   void navigate({
@@ -87,6 +96,7 @@ export function ThreadContextChip(props: {
             aria-label={gt`Thread, ${{ title }}`}
             data-markdown-copy={props.copyMarkdown}
             className="no-underline"
+            data-chat-tile=""
           >
             {project ? (
               <ProjectFavicon
@@ -98,6 +108,10 @@ export function ThreadContextChip(props: {
               <MessagesSquareIcon />
             )}
             <ContextChipLabel dir={textDirection(title)}>{title}</ContextChipLabel>
+            <GalaxyChatStatus
+              threadRef={threadRef}
+              className="ms-[0.3em] shrink-0 self-center text-xs whitespace-nowrap tabular-nums"
+            />
           </ContextChip>
         }
       />

@@ -5,9 +5,13 @@ import { SecretProviderKind } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  canExtendSecretRequest,
   detectPastedSecret,
   detectPastedSecrets,
+  hasOpenPrivateForm,
   pastedSecretsInEdit,
+  requestSecondsLeft,
+  requestTimeLeft,
   secretForUrl,
   secretForUrlOrSaved,
   secretRequestAnswerInput,
@@ -28,6 +32,42 @@ describe("secretRequestDisplay", () => {
     expect(secretRequestDisplay({ secretStatus: "saved" }, "inherited")).toMatchObject({
       outcome: "saved",
     });
+  });
+});
+
+describe("a private form's close time", () => {
+  it("counts down by the server's clock and stops at zero", () => {
+    const at = "2026-06-20T00:10:00.000Z";
+    const now = Date.parse("2026-06-20T00:01:19.000Z");
+    expect(requestSecondsLeft(at, now)).toBe(521);
+    expect(requestSecondsLeft(at, now + 3_600_000)).toBe(0);
+    expect(requestSecondsLeft(undefined, now)).toBeNull();
+    expect(requestTimeLeft(521)).toBe("8:41");
+    expect(requestTimeLeft(9)).toBe("0:09");
+    expect(requestTimeLeft(3_909)).toBe("1:05:09");
+  });
+
+  it("offers more time only while the server allows it", () => {
+    const extendableUntil = "2026-06-20T01:00:00.000Z";
+    expect(canExtendSecretRequest({ expiresAt: "2026-06-20T00:10:00.000Z", extendableUntil })).toBe(
+      true,
+    );
+    expect(canExtendSecretRequest({ expiresAt: extendableUntil, extendableUntil })).toBe(false);
+    expect(canExtendSecretRequest({})).toBe(false);
+  });
+
+  it("finds only a form that is still open in this thread", () => {
+    const form = (secretStatus: "pending" | "saved") => ({
+      type: "secret_request" as const,
+      secretStatus,
+    });
+    // The thread's own items keep an open form whose row is outside the loaded history.
+    const loaded = { visibleTurnItems: [], turnItems: [form("saved"), form("pending")] };
+    expect(hasOpenPrivateForm(loaded)).toBe(true);
+    // A fork shows its parent's form without owning it.
+    const inherited = { visibleTurnItems: [form("pending")], turnItems: [form("saved")] };
+    expect(hasOpenPrivateForm(inherited)).toBe(false);
+    expect(hasOpenPrivateForm(null)).toBe(false);
   });
 });
 

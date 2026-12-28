@@ -1,5 +1,9 @@
 import * as Function from "effect/Function";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
+  canExtendSecretRequest,
+  requestSecondsLeft,
+  requestTimeLeft,
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
@@ -37,10 +41,21 @@ import {
   MinusIcon,
   ShieldCheckIcon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type ComponentType,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
+import { keepFocusInForm } from "~/lib/privateTyping";
 import { textDirection } from "~/textDirection";
 
+import { useNowSecond } from "../../hooks/useNowSecond";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -143,6 +158,94 @@ export function useSecretRequestSources(environmentId: EnvironmentId) {
     : NO_SOURCES;
 }
 
+/** Names what kind of card this is, and how long it stays open when that is known. */
+export function RequestCardKind(props: {
+  readonly icon: ComponentType<{ readonly className?: string; readonly "aria-hidden"?: boolean }>;
+  readonly secondsLeft?: number | null;
+  /** Follows the time left. */
+  readonly action?: ReactNode;
+  readonly children: ReactNode;
+}) {
+  const { icon: Icon, secondsLeft } = props;
+  const gt = useGT();
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+      <p className="flex min-w-0 flex-1 items-center gap-1.5 text-2xs font-medium tracking-wide text-muted-foreground uppercase">
+        <Icon aria-hidden className="size-3.5 shrink-0" />
+        <span className="wrap-anywhere">{props.children}</span>
+      </p>
+      {secondsLeft === null || secondsLeft === undefined ? null : (
+        <span className="flex items-center gap-1">
+          <span
+            role="timer"
+            className={
+              secondsLeft < 60
+                ? "text-xs text-destructive-foreground tabular-nums"
+                : "text-xs text-warning-foreground tabular-nums"
+            }
+          >
+            {gt`Closes in ${{ time: requestTimeLeft(secondsLeft) }}`}
+          </span>
+          {props.action}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** The form's own close time, from the server, and the button that moves it. */
+function PrivateFormKind(props: {
+  readonly environmentId: EnvironmentId;
+  readonly item: SecretRequestItem;
+  readonly onError: (message: string | null) => void;
+}) {
+  const { environmentId, item, onError } = props;
+  const messages = useMessages();
+  const extend = useAtomCommand(serverEnvironment.extendSecretRequest, {
+    label: "keep a private form open",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const [extending, setExtending] = useState(false);
+  const secondsLeft = requestSecondsLeft(
+    item.expiresAt,
+    toServerClock(environmentId, useNowSecond()),
+  );
+  const giveMoreTime = async () => {
+    setExtending(true);
+    onError(null);
+    const result = await extend({
+      environmentId,
+      input: { threadId: item.threadId, turnItemId: item.id },
+    });
+    setExtending(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      onError(secretRequestFailureMessage(squashAtomCommandFailure(result), messages));
+    }
+  };
+  return (
+    <RequestCardKind
+      icon={KeyRoundIcon}
+      secondsLeft={secondsLeft}
+      action={
+        canExtendSecretRequest(item) ? (
+          <Button
+            type="button"
+            size="compact"
+            variant="ghost"
+            disabled={extending}
+            onClick={() => void giveMoreTime()}
+          >
+            <T>Give me longer</T>
+          </Button>
+        ) : null
+      }
+    >
+      <T>Private form</T>
+    </RequestCardKind>
+  );
+}
+
 function PendingSecretRequestForm(props: {
   readonly environmentId: EnvironmentId;
   readonly item: SecretRequestItem;
@@ -171,6 +274,10 @@ function PendingSecretRequestForm(props: {
   // Enter and click can both submit before a render.
   const inFlight = useRef(false);
   const inputs = secretRequestInputs(item, messages);
+  // The server closes the form a moment later. What is typed until then could not be saved.
+  const expired =
+    requestSecondsLeft(item.expiresAt, toServerClock(props.environmentId, useNowSecond())) === 0;
+  const closed = submitting || expired;
   const inputId = (index: number) => `${formId}-${index}`;
   const describedBy = error !== null ? `${privacyId} ${errorId}` : privacyId;
   const canSave =
@@ -180,7 +287,7 @@ function PendingSecretRequestForm(props: {
 
   const formRef = useRef<HTMLFormElement>(null);
   const fill = useEffectEvent((value: string) => {
-    if (inFlight.current || source !== null) return false;
+    if (inFlight.current || expired || source !== null) return false;
     const index = inputs.findIndex(
       (input) => input.secret && !secretRequestValue(values, input.key).trim(),
     );
@@ -214,16 +321,21 @@ function PendingSecretRequestForm(props: {
     // A password field that leaves the page with text in it can prompt to save a login,
     // so the card is emptied before it closes; a failed answer puts the values back.
     const typed = values;
+    const returnFocus = keepFocusInForm(formRef.current);
     setValues({});
     const result = await answer({ environmentId: props.environmentId, input }).finally(() => {
       inFlight.current = false;
-      setSubmitting(false);
     });
     if (result._tag === "Success") {
+      setSubmitting(false);
       setReference("");
       return;
     }
-    setValues(typed);
+    flushSync(() => {
+      setSubmitting(false);
+      setValues(typed);
+    });
+    returnFocus();
     if (!isAtomCommandInterrupted(result)) {
       Function.pipe(
         squashAtomCommandFailure(result),
@@ -257,7 +369,7 @@ function PendingSecretRequestForm(props: {
       label={multiple ? input.label : undefined}
       prefix={prefix}
       value={secretRequestValue(values, input.key)}
-      disabled={submitting}
+      disabled={closed}
       invalid={error !== null}
       describedBy={describedBy}
       onChange={(value) => setValues((current) => ({ ...current, [input.key]: value }))}
@@ -268,7 +380,8 @@ function PendingSecretRequestForm(props: {
     <form
       ref={formRef}
       data-v2-item-type={item.type}
-      className="flex min-w-0 flex-col rounded-xl border border-border/60 bg-card p-1"
+      tabIndex={-1}
+      className="flex min-w-0 outline-none flex-col rounded-xl border border-border/60 bg-card p-1"
       onSubmit={onSubmit}
       autoComplete="off"
       // On click, not pointerdown: the mousedown that follows a pointerdown
@@ -284,8 +397,10 @@ function PendingSecretRequestForm(props: {
         ownerDocument.getElementById(inputId(Math.max(empty, 0)))?.focus();
       }}
     >
+      <div className="px-2.5 pt-1.5">
+        <PrivateFormKind environmentId={props.environmentId} item={item} onError={setError} />
+      </div>
       <div className="flex min-h-9 min-w-0 items-center gap-2 px-2.5 py-1.5">
-        <KeyRoundIcon aria-hidden className="size-4 shrink-0 text-warning" />
         {multiple ? (
           <p dir={labelDirection} className="flex-1 truncate text-sm font-medium text-foreground">
             {item.label}
@@ -349,7 +464,7 @@ function PendingSecretRequestForm(props: {
               value={source?.id ?? null}
               sources={sources}
               label={item.label}
-              disabled={submitting}
+              disabled={closed}
               onValueChange={(next) => {
                 setSourceId(next);
                 setError(null);
@@ -372,7 +487,7 @@ function PendingSecretRequestForm(props: {
                     spellCheck={false}
                     placeholder={source.referencePlaceholder}
                     value={reference}
-                    disabled={submitting}
+                    disabled={closed}
                     aria-invalid={error !== null || undefined}
                     aria-describedby={describedBy}
                     onChange={(event) => {
@@ -386,7 +501,7 @@ function PendingSecretRequestForm(props: {
           )}
           {/* One group, so a narrow pane wraps both buttons together. */}
           <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-1">
-            <Button type="submit" disabled={submitting || !canSave}>
+            <Button type="submit" disabled={closed || !canSave}>
               <T>Save securely</T>
             </Button>
             <Button
@@ -420,7 +535,7 @@ function SecretVariablePrefix(props: { readonly prefix: string }) {
   );
 }
 
-function SecretRequestField(props: {
+export function SecretRequestField(props: {
   readonly id: string;
   readonly input: SecretRequestInput;
   readonly label: string | undefined;
@@ -428,7 +543,7 @@ function SecretRequestField(props: {
   readonly value: string;
   readonly disabled: boolean;
   readonly invalid: boolean;
-  readonly describedBy: string;
+  readonly describedBy: string | undefined;
   readonly onChange: (value: string) => void;
 }) {
   const { input } = props;
@@ -461,6 +576,8 @@ function SecretRequestField(props: {
         data-1p-ignore
         data-lpignore="true"
         data-bwignore
+        // Shown as text it is still private, so it offers no microphone.
+        data-private={input.secret ? "" : undefined}
         // Edge adds its own reveal button to password inputs; this field has its own toggle.
         className="[&_input::-ms-reveal]:hidden"
         placeholder={input.placeholder}

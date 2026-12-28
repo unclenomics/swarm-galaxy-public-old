@@ -10,7 +10,11 @@ import {
   ComposerFooterModeControls,
   ComposerModelPicker,
   type RuntimeModeOption,
+  toggleComposerModel,
 } from "./ComposerFooterControls";
+import { ProviderModelPicker } from "./ProviderModelPicker";
+import { NewChatModels } from "../galaxy/GalaxyNewChatModels";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -248,6 +252,67 @@ export function ComposerControlsBar(props: {
       {...(onAddProvider ? { onAddProvider } : {})}
     />
   );
+  const toggleModel = (instanceId: ProviderInstanceId, model: string) =>
+    toggleComposerModel(
+      {
+        instanceEntries: providerInstanceEntries,
+        modelOptionsByInstance,
+        multipleModelSelections,
+        onMultipleModelSelectionsChange,
+        selectedModelSelection,
+        onProviderModelSelect,
+      },
+      instanceId,
+      model,
+    );
+  const newChatModels = (
+    <NewChatModels
+      routeKey={scopedThreadKey(routeThreadRef)}
+      selections={multipleModelSelections ?? [selectedModelSelection]}
+      entries={providerInstanceEntries}
+      modelOptionsByInstance={modelOptionsByInstance}
+      traitsOf={(selection, entry) =>
+        multipleModelSelections === null
+          ? traitsInput
+          : resolveComposerTraitsInput({
+              provider: entry.driverKind,
+              instanceId: entry.instanceId,
+              ...(draftId ? { draftId } : {}),
+              model: selection.model,
+              models: entry.models,
+              modelOptions: selection.options,
+              promptUltrathink,
+              onPromptEdit,
+            })
+      }
+      disabled={providerCatalogPending || isSendBusy}
+      onEdit={() => onModelPickerOpenChange(true)}
+      onRemove={toggleModel}
+      addPicker={
+        multipleModelsEnabled ? (
+          <ProviderModelPicker
+            environmentId={environmentId}
+            workspaceCwd={props.workspaceCwd}
+            size="xs"
+            disabled={providerCatalogPending || isSendBusy}
+            activeInstanceId={selectedInstanceId}
+            model={selectedModelForPickerWithCustomFallback}
+            selectedModels={multipleModelSelections ?? [selectedModelSelection]}
+            onToggleModel={toggleModel}
+            onInstanceModelChange={toggleModel}
+            lockedProvider={lockedProvider}
+            lockedContinuationGroupKey={lockedContinuationGroupKey}
+            instanceEntries={providerInstanceEntries}
+            modelOptionsByInstance={modelOptionsByInstance}
+            triggerLabel={gt`+ Add`}
+            triggerAriaLabel={gt`Add another model`}
+            triggerClassName="shrink-0 border-dashed border-border"
+            getModelDisabledReason={getModelDisabledReason}
+          />
+        ) : null
+      }
+    />
+  );
   return showProviderUnavailable ? (
     <ComposerControl
       type="button"
@@ -266,7 +331,7 @@ export function ComposerControlsBar(props: {
   ) : (
     <>
       {composerModelPicker}
-
+      {newChatModels}
       <>
         {restingBlockDefs.map((def, index) => {
           const hidden = index >= restingBlockDefs.length - restingHiddenBlockCount;

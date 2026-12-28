@@ -4,6 +4,7 @@ import {
   composerModelMentionsToPlainText,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
+import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
@@ -29,7 +30,6 @@ import {
 } from "@t3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { T3UIKit } from "app-t3uikit";
-import * as Cause from "effect/Cause";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, plural, part } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
@@ -57,6 +57,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { useMentionedModels } from "./mentionLinks.ts";
+import { mayClosePrivateForm } from "./privateFormGuard.ts";
 import { useMissingWorkspace } from "./useThreadWorkspace.ts";
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
@@ -180,6 +181,15 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     if (action === "steer" && workspaceMissing) return;
     setBusyRunId(runId);
     setFailure(null);
+    // Send now steers a running turn, which closes the private form it waits on.
+    if (
+      action === "steer" &&
+      workflow?.canSendNow !== true &&
+      !(await mayClosePrivateForm(target, mNow))
+    ) {
+      setBusyRunId(null);
+      return;
+    }
     const result =
       beforeRunId !== undefined
         ? await reorderQueuedRun(target, runId, beforeRunId)
@@ -188,7 +198,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           : await sendQueuedRunNow(target, runId);
     setBusyRunId(null);
     if (action !== "remove" && result?._tag === "Failure") {
-      const reason = Cause.pretty(result.cause).split("\n")[0] ?? mNow(msg("Try again."));
+      const reason = atomCommandFailureMessage(result, mNow);
       setFailure({ reason, move: beforeRunId !== undefined });
     }
   };
@@ -209,8 +219,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
               void resumeQueue(target).then((result) => {
                 setResuming(false);
                 if (result._tag === "Failure") {
-                  const reason =
-                    Cause.pretty(result.cause).split("\n")[0] ?? mNow(msg("Try again."));
+                  const reason = atomCommandFailureMessage(result, mNow);
                   setFailure({ reason });
                 }
               });
@@ -308,7 +317,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                   </Text>
                 </View>
                 {isEditing ? (
-                  <Text fontSize={11} color={theme.primary}>
+                  <Text fontSize={11} color={theme.primaryText}>
                     {m(
                       msg({ context: "status badge on the queued message being edited" })`Editing`,
                     ).toUpperCase()}

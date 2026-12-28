@@ -5,6 +5,7 @@ import * as Atom from "effect/reactivity/Atom";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { isThreadPoppedOut } from "../../threadPopoutStore";
+import { shownPaneThreads } from "../../shownPaneThreads";
 
 /**
  * Chat overlays (dialogs, media previews) are opened for one thread and must not
@@ -41,7 +42,7 @@ export function dismissChatOverlays(threadKey: string) {
  */
 export function retainThreadOverlaysForThread(threadKey: string | null): void {
   const shown = (candidate: string) => {
-    if (candidate === threadKey) return true;
+    if (candidate === threadKey || shownPaneThreads().has(candidate)) return true;
     const threadRef = parseScopedThreadKey(candidate);
     return threadRef !== null && isThreadPoppedOut(threadRef);
   };

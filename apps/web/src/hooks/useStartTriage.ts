@@ -10,7 +10,9 @@ import { useRouter } from "@tanstack/react-router";
 import { type M, useMessages, msg } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
+import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { currentClientMetadata } from "~/connection/platform";
+import { moveDraftToProject } from "~/lib/moveDraftToProject";
 import { projectEnvironment } from "~/state/projects";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -74,7 +76,11 @@ export function useStartTriage() {
 
   // `routeChanged` tells the steps the user went elsewhere while they waited;
   // the draft then stays closed instead of pulling them away.
-  const openTriageDraft = async (environmentId: EnvironmentId, routeChanged: () => boolean) => {
+  const openTriageDraft = async (
+    environmentId: EnvironmentId,
+    into: DraftId | undefined,
+    routeChanged: () => boolean,
+  ) => {
     const prepared = await prepare({
       environmentId,
       input: { client: currentClientMetadata() },
@@ -82,6 +88,14 @@ export function useStartTriage() {
     if (prepared._tag === "Failure") return failWith(prepared);
     const project = await openScratch({ environmentId, input: {} });
     if (project._tag === "Failure") return failWith(project);
+    if (into !== undefined) {
+      const store = useComposerDraftStore.getState();
+      const written = store.getComposerDraft(into)?.prompt.trim() ?? "";
+      // False once the chat was sent or closed while this waited.
+      if (!moveDraftToProject(into, project.value)) return;
+      store.setPrompt(into, [prepared.value.prompt, written].filter(Boolean).join("\n\n"));
+      return;
+    }
     if (routeChanged()) return;
     // A null result means the user went elsewhere; only a throw is a failure.
     await handleNewThread(scopeProjectRef(project.value.environmentId, project.value.id), {
@@ -89,7 +103,8 @@ export function useStartTriage() {
     }).catch(() => fail(m(msg("T3 Code could not open a new thread."))));
   };
 
-  return async (environmentId: EnvironmentId) => {
+  /** `into` turns that unsent chat into the report instead of opening another. */
+  return async (environmentId: EnvironmentId, into?: DraftId) => {
     if (scratchWorkspaceRootFor(environmentId) === null) {
       fail(m(msg("This machine cannot start threads without a project.")));
       return;
@@ -107,6 +122,7 @@ export function useStartTriage() {
     }, 400);
     await openTriageDraft(
       environmentId,
+      into,
       () => router.state.location.href !== requestingRouteHref,
     ).finally(() => {
       clearTimeout(pendingTimer);

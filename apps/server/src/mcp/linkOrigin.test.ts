@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 import {
   CommandId,
   ContextTransferId,
@@ -51,6 +51,7 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ThreadForkService from "../orchestration-v2/ThreadForkService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { USER_ONLY_QUESTION_NOTE } from "../orchestration-v2/userOnlyQuestion.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
@@ -241,12 +242,13 @@ const call = (
     Effect.provideService(McpSchema.McpServerClient, mcpClient),
   );
 
-const failureCode = (result: McpSchema.CallToolResult) => {
+const failureOf = (result: McpSchema.CallToolResult) => {
   const text = result.content[0];
   return result.isError === true && text?.type === "text"
-    ? (JSON.parse(text.text) as { code: string }).code
+    ? (JSON.parse(text.text) as { code: string; message: string })
     : undefined;
 };
+const failureCode = (result: McpSchema.CallToolResult) => failureOf(result)?.code;
 
 const launch = (
   scope: McpInvocationContext.McpInvocationScope,
@@ -317,6 +319,15 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
         threadId: id,
       });
       assert.deepEqual(yield* lookup(laptop), []);
+
+      const missing = (threadId: string) =>
+        call(laptop, "t3_thread_read", { threadId }).pipe(
+          Effect.map((result) => failureOf(result)?.message),
+        );
+      assert.equal(yield* missing(id), `Thread ${id} was not found.`);
+      // Handoff sources of every version match this exact text to release a move that never landed.
+      const imported = "thread:import:0123456789abcdef0123456789abcdef";
+      assert.equal(yield* missing(imported), `Thread ${imported} is no longer available.`);
     }),
   );
 
@@ -876,6 +887,111 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.equal(reply?.text, "Which colour?\nGreen");
       assert.equal(reply?.createdBy, "agent");
       assert.equal(reply?.creationSource, "mcp");
+    }),
+  );
+
+  it.effect("leaves a live secret question to the user, whoever asks to answer it", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("thread:live-secret-question");
+      const sessionId = ProviderSessionId.make("session:live-secret-question");
+      const requestId = RuntimeRequestId.make("request:live-secret-question");
+      const nodeId = NodeId.make("node:live-secret-question");
+      const now = yield* DateTime.now;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:live-secret-question"),
+        threadId,
+        projectId,
+        title: "Live question",
+        modelSelection: { instanceId, model: "gpt-5" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const event = { threadId, occurredAt: now };
+      yield* projections.apply({
+        ...event,
+        id: EventId.make("live-secret-question:session"),
+        type: "provider-session.attached",
+        payload: {
+          id: sessionId,
+          driver: adapter.driver,
+          providerInstanceId: instanceId,
+          status: "ready",
+          cwd: "/repo",
+          model: "gpt-5",
+          capabilities: CodexProviderCapabilities,
+          createdAt: now,
+          updatedAt: now,
+          lastError: null,
+        },
+      });
+      yield* projections.apply({
+        ...event,
+        id: EventId.make("live-secret-question:request"),
+        type: "runtime-request.updated",
+        payload: {
+          id: requestId,
+          nodeId,
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "user_input",
+          status: "pending",
+          responseCapability: { type: "live", providerSessionId: sessionId },
+          createdAt: now,
+          resolvedAt: null,
+        },
+      });
+      yield* projections.apply({
+        ...event,
+        id: EventId.make("live-secret-question:item"),
+        type: "turn-item.updated",
+        payload: {
+          id: TurnItemId.make("item:live-secret-question"),
+          threadId,
+          runId: null,
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "waiting",
+          title: null,
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+          type: "user_input_request",
+          requestId,
+          questions: [
+            { id: "key", header: "Key", question: "Which key?", options: [], secret: true },
+          ],
+        },
+      });
+
+      for (const asker of [trusted, claudeCode]) {
+        const target = { threadId, requestId };
+        const read = yield* call(asker, "t3_pending_request", { action: "read", ...target });
+        const question = {
+          userOnly: USER_ONLY_QUESTION_NOTE,
+          questions: [{ id: "key", secret: true }],
+        };
+        expect(read.structuredContent).toMatchObject(question);
+        const answered = yield* call(asker, "t3_pending_request", {
+          action: "respond",
+          ...target,
+          answers: { key: "made up by an agent" },
+        });
+        assert.isTrue(answered.isError);
+        assert.include(JSON.stringify(answered.content), USER_ONLY_QUESTION_NOTE);
+      }
+      const { runtimeRequests } = yield* projections.getThreadProjection(threadId);
+      assert.equal(runtimeRequests[0]?.status, "pending");
     }),
   );
 });

@@ -1,4 +1,5 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { resolvePostMessageOrigin } from "../../lib/gamepadNav";
 
@@ -16,13 +17,18 @@ export interface GalaxyCapabilityEnvironment {
 
 export type IndexGalaxyLandingDecision = "galaxy";
 
-export type GalaxyShellOpenTarget = "chat" | "new-chat" | "settings";
-
-export interface GalaxyShellOpenMessage {
-  readonly type: "sg-shell-open";
-  readonly target: GalaxyShellOpenTarget;
-  readonly open?: boolean;
-}
+export type GalaxyShellOpenMessage =
+  | {
+      readonly type: "sg-shell-open";
+      readonly target: "chat" | "new-chat" | "settings";
+      readonly open?: boolean;
+    }
+  /** Opens one chat, such as the one that works on a ticket. */
+  | {
+      readonly type: "sg-shell-open";
+      readonly target: "thread";
+      readonly threadRef: ScopedThreadRef;
+    };
 
 export interface GalaxyBoardStatusMessage {
   readonly type: "sg-board-status";
@@ -67,6 +73,19 @@ export function parseGalaxyShellOpenMessage(data: unknown): GalaxyShellOpenMessa
   if (!data || typeof data !== "object") return null;
   const record = data as Record<string, unknown>;
   if (record.type !== "sg-shell-open") return null;
+  if (record.target === "thread") {
+    const { environmentId, threadId } = record;
+    if (typeof environmentId !== "string" || environmentId.length === 0) return null;
+    if (typeof threadId !== "string" || threadId.length === 0) return null;
+    return {
+      type: "sg-shell-open",
+      target: "thread",
+      threadRef: {
+        environmentId: EnvironmentId.make(environmentId),
+        threadId: ThreadId.make(threadId),
+      },
+    };
+  }
   if (record.target !== "chat" && record.target !== "new-chat" && record.target !== "settings") {
     return null;
   }
@@ -84,11 +103,29 @@ export function parseGalaxyBoardStatusMessage(data: unknown): GalaxyBoardStatusM
     : { type: "sg-board-status", status: "unreachable" };
 }
 
+const TICKET_ID = /^[A-Z]{2,6}-\d{1,6}$/;
+const TICKET_NAME_MAX_LENGTH = 300;
+
+/** The board's names for its tickets, by ticket number: `{ type: "sg-ticket-names", names }`. */
+export function parseGalaxyTicketNames(data: unknown): ReadonlyMap<string, string> | null {
+  if (!data || typeof data !== "object") return null;
+  const record = data as Record<string, unknown>;
+  if (record.type !== "sg-ticket-names") return null;
+  if (!record.names || typeof record.names !== "object") return null;
+  const names = new Map<string, string>();
+  for (const [id, name] of Object.entries(record.names)) {
+    if (!TICKET_ID.test(id) || typeof name !== "string" || name.trim() === "") continue;
+    names.set(id, name.trim().slice(0, TICKET_NAME_MAX_LENGTH));
+  }
+  return names;
+}
+
 export interface GalaxyShellHandlers {
   readonly chatOpen: boolean;
   readonly setChatOpen: (open: boolean) => void;
   readonly openSettings: () => void;
   readonly openNewChat: () => void;
+  readonly openThread: (threadRef: ScopedThreadRef) => void;
 }
 
 /** Dispatches a validated `sg-shell-open` message onto the GE-first shell controls. */
@@ -105,6 +142,9 @@ export function applyGalaxyShellOpenMessage(
       break;
     case "settings":
       handlers.openSettings();
+      break;
+    case "thread":
+      handlers.openThread(message.threadRef);
       break;
   }
 }

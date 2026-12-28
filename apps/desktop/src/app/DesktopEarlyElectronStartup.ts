@@ -152,6 +152,8 @@ export function resolveLinuxLowMemorySwitches(input: {
   }
   return switches;
 }
+// Voice input would otherwise lower the system microphone volume and leave it lowered.
+const INPUT_VOLUME_FEATURE = "WebRtcAllowInputVolumeAdjustment";
 
 const featureListNames = (value: string | null): ReadonlyArray<string> =>
   (value ?? "").split(",").flatMap((entry) => entry.trim().match(/^\*?([^<:]+)/)?.[1] ?? []);
@@ -193,7 +195,8 @@ const hasBrokenColorManager = (readHyprctlVersionJson: () => string): boolean =>
   }
 };
 
-export function resolveLinuxDisableFeaturesSwitch(input: {
+export function resolveDisableFeaturesSwitch(input: {
+  readonly platform: NodeJS.Platform;
   readonly env: NodeJS.ProcessEnv;
   readonly ozonePlatform: string | null;
   readonly enableFeatures: string | null;
@@ -204,8 +207,8 @@ export function resolveLinuxDisableFeaturesSwitch(input: {
   const enabled = featureListNames(input.enableFeatures);
   const disabled = featureListNames(input.disableFeatures);
   const additions = [
-    FONT_DATA_SERVICE_FEATURE,
-    WASM_TRAP_HANDLER_FEATURE,
+    INPUT_VOLUME_FEATURE,
+    ...(input.platform === "linux" ? [FONT_DATA_SERVICE_FEATURE, WASM_TRAP_HANDLER_FEATURE] : []),
     ...(input.lowMemory ? LOW_MEMORY_LINUX_DISABLE_FEATURES : []),
     ...(input.ozonePlatform === "wayland" &&
     isHyprlandSession(input.env) &&

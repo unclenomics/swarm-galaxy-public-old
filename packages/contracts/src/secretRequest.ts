@@ -28,9 +28,44 @@ export const SecretRequestAnswerInput = Schema.Struct({
     Schema.Struct({ type: Schema.Literal("decline") }),
     /** Read once through a configured secret provider; only servers advertising `secretRequestReferences` accept it. */
     Schema.Struct({ type: Schema.Literal("reference"), reference: SecretReference }),
+    /**
+     * Answers to an agent's questions when it marked one as a secret; `turnItemId` is the
+     * question's. Only for a question whose `secret` is set, which older servers never send.
+     */
+    Schema.Struct({
+      type: Schema.Literal("question"),
+      answers: Schema.Record(
+        Schema.String,
+        Schema.Union([Schema.String, Schema.Array(Schema.String)]),
+      ),
+    }),
   ]),
 });
 export type SecretRequestAnswerInput = typeof SecretRequestAnswerInput.Type;
+
+/** Keeps a pending request open longer, up to its `extendableUntil`. */
+export const SecretRequestExtendInput = Schema.Struct({
+  threadId: ThreadId,
+  turnItemId: TurnItemId,
+});
+export type SecretRequestExtendInput = typeof SecretRequestExtendInput.Type;
+
+export const SecretRequestExtendResult = Schema.Struct({ expiresAt: Schema.String });
+export type SecretRequestExtendResult = typeof SecretRequestExtendResult.Type;
+
+/**
+ * Stands in for a secret answer in a `runtime-request.respond` command. It names no value: the
+ * server looks up only what was stored for that very question, so it cannot reach another secret.
+ * `attempt` is the command that stored it, so two apps answering at once never share a value.
+ */
+export const StoredSecretAnswer = Schema.Struct({
+  storedSecret: Schema.Literal(true),
+  attempt: Schema.String,
+});
+export const isStoredSecretAnswer = Schema.is(StoredSecretAnswer);
+
+/** What the thread records for a secret answer. */
+export const SECRET_ANSWER_MASK = "\u2022\u2022\u2022\u2022\u2022\u2022";
 
 /** A key pasted into the composer, kept out of chat in an owner-only file like a `file` answer. */
 export const SecretStorePastedInput = Schema.Union([
@@ -65,6 +100,8 @@ const SECRET_REQUEST_FAILURE_MESSAGES = {
   store_failed: "Could not store the secret.",
   reference_unreadable: "Could not read the secret from the secret provider.",
   record_failed: "Saved the secret, but could not update the request.",
+  answer_refused: "That answer wasn't taken. Check the fields, or ask the agent to try again.",
+  extend_limit: "This form can't stay open any longer.",
   invalid_ref: "That secretRef is not valid.",
   read_failed: "Could not read the secret.",
   ref_unavailable:

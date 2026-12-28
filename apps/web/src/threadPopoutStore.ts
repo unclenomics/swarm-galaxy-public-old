@@ -296,7 +296,8 @@ export async function openThreadPopout(
   cancelPendingOpens.add(cancel);
   try {
     openedPopouts += 1;
-    const name = `t3-thread-popout:${openedPopouts}`;
+    // The desktop app keeps the window's size and place under the thread at the end of its name.
+    const name = `t3-thread-popout:${openedPopouts}:${key}`;
     await window.desktopBridge?.allowThreadPopout(name);
     if (cancelled) return true;
     const child = window.open("about:blank", name, "popup");

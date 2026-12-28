@@ -125,6 +125,7 @@ import { useShallow } from "zustand/react/shallow";
 import { draftModelSelectionApplies } from "./lib/chatThreadActions";
 import { createComposerDraftImageStorage } from "./lib/composerDraftImageStorage";
 import { createDeferredStorage, createMemoryStorage, mergeTabRecord } from "./lib/storage";
+import { isPaneDraft, isSendingDraft } from "./paneDrafts";
 import { getDefaultServerModel } from "./providerModels";
 import {
   replaceComposerContextReferences,
@@ -806,6 +807,7 @@ interface ComposerDraftStoreState {
     options?: {
       allowDuplicates?: boolean;
       appendReference?: boolean;
+      onCapacityExceeded?: (file: ComposerFileAttachment) => void;
       addition?: AttachmentAddition;
     },
   ) => { addedIds: string[]; committedIds: string[] };
@@ -3221,6 +3223,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             if (
               previousThreadKeyForLogicalProject &&
               previousThreadKeyForLogicalProject !== draftId &&
+              !isPaneDraft(previousThreadKeyForLogicalProject) &&
               !isComposerThreadKeyInUse(
                 nextLogicalProjectDraftThreadKeyByLogicalProjectKey,
                 previousThreadKeyForLogicalProject,
@@ -4000,6 +4003,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           }
           let acceptedIds: string[] = [];
           let committedIds: string[] = [];
+          const capacityRejections: ComposerFileAttachment[] = [];
           set((state) => {
             const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
             const knownIds = new Set(existing.files.map((file) => file.id));
@@ -4033,6 +4037,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 existing.images.length + existing.files.length + accepted.length >=
                 PROVIDER_SEND_TURN_MAX_ATTACHMENTS
               ) {
+                capacityRejections.push(file);
                 continue;
               }
               accepted.push(file);
@@ -4074,6 +4079,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               },
             };
           });
+          capacityRejections.forEach((file) => options?.onCapacityExceeded?.(file));
           return { addedIds: acceptedIds, committedIds };
         },
         removeFile: (threadRef, fileId) => {
@@ -4789,7 +4795,11 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           for (const record of ownedRecords) {
             if (!persistedById.has(record.id)) persistedById.set(record.id, record);
           }
-          return get().syncPersistedAttachments(threadRef, [...persistedById.values()]);
+          // A reload restores the images in the order of these records.
+          return get().syncPersistedAttachments(
+            threadRef,
+            current.images.flatMap(({ id }) => persistedById.get(id) ?? []),
+          );
         },
         clearComposerContent: (threadRef, options) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
@@ -5348,6 +5358,26 @@ export function resolveDraftPromotionNavigationTarget(input: {
     latestRun?.status === "cancelled";
   const messagePersisted = input.serverThread?.latestUserMessageAt != null;
   return runStarted || startupStopped || messagePersisted ? input.serverThreadRef : null;
+}
+
+/** Drops an unsent chat that was closed before anything was put into it. */
+export function discardUnusedDraft(draftId: DraftId): void {
+  const { clearDraftThread, draftsByThreadKey, draftThreadsByThreadKey, sendingDraftsByThreadKey } =
+    composerDraftStore.getState();
+  const draftThread = draftThreadsByThreadKey[draftId];
+  if (
+    draftThread === undefined ||
+    isSendingDraft(draftId) ||
+    sendingDraftsByThreadKey[draftId] !== undefined ||
+    isDraftThreadPromoting(draftThread) ||
+    hasPendingKeys(draftId) ||
+    countPreparingComposerImages(draftId) > 0 ||
+    composerDraftHasUserContent(draftsByThreadKey[draftId]) ||
+    draftThreadHasOpenPreview(draftThread)
+  ) {
+    return;
+  }
+  clearDraftThread(draftId);
 }
 
 /**

@@ -126,4 +126,37 @@ describe("AcpRegistryRuntimeCoordinator", () => {
       yield* Fiber.interrupt(consumer);
     }).pipe(Effect.provide(AcpRegistryRuntimeCoordinator.layer)),
   );
+
+  it.effect("answers the agent at once when the user declines a sign-in", () =>
+    Effect.gen(function* () {
+      const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
+      const instanceId = ProviderInstanceId.make("acpRegistry_antigravity");
+      const actionSeen = yield* Deferred.make<void>();
+      const consumer = yield* coordinator
+        .watchUrlAuthAction(instanceId, (current) =>
+          current === null
+            ? Effect.void
+            : Deferred.succeed(actionSeen, undefined).pipe(Effect.asVoid),
+        )
+        .pipe(Effect.forkChild);
+      const request = yield* coordinator
+        .requestUrlAuthentication(instanceId, {
+          elicitationId: "login-1",
+          url: "https://accounts.example.com/login",
+          message: "Continue in your browser",
+        })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(actionSeen);
+
+      expect(
+        yield* coordinator.declineUrlAuthentication({ instanceId, elicitationId: "stale" }),
+      ).toBe(false);
+      expect(
+        yield* coordinator.declineUrlAuthentication({ instanceId, elicitationId: "login-1" }),
+      ).toBe(true);
+      expect(yield* Fiber.join(request)).toBe(false);
+      expect(Option.isNone(yield* coordinator.getUrlAuthAction(instanceId))).toBe(true);
+      yield* Fiber.interrupt(consumer);
+    }).pipe(Effect.provide(AcpRegistryRuntimeCoordinator.layer)),
+  );
 });

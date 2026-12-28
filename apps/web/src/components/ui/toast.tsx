@@ -5,6 +5,7 @@ import { msg, useGT } from "gt-react";
 import {
   useEffect,
   useState,
+  useSyncExternalStore,
   type CSSProperties,
   type ComponentPropsWithoutRef,
   type KeyboardEvent,
@@ -36,6 +37,7 @@ import {
   shouldRenderThreadScopedToast,
 } from "./toast.logic";
 import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
+import { shownPaneThreads, subscribeShownPaneThreads } from "~/shownPaneThreads";
 import { useWorkingThreadPopout } from "~/threadPopoutStore";
 import { PortalContainerContext } from "./portal-container";
 import { SharedTooltipTrigger } from "./shared-tooltip";
@@ -654,10 +656,15 @@ function Toasts({ position }: { position: ToastPosition }) {
   const workingPopout = useWorkingThreadPopout();
   const routeThreadRef = useActiveThreadRefFromRoute();
   const activeThreadRef = workingPopout?.threadRef ?? routeThreadRef;
+  const shownThreadKeys = useSyncExternalStore(subscribeShownPaneThreads, shownPaneThreads);
   const gt = useGT();
   const isTop = position.startsWith("top");
   const visibleToasts = toasts.filter((toast) =>
-    shouldRenderThreadScopedToast(toast.data, activeThreadRef),
+    shouldRenderThreadScopedToast(
+      toast.data,
+      activeThreadRef,
+      workingPopout === undefined ? shownThreadKeys : undefined,
+    ),
   );
   const visibleToastLayout = buildVisibleToastLayout(visibleToasts);
 
@@ -817,12 +824,16 @@ function AnchoredToasts() {
   const workingPopout = useWorkingThreadPopout();
   const routeThreadRef = useActiveThreadRefFromRoute();
   const activeThreadRef = workingPopout?.threadRef ?? routeThreadRef;
+  const shownThreadKeys = useSyncExternalStore(subscribeShownPaneThreads, shownPaneThreads);
   const gt = useGT();
   const targetDocument = workingPopout?.window.document ?? document;
   const visibleToasts = toasts.filter(
     (toast) =>
-      shouldRenderThreadScopedToast(toast.data, activeThreadRef) &&
-      toast.positionerProps?.anchor?.ownerDocument === targetDocument,
+      shouldRenderThreadScopedToast(
+        toast.data,
+        activeThreadRef,
+        workingPopout === undefined ? shownThreadKeys : undefined,
+      ) && toast.positionerProps?.anchor?.ownerDocument === targetDocument,
   );
 
   return (

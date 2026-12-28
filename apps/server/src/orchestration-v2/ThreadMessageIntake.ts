@@ -6,12 +6,15 @@ import type { CommandId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { extractedTextPath } from "../attachmentPaths.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import { rpcAuthorizationError } from "../auth/RpcAuthorization.ts";
 import * as ServerConfig from "../config.ts";
+import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
 import * as AttachmentClaims from "./AttachmentClaims.ts";
@@ -139,6 +142,19 @@ export const withQueuedAttachmentsOnSignOutText = Effect.fn(
  * that keeps its attachments is the one case decided here.
  */
 export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(function* (
+  command: OrchestrationV2Command,
+  sender: { readonly managesProviders: boolean },
+) {
+  if (command.type !== "runtime-request.respond") return yield* dispatchPrepared(command, sender);
+  // An app older than private questions sends a secret answer like any other. Where the secret
+  // store is out of reach the command stays as it is, and the orchestrator refuses it.
+  const secretRequests = yield* Effect.serviceOption(SecretRequests.SecretRequests);
+  return Option.isNone(secretRequests)
+    ? yield* dispatchPrepared(command, sender)
+    : yield* secretRequests.value.respond(command, (safe) => dispatchPrepared(safe, sender));
+});
+
+const dispatchPrepared = Effect.fn("ThreadMessageIntake.dispatchPrepared")(function* (
   incoming: OrchestrationV2Command,
   sender: { readonly managesProviders: boolean },
 ) {
@@ -259,16 +275,32 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
       }
     }
   }
-  const claim = yield* AttachmentClaims.claimPendingAttachments({
-    threadId: command.threadId,
-    attachments: command.attachments ?? [],
-  }).pipe(Effect.result);
+  // Register cleanup as the claim completes. A live confirmation may cancel a
+  // retry before dispatch starts, or while it waits for the thread lock.
+  const claim = yield* Effect.acquireRelease(
+    AttachmentClaims.claimPendingAttachments({
+      threadId: command.threadId,
+      attachments: command.attachments ?? [],
+    }),
+    (claimed, exit) => {
+      if (
+        !Exit.hasInterrupts(exit) ||
+        command.type !== "message.dispatch" ||
+        claimed.claimedPaths.length === 0
+      )
+        return Effect.void;
+      return Effect.gen(function* () {
+        if (!(yield* threads.hasAcceptedReceipt(command.commandId))) return;
+        const messages = yield* threads.getMessagesById(command.threadId, [command.messageId]);
+        const stored = messages.get(command.messageId);
+        if (stored) yield* releaseUnusedClaims(claimed.claimedPaths, stored.attachments);
+      }).pipe(Effect.ignore({ log: "Warn" }));
+    },
+    { interruptible: true },
+  ).pipe(Effect.result);
   if (claim._tag === "Failure") {
     // A retry can lose access to the upload after the first send or edit committed its own copy.
-    if (
-      (command.type === "message.dispatch" || command.type === "queued-run.edit") &&
-      (yield* threads.hasReceipt(command.commandId))
-    ) {
+    if (yield* threads.hasReceipt(command.commandId)) {
       return yield* threads.dispatch(command);
     }
     return yield* claim.failure;
@@ -303,7 +335,7 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
           : Effect.void,
       ),
     );
-});
+}, Effect.scoped);
 
 class AttachmentSendConflictError extends Schema.TaggedError<AttachmentSendConflictError>()(
   "AttachmentSendConflictError",

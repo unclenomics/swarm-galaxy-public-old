@@ -1,333 +1,307 @@
 import { useAtomValue } from "@effect/atom-react";
-import { Link } from "@tanstack/react-router";
-import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/models";
 import {
   buildPendingUserInputAnswers,
   isPendingUserInputOptionSelected,
+  formFieldProblemMessage,
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
   type PendingUserInputDraftAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
+import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/models";
+import {
+  type AtomCommandResult,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { threadLimitNoticeResetAt } from "@t3tools/client-runtime/state/thread-execution";
 import {
   derivePendingThreadRequests,
   fullAccessOverrideExplanation,
   seedUserInputDraftAnswers,
-  type ChildThreadApproval,
+  splitRequestCards,
   type ThreadPendingApproval,
   type ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
+import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { CommandId, type MessageId, type RunId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type {
-  OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2RuntimeRequest,
+import {
+  OrchestrationV2DispatchCommandError,
+  type OrchestrationV2PlanArtifact,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
-import { useGT, useMessages } from "gt-react";
-import { CircleHelpIcon, ShieldCheckIcon } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { proposedPlanTitle } from "@t3tools/shared/proposedPlanText";
+import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
+import { part, plural, useGT, useMessages } from "gt-react";
+import { createContext, type ReactNode, use, useId, useRef, useState } from "react";
 
 import { environmentCatalog } from "../../connection/catalog";
-import { useThreadError, useThreadStatus, useThreadStructureValue } from "../../state/entities";
+import type { MessageResolver } from "../../i18n/messages";
+import { useNowAfter } from "../../hooks/useDeadline";
+import { useClientSettings } from "../../hooks/useSettings";
+import { newMessageId, randomUUID } from "../../lib/utils";
+import { PLAN_IMPLEMENTATION_PROMPT_PREFIX } from "../../proposedPlan";
+import {
+  useQuietThreadShell,
+  useThreadError,
+  useThreadStatus,
+  useThreadStructureValue,
+} from "../../state/entities";
 import { useEnvironmentConnected } from "../../state/environments";
-import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
-import { childThreadApprovalsAtom, threadEnvironment } from "../../state/threads";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { buildThreadRouteParams } from "../../threadRoutes";
 import { ApprovalText } from "../chat/ApprovalText";
 import { ComposerPendingApprovalActions } from "../chat/ComposerPendingApprovalActions";
 import { FeedbackRequestCard } from "../chat/FeedbackRequestCard";
+import { GuestPendingMessages } from "../chat/GuestShareControls";
 import { HandoffRequestCard } from "../chat/HandoffRequestCard";
-import { GalaxyLinkPrompt } from "./GalaxyPairing";
-import { PushHooksApprovalDetails } from "../chat/PushHooksApprovalDetails";
-import * as DateTime from "effect/DateTime";
+import { LinkRequestCard } from "../chat/LinkRequestCard";
 import { McpSignInCard } from "../chat/McpSignInCard";
-import { GalaxyPrivateForm } from "./GalaxyPrivateForm";
-import {
-  actionableRequests,
-  isApproval,
-  needsRecovery,
-  validPrivateFields,
-} from "./galaxyRequestPolicy";
+import { ProposedPlanCard } from "../chat/ProposedPlanCard";
+import { askBeforeClosingPrivateForm, privateFormIsOpen } from "../chat/privateFormGuard";
+import { PushHooksApprovalDetails } from "../chat/PushHooksApprovalDetails";
+import { SecretRequestCard } from "../chat/SecretRequestCard";
+import { ToolFormCard, ToolLinkCard } from "../chat/ToolRequestCard";
+import { useUsageLimitRecoveryBannerItem } from "../chat/UsageLimitRecoveryBanner";
+import { useForceStopThread } from "../chat/useForceStopThread";
 import { Button } from "../ui/button";
+import { Textarea } from "../ui/textarea";
+import { isApproval, needsNewerApp, runtimeRequestRole } from "./galaxyRequestPolicy";
+import type { NeedsYouChat } from "./needsYou.logic";
 
-type Item = OrchestrationV2ProjectedTurnItem["item"];
-type Card = Extract<
-  Item,
+type CardItem = Extract<
+  OrchestrationV2TurnItem,
   { type: "secret_request" | "feedback_request" | "handoff_request" | "link_request" }
 >;
-type Receipt = Pick<OrchestrationV2RuntimeRequest, "status" | "decision">;
+type SignInNotice = Extract<OrchestrationV2TurnItem, { type: "system_notice" }>;
+type ProposedPlan = Extract<OrchestrationV2PlanArtifact, { kind: "proposed_plan" }>;
 
-function cardStatus(item: Card) {
+const QUIET = { reportFailure: false, reportDefect: false } as const;
+
+function cardIsPending(item: CardItem): boolean {
   switch (item.type) {
     case "secret_request":
-      return item.secretStatus;
+      return item.secretStatus === "pending";
     case "feedback_request":
-      return item.feedbackStatus;
+      return item.feedbackStatus === "pending";
     case "handoff_request":
-      return item.handoffStatus;
+      return item.handoffStatus === "pending";
     case "link_request":
-      return item.linkStatus;
+      return item.linkStatus === "pending";
   }
 }
 
-// A shell flag signals that someone is waiting. Only the owning thread's detail
-// supplies the request id, response capability and choices that can be acted on.
-export function selectGalaxyRequests(structure: ThreadStructure | null) {
-  if (!structure) return null;
-  const scoped = actionableRequests(structure);
-  const pending = derivePendingThreadRequests(scoped);
-  const receipts: Record<string, Receipt> = Object.create(null);
-  let incomplete = scoped.incomplete;
-  for (const request of structure.runtimeRequests) {
-    receipts[request.id] = { status: request.status, decision: request.decision };
-  }
-  const cards: Card[] = [];
-  for (const { item } of scoped.local) {
-    if (needsRecovery(item) && (item.status === "waiting" || item.status === "pending"))
-      incomplete = true;
-    if (
-      item.type === "secret_request" ||
-      item.type === "feedback_request" ||
-      item.type === "handoff_request" ||
-      item.type === "link_request"
-    ) {
-      if (cardStatus(item) !== "pending") continue;
-      if (
-        item.status !== "waiting" ||
-        (item.type === "secret_request" && !validPrivateFields(item))
-      ) {
-        incomplete = true;
-        continue;
-      }
-      cards.push(item);
+/**
+ * What one chat asks, read from its own records and not from the rows on screen: a long chat drops
+ * its older rows, and a request in one of them still waits.
+ */
+export function selectChatRequests(structure: ThreadStructure | null) {
+  if (structure === null) return null;
+  const { composer, forms, links } = splitRequestCards(derivePendingThreadRequests(structure));
+  const latestRunId = structure.runs.reduce<ThreadStructure["runs"][number] | null>(
+    (latest, run) =>
+      run.status !== "queued" && run.ordinal > (latest?.ordinal ?? -1) ? run : latest,
+    null,
+  )?.id;
+  // Writing in the chat again moves past a card its agent did not wait for.
+  const writtenAt = structure.turnItems.reduce(
+    (latest, item) =>
+      item.type === "user_message" && item.createdBy === "user"
+        ? Math.max(latest, DateTime.toEpochMillis(item.startedAt ?? item.updatedAt))
+        : latest,
+    0,
+  );
+  const cards: CardItem[] = [];
+  const signIns: SignInNotice[] = [];
+  const approvals = composer.approvals.filter((request) => isApproval(request.requestKind));
+  let unknown = approvals.length < composer.approvals.length;
+  for (const row of structure.turnItems) {
+    const item = row as OrchestrationV2TurnItem;
+    if (item.threadId !== structure.thread.id) continue;
+    if (needsNewerApp(row)) {
+      unknown ||= item.runId === latestRunId;
+      continue;
+    }
+    switch (item.type) {
+      case "secret_request":
+        if (item.status === "waiting" && cardIsPending(item)) cards.push(item);
+        break;
+      case "feedback_request":
+      case "handoff_request":
+      case "link_request":
+        if (
+          cardIsPending(item) &&
+          DateTime.toEpochMillis(item.startedAt ?? item.updatedAt) >= writtenAt
+        ) {
+          cards.push(item);
+        }
+        break;
+      case "system_notice":
+        if (item.mcpSignIn && item.providerThreadId && item.runId === latestRunId) {
+          signIns.push(item);
+        }
+        break;
     }
   }
-  return { ...pending, receipts, cards, incomplete, owner: structure.thread.id };
+  const plan = structure.plans.findLast(
+    (candidate): candidate is ProposedPlan =>
+      candidate.kind === "proposed_plan" && candidate.status === "active",
+  );
+  return {
+    approvals,
+    questions: composer.userInputs,
+    forms,
+    links,
+    cards,
+    signIns,
+    unknown,
+    signInAgain: structure.runtimeRequests.some(
+      (request) => request.status === "pending" && runtimeRequestRole(request.kind) === "sign-in",
+    ),
+    plan: plan ?? null,
+    failedSetups: [...workspacePreparationRetryRunIds(structure.runs, structure.turnItems)],
+  };
 }
 
-export function useGalaxyRequests(ref: ScopedThreadRef | null) {
-  return useThreadStructureValue(ref, selectGalaxyRequests);
-}
+type ChatRequestsValue = NonNullable<ReturnType<typeof selectChatRequests>>;
 
-export function FullChatLink({ thread }: { thread: ScopedThreadRef }) {
-  const gt = useGT();
+/** One request of a card, below the card's own heading. */
+function Ask({ children, label }: { readonly children: ReactNode; readonly label: string }) {
   return (
-    <Link
-      to="/$environmentId/$threadId"
-      params={buildThreadRouteParams(thread)}
-      className="font-medium text-(--accent-65) underline underline-offset-2"
-    >
-      {gt`Open full chat`}
-    </Link>
+    <section aria-label={label} data-needs-you-ask="" className="grid min-w-0 gap-2 wrap-anywhere">
+      {children}
+    </section>
   );
 }
 
-export function GalaxyRequestNotice({
-  thread,
-  row,
-}: {
-  thread: ScopedThreadRef;
-  row: OrchestrationV2ProjectedTurnItem;
-}) {
-  const gt = useGT();
-  const { item } = row;
-  const online = useEnvironmentConnected(thread.environmentId);
-  const live = useThreadStatus(thread) === "live";
-  const error = useThreadError(thread);
-  if (item.type !== "system_notice") return null;
-  if (
-    !online ||
-    !live ||
-    error ||
-    item.unsupportedRequest ||
-    !item.mcpSignIn ||
-    !item.providerThreadId ||
-    row.visibility !== "local" ||
-    row.sourceThreadId !== thread.threadId ||
-    item.threadId !== thread.threadId
-  ) {
-    return (
-      <p className="text-xs wrap-anywhere">
-        {item.unsupportedRequest
-          ? gt`This request needs a newer app. Update it or ask the worker to resend.`
-          : gt`Sign in from the original connected chat.`}{" "}
-        <FullChatLink thread={{ ...thread, threadId: row.sourceThreadId }} />
-      </p>
-    );
-  }
+function AskText({ children }: { readonly children: string }) {
   return (
-    <McpSignInCard
-      environmentId={thread.environmentId}
-      threadId={item.threadId}
-      providerThreadId={item.providerThreadId}
-      server={item.mcpSignIn.server}
-      noticeAt={DateTime.toEpochMillis(item.updatedAt)}
-    />
+    <p dir="auto" className="whitespace-pre-line">
+      {children}
+    </p>
   );
 }
 
-export function RequestHistory({
-  thread,
-  row,
-  receipts,
-}: {
-  thread: ScopedThreadRef;
-  row: OrchestrationV2ProjectedTurnItem;
-  receipts: Readonly<Record<string, Receipt>> | undefined;
-}) {
-  const gt = useGT();
-  const { item } = row;
-  const owner =
-    row.visibility === "local" &&
-    row.sourceThreadId === thread.threadId &&
-    item.threadId === thread.threadId;
-  let text;
-  switch (item.type) {
-    case "approval_request":
-    case "user_input_request": {
-      const record =
-        owner && receipts && Object.hasOwn(receipts, item.requestId)
-          ? receipts[item.requestId]
-          : undefined;
-      if (record?.status === "pending") return null;
-      if (!owner) text = gt`Request from another chat. Reply in the original conversation.`;
-      else if (record?.status === "expired")
-        text = gt`Request expired. Ask the worker to send a new one.`;
-      else if (record?.status === "cancelled" || record?.decision === "cancel")
-        text = gt`Request cancelled`;
-      else if (record?.decision === "decline") text = gt`Declined`;
-      else if (record?.decision) text = gt`Approved`;
-      else if (
-        record?.status === "resolved" ||
-        (item.type === "user_input_request" && item.questionAnswer)
-      )
-        text = gt`Request answered`;
-      else text = gt`Request details unavailable. Check the full chat before replying.`;
-      break;
-    }
-    case "secret_request":
-    case "feedback_request":
-    case "handoff_request":
-    case "link_request":
-      if (owner && cardStatus(item) === "pending") return null;
-      if (!owner) text = gt`Request from another chat. Reply in the original conversation.`;
-      else if (item.type === "secret_request")
-        text =
-          item.secretStatus === "cancelled"
-            ? gt`Private request closed. Ask for a new one if it expired.`
-            : gt`Private input · ${{ status: item.secretStatus }}`;
-      else if (item.type === "feedback_request")
-        text = gt`Feedback · ${{ status: item.feedbackStatus }}`;
-      else if (item.type === "handoff_request")
-        text = gt`Move chat · ${{ status: item.handoffStatus }}`;
-      else text = gt`Link device · ${{ status: item.linkStatus }}`;
-      break;
-    default:
-      if (!needsRecovery(item)) return null;
-      text = gt`This request needs the full chat.`;
-  }
-  return (
-    <div className="text-xs text-(--ink-secondary) wrap-anywhere">
-      {text} <FullChatLink thread={{ ...thread, threadId: row.sourceThreadId }} />
-    </div>
-  );
+function Actions({ children }: { readonly children: ReactNode }) {
+  return <div className="flex flex-wrap items-center gap-1.5">{children}</div>;
 }
 
-const quiet = { reportFailure: false, reportDefect: false };
+/** Tells the list that the user answers this card, or that it did not get through. */
+export const AnsweringContext = createContext<(answering: boolean) => void>(() => {});
 
-// The server owns resolution. A successful reply stays locked until the new
-// projection arrives, including the window between an RPC reply and its event.
-function useReply(enabled: boolean) {
+/** A send that asked the user first and was called off. */
+const CALLED_OFF = { _tag: "CalledOff" } as const;
+
+/**
+ * One answer at a time. A sent one stays locked until the server says it is answered, also between
+ * its reply and the change that follows. A failure is told in general words: its cause can hold
+ * what was typed.
+ */
+export function useReply(enabled: boolean) {
+  const gt = useGT();
   const lock = useRef(false);
+  const onAnswering = use(AnsweringContext);
   const [phase, setPhase] = useState<"ready" | "sending" | "sent" | "failed">("ready");
-  const submit = async (command: () => Promise<{ readonly _tag: string }>) => {
+  const submit = async (
+    command: () => Promise<{ readonly _tag: string }>,
+    options: { readonly stay?: boolean } = {},
+  ) => {
     if (!enabled || lock.current) return;
     lock.current = true;
     setPhase("sending");
-    try {
-      if ((await command())._tag === "Success") {
-        setPhase("sent");
-        return;
-      }
-    } catch {
-      // A transport error can contain request data. Never echo it into chat or logs.
-    }
-    lock.current = false;
-    setPhase("failed");
+    if (options.stay !== true) onAnswering(true);
+    const outcome = await command().then(
+      (result) => result._tag,
+      () => "Failure",
+    );
+    const succeeded = outcome === "Success";
+    if (!succeeded) onAnswering(false);
+    if (!succeeded || options.stay === true) lock.current = false;
+    if (outcome === CALLED_OFF._tag) setPhase("ready");
+    else setPhase(succeeded ? (options.stay === true ? "ready" : "sent") : "failed");
   };
-  const gt = useGT();
   const notice =
     phase === "failed" ? (
-      <p
-        role="alert"
-        className="text-(--alarm-65)"
-      >{gt`Reply unconfirmed. Check the request, then choose again to retry.`}</p>
-    ) : phase !== "ready" ? (
-      <p role="status">
-        {phase === "sending" ? gt`Sending…` : gt`Sent. Waiting for confirmation…`}
+      <p role="alert" className="text-destructive-foreground">
+        {gt`That did not get through. Check the connection and try again.`}
+      </p>
+    ) : phase === "sent" ? (
+      <p role="status" className="text-muted-foreground">
+        {gt`Sent. Waiting for the chat to go on…`}
       </p>
     ) : null;
   return { submit, busy: phase === "sending" || phase === "sent", notice };
 }
 
-function Approval({
+function ApprovalAsk({
   thread,
   request,
   enabled,
 }: {
-  thread: ScopedThreadRef;
-  request: ThreadPendingApproval;
-  enabled: boolean;
+  readonly thread: ScopedThreadRef;
+  readonly request: ThreadPendingApproval;
+  readonly enabled: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const respond = useOrchestrationCommand(threadEnvironment.respondToApproval, quiet);
+  const respond = useOrchestrationCommand(threadEnvironment.respondToApproval, QUIET);
+  // Nobody can judge a request that does not say what it is for.
+  const described = Boolean(
+    request.detail?.trim() || request.pushHooks || request.appName || request.reason?.trim(),
+  );
   const supported =
-    isApproval(request.requestKind) &&
-    request.responseCapability === "live" &&
-    request.options?.length !== 0 &&
-    Boolean(request.detail?.trim() || request.pushHooks || (request.appName && request.reason));
+    request.responseCapability === "live" && request.options?.length !== 0 && described;
   const [feedback, setFeedback] = useState("");
   const { submit, busy, notice } = useReply(enabled && supported);
+  const asks: Readonly<Record<ThreadPendingApproval["requestKind"], string>> = {
+    command: gt`Wants to run a command.`,
+    "file-read": gt`Wants to read files.`,
+    "file-change": gt`Wants to change files.`,
+    permission: gt`Wants permission to go on.`,
+    "mcp-elicitation": gt`A connected tool asks you to agree.`,
+  };
   return (
-    <section className="grid min-w-0 gap-2" aria-label={gt`Approval needed`}>
-      <h3 className="flex items-center gap-1.5 font-semibold text-(--accent-65)">
-        <ShieldCheckIcon aria-hidden className="size-4 shrink-0" />
-        {gt`Approval needed`} {request.appName}
-      </h3>
+    <Ask label={gt`Approval`}>
+      <p>
+        {request.appName
+          ? gt`${{ app: request.appName }} asks you to agree.`
+          : asks[request.requestKind]}
+      </p>
       {request.pushHooks ? (
         <PushHooksApprovalDetails pushHooks={request.pushHooks} />
       ) : request.detail ? (
         <ApprovalText text={request.detail} label={gt`Requested action`} />
       ) : null}
-      {request.reason ? <p dir="auto">{request.reason}</p> : null}
+      {request.reason ? <AskText>{request.reason}</AskText> : null}
       {request.fullAccessOverride ? (
-        <p>{fullAccessOverrideExplanation(request.fullAccessOverride, m)}</p>
+        <p className="text-muted-foreground">
+          {fullAccessOverrideExplanation(request.fullAccessOverride, m)}
+        </p>
       ) : null}
-      {request.options?.map((o) =>
-        o.warning ? (
-          <p key={o.decision} className="text-(--accent-75)">
-            {o.label} · {o.warning}
+      {request.options?.map((option) =>
+        option.warning ? (
+          <p key={option.decision} className="text-warning-foreground">
+            {option.label} · {option.warning}
           </p>
         ) : null,
       )}
       {supported ? (
         <>
-          <p className="text-(--ink-secondary)">{gt`Approve lets the worker proceed. Decline blocks this action.`}</p>
           {request.supportsFeedback ? (
-            <textarea
-              aria-label={gt`Feedback if you decline`}
+            <Textarea
+              size="sm"
               rows={1}
+              aria-label={gt`What to do instead, if you decline`}
+              placeholder={gt`If you decline: what to do instead`}
               disabled={!enabled || busy}
               value={feedback}
               onChange={(event) => setFeedback(event.currentTarget.value)}
-              className="w-full rounded-xs border border-(--line-strong) bg-(--bg-well) px-2 py-1.5"
-              placeholder={gt`Optional feedback if you decline`}
             />
           ) : null}
-          <div className="flex flex-wrap items-center justify-end gap-1.5">
+          <Actions>
             <ComposerPendingApprovalActions
               environmentId={thread.environmentId}
               requestId={request.requestId}
@@ -350,107 +324,168 @@ function Approval({
                 )
               }
             />
-          </div>
+          </Actions>
         </>
       ) : (
-        <p>{gt`This action can’t be approved here. Check the full chat or ask the worker to send it again.`}</p>
+        <p className="text-muted-foreground">
+          {gt`This one can no longer be approved here. Open the chat and ask again.`}
+        </p>
       )}
       {notice}
-    </section>
+    </Ask>
   );
 }
 
-function Questions({
+/** A plain question. One that asks for a secret is a form and never gets here. */
+function QuestionAsk({
   thread,
   request,
   enabled,
+  hasNext,
 }: {
-  thread: ScopedThreadRef;
-  request: ThreadPendingUserInput;
-  enabled: boolean;
+  readonly thread: ScopedThreadRef;
+  readonly request: ThreadPendingUserInput;
+  readonly enabled: boolean;
+  readonly hasNext: boolean;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const id = useId();
-  const respond = useOrchestrationCommand(threadEnvironment.respondToUserInput, quiet);
-  const dismiss = useOrchestrationCommand(threadEnvironment.dismissUserInput, quiet);
+  const respond = useOrchestrationCommand(threadEnvironment.respondToUserInput, QUIET);
+  const dismiss = useOrchestrationCommand(threadEnvironment.dismissUserInput, QUIET);
   const { questions, requestId } = request;
   const supported =
     (request.responseCapability === "live" || request.responseCapability === "message") &&
     questions.length > 0 &&
-    questions.every((q) => q.options.length > 0 || q.allowCustomAnswer !== false);
+    questions.every(
+      (question) => question.options.length > 0 || question.allowCustomAnswer !== false,
+    );
   const { submit, busy, notice } = useReply(enabled && supported);
   const [drafts, setDrafts] = useState<Record<string, PendingUserInputDraftAnswer>>({});
   const answers = seedUserInputDraftAnswers(questions, drafts);
   const result = buildPendingUserInputAnswers(questions, answers);
   const scope = { threadId: thread.threadId, requestId };
   const disabled = !enabled || busy || !supported;
+  const send = (built: ReturnType<typeof buildPendingUserInputAnswers>) => {
+    if (built === null) return;
+    void submit(() =>
+      respond({ environmentId: thread.environmentId, input: { ...scope, answers: built } }),
+    );
+  };
+  const [only] = questions;
+  // One plain choice is answered by its button. Anything longer is filled in first.
+  const quick =
+    questions.length === 1 &&
+    only !== undefined &&
+    !only.multiSelect &&
+    only.options.length > 0 &&
+    only.options.every((option) => !option.preview);
+  const answerLabel = hasNext ? gt`Answer and go to next` : gt`Send answer`;
   return (
-    <section aria-label={gt`Worker questions`} className="grid min-w-0 gap-2">
-      {questions.map((q, i) => {
-        const draft = Object.hasOwn(answers, q.id) ? answers[q.id] : undefined;
+    <Ask label={gt`Question`}>
+      {questions.map((question, index) => {
+        const draft = Object.hasOwn(answers, question.id) ? answers[question.id] : undefined;
         const update = (value: PendingUserInputDraftAnswer) =>
-          setDrafts({ ...drafts, [q.id]: value });
+          setDrafts({ ...drafts, [question.id]: value });
         return (
-          <fieldset key={q.id} className="grid min-w-0 gap-1.5" disabled={disabled}>
-            <legend className="mb-1.5 w-full">
-              <span className="mb-1 flex items-center gap-1.5 font-semibold text-(--accent-65)">
-                <CircleHelpIcon aria-hidden className="size-4 shrink-0" />
-                {q.header} {q.required === false ? gt`(optional)` : null}
-              </span>
-              <span className="font-medium" dir="auto">
-                {q.question}
-              </span>
+          <fieldset key={question.id} className="grid min-w-0 gap-1.5" disabled={disabled}>
+            <legend className="mb-1.5 w-full" dir="auto">
+              {question.question}
+              {question.required === false ? (
+                <span className="text-muted-foreground"> {gt`(optional)`}</span>
+              ) : null}
             </legend>
-            {q.multiSelect ? (
-              <p className="text-(--ink-secondary)">
-                {q.minSelections
-                  ? gt`Choose at least ${{ count: q.minSelections }}.`
-                  : gt`Choose all that apply.`}
+            {question.multiSelect ? (
+              <p className="text-muted-foreground">
+                {[
+                  question.minSelections === undefined
+                    ? null
+                    : formFieldProblemMessage("selections", question, m),
+                  question.maxSelections === undefined
+                    ? null
+                    : formFieldProblemMessage("tooManySelections", question, m),
+                ]
+                  .filter((limit) => limit !== null)
+                  .join(" ") || gt`Choose all that apply.`}
               </p>
             ) : null}
-            {q.options.map((option) => {
-              const value = option.value ?? option.label;
-              const checked = isPendingUserInputOptionSelected(q, draft, value);
-              return (
-                <label
-                  key={value}
-                  className="flex min-w-0 cursor-pointer items-start gap-2 rounded-xs border border-(--line-strong) bg-(--bg-well) p-2 has-checked:border-(--accent-60) has-checked:bg-(--accent-15) focus-within:ring-1 focus-within:ring-inset focus-within:ring-(--accent-65)"
-                >
-                  <input
-                    className="mt-0.5 shrink-0 accent-(--accent-65)"
-                    name={id + i}
-                    type={q.multiSelect ? "checkbox" : "radio"}
-                    checked={checked}
-                    onChange={() => update(togglePendingUserInputOptionSelection(q, draft, value))}
-                  />
-                  <span className="grid min-w-0 gap-0.5">
-                    <span className="font-medium" dir="auto">
-                      {option.label}
+            {quick ? (
+              <Actions>
+                {question.options.map((option, position) => (
+                  <Button
+                    key={option.value ?? option.label}
+                    size="sm-multiline"
+                    variant={position === 0 ? "default" : "outline"}
+                    aria-description={
+                      option.description === option.label ? undefined : option.description
+                    }
+                    onClick={() =>
+                      send(
+                        buildPendingUserInputAnswers(questions, {
+                          [question.id]: togglePendingUserInputOptionSelection(
+                            question,
+                            undefined,
+                            option.value ?? option.label,
+                          ),
+                        }),
+                      )
+                    }
+                  >
+                    <span dir="auto">{option.label}</span>
+                  </Button>
+                ))}
+              </Actions>
+            ) : (
+              question.options.map((option) => {
+                const value = option.value ?? option.label;
+                return (
+                  <label
+                    key={value}
+                    className="flex min-w-0 cursor-pointer items-start gap-2 rounded-xs border border-(--line-strong) bg-(--bg-well) p-2 focus-within:ring-1 focus-within:ring-(--accent-65) focus-within:ring-inset has-checked:border-(--accent-60) has-checked:bg-(--accent-15)"
+                  >
+                    <input
+                      className="mt-0.5 shrink-0 accent-(--accent-65)"
+                      name={`${id}-${index}`}
+                      type={question.multiSelect ? "checkbox" : "radio"}
+                      checked={isPendingUserInputOptionSelected(question, draft, value)}
+                      onChange={() =>
+                        update(togglePendingUserInputOptionSelection(question, draft, value))
+                      }
+                    />
+                    <span className="grid min-w-0 gap-0.5">
+                      <span dir="auto">{option.label}</span>
+                      {option.description && option.description !== option.label ? (
+                        <span className="text-muted-foreground" dir="auto">
+                          {option.description}
+                        </span>
+                      ) : null}
+                      {option.preview ? (
+                        <span
+                          className="max-h-40 overflow-auto whitespace-pre-wrap text-muted-foreground"
+                          dir="auto"
+                        >
+                          {option.preview}
+                        </span>
+                      ) : null}
                     </span>
-                    {option.description !== option.label ? (
-                      <span className="text-(--ink-secondary)" dir="auto">
-                        {option.description}
-                      </span>
-                    ) : null}
-                    {option.preview ? (
-                      <span className="whitespace-pre-wrap" dir="auto">
-                        {option.preview}
-                      </span>
-                    ) : null}
-                  </span>
-                </label>
-              );
-            })}
-            {q.allowCustomAnswer !== false ? (
-              <textarea
+                  </label>
+                );
+              })
+            )}
+            {question.allowCustomAnswer !== false ? (
+              <Textarea
+                size="sm"
                 rows={1}
-                aria-label={q.question}
-                placeholder={gt`Type an answer…`}
+                aria-label={gt`Your own words: ${{ question: question.question }}`}
+                placeholder={
+                  question.options.length > 0 ? gt`Or in your own words` : gt`Your answer`
+                }
                 autoComplete="off"
                 value={draft?.customAnswer ?? ""}
-                className="w-full resize-y rounded-xs border border-(--line-strong) bg-(--bg-well) px-2 py-1.5 focus:border-(--accent-65)"
                 onChange={(event) =>
-                  update(setPendingUserInputCustomAnswer(q, draft, event.currentTarget.value))
+                  update(
+                    setPendingUserInputCustomAnswer(question, draft, event.currentTarget.value),
+                  )
                 }
               />
             ) : null}
@@ -458,9 +493,22 @@ function Questions({
         );
       })}
       {!supported ? (
-        <p>{gt`This question can’t accept a reply here. Ask the worker to send it again.`}</p>
+        <p className="text-muted-foreground">
+          {gt`This question can no longer be answered here. Open the chat and ask again.`}
+        </p>
       ) : (
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <Actions>
+          {/* With one plain choice the buttons above send. This one is for the words typed. */}
+          {quick && result === null ? null : (
+            <Button
+              size="sm"
+              variant={quick ? "outline" : "default"}
+              disabled={disabled || result === null}
+              onClick={() => send(result)}
+            >
+              {answerLabel}
+            </Button>
+          )}
           {request.dismissible ? (
             <Button
               variant="outline"
@@ -473,180 +521,521 @@ function Questions({
               {gt`Dismiss`}
             </Button>
           ) : null}
-          <Button
-            size="sm"
-            disabled={disabled || result === null}
-            onClick={() =>
-              result &&
-              void submit(() =>
-                respond({
-                  environmentId: thread.environmentId,
-                  input: { ...scope, answers: result },
-                }),
-              )
-            }
-          >{gt`Send answer`}</Button>
-        </div>
+        </Actions>
       )}
       {notice}
-    </section>
+    </Ask>
   );
 }
 
-function RelatedApproval({ entry }: { entry: ChildThreadApproval }) {
-  const gt = useGT();
-  const connected = useEnvironmentConnected(entry.thread.environmentId);
-  const live = useThreadStatus(entry.thread) === "live";
-  const canOperate = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
-  return (
-    <div className="grid min-w-0 gap-1.5">
-      <p>
-        {gt`From ${{ title: entry.title }}`} · <FullChatLink thread={entry.thread} />
-      </p>
-      {!connected || !live ? (
-        <p>{gt`Waiting for the original chat to reconnect.`}</p>
-      ) : !canOperate ? (
-        <p>{gt`This connection is read-only.`}</p>
-      ) : null}
-      <Approval
-        request={entry.approval}
-        thread={entry.thread}
-        enabled={connected && live && canOperate}
-      />
-    </div>
-  );
-}
-
-function NativeRequest({ thread, item }: { thread: ScopedThreadRef; item: Card }) {
-  const gt = useGT();
+function CardAsk({ thread, item }: { readonly thread: ScopedThreadRef; readonly item: CardItem }) {
   const { environmentId } = thread;
-  const canAnswerSecret = useAtomValue(
-    serverEnvironment.answerSecretRequest.permissionAtom(environmentId),
-  );
-  if (item.threadId !== thread.threadId) return null;
   switch (item.type) {
+    // T3's own card. What is typed goes from it straight to T3's safe store.
     case "secret_request":
-      return canAnswerSecret ? (
-        <GalaxyPrivateForm environmentId={environmentId} item={item} />
-      ) : (
-        <p>{gt`Private input required. Use a connection with permission to answer. Keep it out of chat.`}</p>
-      );
+      return <SecretRequestCard environmentId={environmentId} item={item} visibility="local" />;
     case "feedback_request":
       return <FeedbackRequestCard environmentId={environmentId} item={item} visibility="local" />;
     case "link_request":
-      return <GalaxyLinkPrompt sourceId={environmentId} request={item} />;
+      return <LinkRequestCard environmentId={environmentId} item={item} visibility="local" />;
     case "handoff_request":
       return <HandoffRequestCard environmentId={environmentId} item={item} visibility="local" />;
   }
 }
 
-export function GalaxyRequests({
-  thread,
+interface MessageIds {
+  readonly messageId: MessageId;
+  readonly commandId: CommandId;
+}
+const newMessageIds = (): MessageIds => ({
+  messageId: newMessageId(),
+  commandId: CommandId.make(randomUUID()),
+});
+
+const isRejected = Schema.is(OrchestrationV2DispatchCommandError);
+/** The server said no. Any other failure can mean it said yes and the reply was lost. */
+const wasRejected = (result: AtomCommandResult<unknown, unknown>) =>
+  result._tag === "Failure" && isRejected(squashAtomCommandFailure(result));
+
+/**
+ * The start of each plan that has not come through yet. A second press sends the same command, which
+ * the server runs once. Kept here because the card goes when the list closes.
+ */
+const planStarts = new Map<string, MessageIds>();
+
+/**
+ * A message that reaches the running turn closes the private form its agent waits on. So with one
+ * open the user chooses: send now, let the message wait, or `null` for neither.
+ */
+async function dispatchModeAround(
+  thread: ScopedThreadRef,
+  m: MessageResolver,
+): Promise<"auto" | "queue" | null> {
+  if (!privateFormIsOpen(thread)) return "auto";
+  const choice = await askBeforeClosingPrivateForm(m);
+  return choice === "dismissed" ? null : choice === "keep" ? "queue" : "auto";
+}
+
+function PlanAsk({
   shell,
-  requests,
+  thread,
+  plan,
+  enabled,
+  onOpenChat,
 }: {
-  thread: ScopedThreadRef;
-  shell: EnvironmentThreadShell;
-  requests: ReturnType<typeof selectGalaxyRequests>;
+  readonly shell: EnvironmentThreadShell;
+  readonly thread: ScopedThreadRef;
+  readonly plan: ProposedPlan;
+  readonly enabled: boolean;
+  readonly onOpenChat: () => void;
 }) {
   const gt = useGT();
-  const { environmentId } = thread;
-  const connected = useEnvironmentConnected(environmentId);
-  const status = useThreadStatus(thread);
-  const syncError = useThreadError(thread);
-  const mismatched = requests !== null && requests.owner !== thread.threadId;
-  if (mismatched) requests = null;
-  const live = connected && status === "live" && !syncError && !mismatched;
-  const retry = useAtomCommand(environmentCatalog.retryNow, quiet);
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const children = useAtomValue(childThreadApprovalsAtom(thread));
-  const count =
-    children.length +
-    (requests ? requests.approvals.length + requests.userInputs.length + requests.cards.length : 0);
-  const waiting =
-    shell.hasPendingApprovals ||
-    shell.hasPendingUserInput ||
-    shell.source.status === "waiting" ||
-    shell.source.pendingRuntimeRequest != null;
-  if (!count && !waiting && !requests?.incomplete && !syncError && !mismatched) return null;
+  const [reading, setReading] = useState(false);
+  const setMode = useOrchestrationCommand(threadEnvironment.setInteractionMode, QUIET);
+  const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, QUIET);
+  const { submit, busy, notice } = useReply(enabled);
+  const { environmentId, threadId } = thread;
+  // A chat left in plan mode would only plan again, so it goes back to work first.
+  const start = async () => {
+    const mode = await setMode({ environmentId, input: { threadId, interactionMode: "default" } });
+    if (mode._tag !== "Success") return mode;
+    const key = `${environmentId}:${threadId}:${plan.id}`;
+    const { messageId, commandId } = planStarts.get(key) ?? newMessageIds();
+    planStarts.set(key, { messageId, commandId });
+    const result = await startTurn({
+      environmentId,
+      input: {
+        commandId,
+        threadId,
+        sourceProposedPlan: { threadId, planId: plan.id },
+        message: {
+          messageId,
+          role: "user",
+          text: `${PLAN_IMPLEMENTATION_PROMPT_PREFIX}${plan.markdown.trim()}`,
+          attachments: [],
+        },
+        runtimeMode: shell.runtimeMode,
+        interactionMode: "default",
+        dispatchMode: "start",
+      },
+    });
+    if (result._tag === "Success" || wasRejected(result)) planStarts.delete(key);
+    return result;
+  };
   return (
-    <aside
-      aria-label={gt`Requests`}
-      data-galaxy-requests=""
-      tabIndex={0}
-      className="max-h-[65%] min-h-0 scroll-pt-12 scrollbar-gutter-both overflow-y-auto overscroll-contain border-t border-(--accent-55) bg-(--bg-deck) text-xs leading-normal text-(--ink-primary) wrap-anywhere"
-    >
-      <div className="sticky top-0 z-10 mx-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-1 border-b border-(--line-default) bg-(--bg-surface) px-2.5 py-1.5">
-        <strong role="status" className="font-semibold text-(--accent-75)">
-          {count ? gt`Needs your reply (${{ count }})` : gt`Waiting for input`}
-        </strong>
-        <FullChatLink thread={thread} />
+    <Ask label={gt`Plan ready`}>
+      <p dir="auto">{proposedPlanTitle(plan.markdown) ?? gt`The plan is ready.`}</p>
+      {reading ? (
+        <ProposedPlanCard
+          planMarkdown={plan.markdown}
+          environmentId={environmentId}
+          threadRef={thread}
+          cwd={shell.worktreePath ?? undefined}
+          workspaceRoot={undefined}
+        />
+      ) : null}
+      <Actions>
+        <Button size="sm" disabled={!enabled || busy} onClick={() => void submit(start)}>
+          {gt`Start the work`}
+        </Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={onOpenChat}>
+          {gt`Ask for changes`}
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          aria-expanded={reading}
+          onClick={() => setReading(!reading)}
+        >
+          {reading ? gt`Hide it` : gt`Read it`}
+        </Button>
+      </Actions>
+      {notice}
+    </Ask>
+  );
+}
+
+function LimitAsk({
+  shell,
+  runId,
+  onOpenChat,
+}: {
+  readonly shell: EnvironmentThreadShell;
+  readonly runId: RunId;
+  readonly onOpenChat: () => void;
+}) {
+  const gt = useGT();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const update = useOrchestrationCommand(threadEnvironment.updateMetadata, QUIET);
+  const nowMs = useNowAfter(shell.snoozedUntil === null ? null : Date.parse(shell.snoozedUntil));
+  const resetAt = threadLimitNoticeResetAt(shell, nowMs);
+  const limit = useUsageLimitRecoveryBannerItem({
+    runId,
+    errorCode: shell.runtime?.lastErrorCode ?? null,
+    resetAt,
+    isRetry: resetAt !== (shell.runtime?.usageLimitResetAt ?? null),
+    stoppedAt: shell.latestRun?.completedAt ?? shell.latestRun?.requestedAt ?? shell.updatedAt,
+    settled: shell.settledOverride === "settled",
+    requestPending: false,
+    recovery: shell.limitRecovery ?? null,
+    snoozedUntil: shell.snoozedUntil,
+    timestampFormat,
+    onChange: async (limitRecovery) => {
+      const result = await update({
+        environmentId: shell.environmentId,
+        input: { threadId: shell.id, limitRecovery },
+      });
+      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+    },
+  });
+  if (limit === null) return null;
+  return (
+    <Ask label={gt`Usage limit`}>
+      <div>
+        <p>{limit.title}</p>
+        <div className="text-muted-foreground">{limit.description}</div>
       </div>
-      <div className="mx-auto grid w-full max-w-4xl min-w-0 gap-2 px-2.5 py-2 [&>section+section]:border-t [&>section+section]:border-(--line-strong) [&>section+section]:pt-2">
-        {!connected || syncError ? (
-          <div role="alert" className="flex flex-wrap items-center justify-between gap-2">
-            {syncError
-              ? gt`This chat could not load. Reconnect or open full chat in the latest app.`
-              : gt`Disconnected. Nothing will be sent automatically.`}
+      <Actions>
+        {limit.actions}
+        <Button size="sm" variant="outline" onClick={onOpenChat}>
+          {gt`Switch model`}
+        </Button>
+      </Actions>
+    </Ask>
+  );
+}
+
+function HeldAsk({
+  thread,
+  enabled,
+  onOpenChat,
+}: {
+  readonly thread: ScopedThreadRef;
+  readonly enabled: boolean;
+  readonly onOpenChat: () => void;
+}) {
+  const gt = useGT();
+  const queue = useAtomValue(environmentThreadDetails.queueWorkflowAtom(thread));
+  const resume = useOrchestrationCommand(threadEnvironment.resumeThreadQueue, QUIET);
+  const cancel = useOrchestrationCommand(threadEnvironment.cancelQueuedRun, QUIET);
+  const { submit, busy, notice } = useReply(enabled);
+  if (!queue?.isHeld || queue.queuedRuns.length === 0) return null;
+  const { environmentId, threadId } = thread;
+  return (
+    <Ask label={gt`Held messages`}>
+      <p>
+        {gt`${plural(
+          { count: queue.queuedRuns.length },
+          {
+            one: part`${{ count: queue.queuedRuns.length }} message never went out.`,
+            other: part`${{ count: queue.queuedRuns.length }} messages never went out.`,
+          },
+        )}`}
+      </p>
+      <ul className="grid gap-1">
+        {queue.queuedRuns.map(({ run, text }) => (
+          <li
+            key={run.id}
+            className="flex min-w-0 items-start gap-2 rounded-xs bg-(--bg-well) px-2 py-1"
+          >
+            <span className="line-clamp-3 min-w-0 flex-1" dir="auto">
+              {text}
+            </span>
             <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void retry(environmentId)}
-            >{gt`Reconnect`}</Button>
-          </div>
-        ) : !live ? (
-          <p role="status">{gt`Checking the latest request…`}</p>
-        ) : !canOperate && (requests?.approvals.length || requests?.userInputs.length) ? (
-          <p>{gt`This connection is read-only. Use a connection with permission to reply.`}</p>
-        ) : null}
-        {live && (!count || requests?.incomplete) ? (
-          <p role="alert">{gt`This request is missing details or needs a newer app. Open full chat, update the app or ask the worker to resend it.`}</p>
-        ) : null}
-        {requests?.approvals.map((request) => (
-          <Approval
-            key={JSON.stringify([request.requestId, request.createdAt])}
-            thread={thread}
-            request={request}
-            enabled={live && canOperate}
-          />
+              size="xs"
+              variant="ghost-muted"
+              disabled={!enabled || busy}
+              aria-label={gt`Remove this message: ${{ text }}`}
+              onClick={() =>
+                void submit(() => cancel({ environmentId, input: { threadId, runId: run.id } }), {
+                  stay: true,
+                })
+              }
+            >
+              {gt`Remove`}
+            </Button>
+          </li>
         ))}
-        {requests?.userInputs.map((request) => (
-          <Questions
-            key={JSON.stringify([request.requestId, request.createdAt])}
-            thread={thread}
-            request={request}
-            enabled={live && canOperate}
+      </ul>
+      <Actions>
+        <Button
+          size="sm"
+          disabled={!enabled || busy || !queue.canSendNow}
+          onClick={() => void submit(() => resume({ environmentId, input: { threadId } }))}
+        >
+          {gt`Send now`}
+        </Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={onOpenChat}>
+          {gt({ context: "change a message that waits to be sent" })`Edit`}
+        </Button>
+      </Actions>
+      {notice}
+    </Ask>
+  );
+}
+
+function StopAsk({ thread }: { readonly thread: ScopedThreadRef }) {
+  const gt = useGT();
+  const stop = useAtomValue(environmentThreadDetails.runStopAtom(thread));
+  const force = useForceStopThread(thread.environmentId);
+  if (stop?.state !== "unresponsive") return null;
+  return (
+    <Ask label={gt`Stop is not working`}>
+      <p>{gt`The agent does not react to Stop.`}</p>
+      {force.canForceStop ? (
+        <Actions>
+          <Button
+            size="sm"
+            disabled={force.stoppingThreadId !== null}
+            onClick={() => void force.forceStopThread(thread.threadId, stop.runId)}
+          >
+            {gt`Force stop`}
+          </Button>
+        </Actions>
+      ) : (
+        <p className="text-muted-foreground">{gt`This connection cannot force it to stop.`}</p>
+      )}
+    </Ask>
+  );
+}
+
+function UserWorkAsk({
+  shell,
+  enabled,
+}: {
+  readonly shell: EnvironmentThreadShell;
+  readonly enabled: boolean;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, QUIET);
+  const { submit, busy, notice } = useReply(enabled);
+  const ids = useRef<MessageIds | null>(null);
+  const tell = async () => {
+    const dispatchMode = await dispatchModeAround(
+      { environmentId: shell.environmentId, threadId: shell.id },
+      m,
+    );
+    if (dispatchMode === null) return CALLED_OFF;
+    const { messageId, commandId } = (ids.current ??= newMessageIds());
+    const result = await startTurn({
+      environmentId: shell.environmentId,
+      input: {
+        commandId,
+        threadId: shell.id,
+        message: {
+          messageId,
+          role: "user",
+          text: gt`I did it. Check it and go on.`,
+          attachments: [],
+        },
+        runtimeMode: shell.runtimeMode,
+        interactionMode: shell.interactionMode,
+        dispatchMode,
+      },
+    });
+    if (wasRejected(result)) ids.current = null;
+    return result;
+  };
+  const tasks = shell.pendingBackgroundTasks.filter((task) => task.needsUserAction === true);
+  return (
+    <Ask label={gt`Only you can do this`}>
+      <p>{gt`The agent waits for something only you can do outside the app.`}</p>
+      {tasks.map((task) =>
+        task.description ? <AskText key={task.taskId}>{task.description}</AskText> : null,
+      )}
+      <Actions>
+        <Button size="sm" disabled={!enabled || busy} onClick={() => void submit(tell)}>
+          {gt`I did it`}
+        </Button>
+      </Actions>
+      {notice}
+    </Ask>
+  );
+}
+
+function SetupAsk({
+  thread,
+  runId,
+  enabled,
+}: {
+  readonly thread: ScopedThreadRef;
+  readonly runId: RunId;
+  readonly enabled: boolean;
+}) {
+  const gt = useGT();
+  const retry = useOrchestrationCommand(threadEnvironment.retryWorkspacePreparation, QUIET);
+  const { submit, busy, notice } = useReply(enabled);
+  return (
+    <Ask label={gt`Setup failed`}>
+      <p>{gt`The copy of the code could not be made, so your message has not started.`}</p>
+      <Actions>
+        <Button
+          size="sm"
+          disabled={!enabled || busy}
+          onClick={() =>
+            void submit(() =>
+              retry({
+                environmentId: thread.environmentId,
+                input: { threadId: thread.threadId, runId },
+              }),
+            )
+          }
+        >
+          {gt`Try again`}
+        </Button>
+      </Actions>
+      {notice}
+    </Ask>
+  );
+}
+
+/** What of the chat's own records is on the card, by reason. */
+const hasRequest = (value: ChatRequestsValue) =>
+  value.approvals.length +
+    value.questions.length +
+    value.forms.length +
+    value.links.length +
+    value.cards.length +
+    value.signIns.length >
+    0 ||
+  value.unknown ||
+  value.signInAgain;
+
+/** Everything one chat waits for, answered here without opening it. */
+export function ChatRequests({
+  chat,
+  hasNext,
+  onOpenChat,
+}: {
+  readonly chat: NeedsYouChat;
+  /** Another card waits after this one. */
+  readonly hasNext: boolean;
+  readonly onOpenChat: () => void;
+}) {
+  const gt = useGT();
+  const { ref: thread, reasons } = chat;
+  const { environmentId, threadId } = thread;
+  const shell = useQuietThreadShell(thread);
+  const value = useThreadStructureValue(thread, selectChatRequests);
+  const connected = useEnvironmentConnected(environmentId);
+  const live = useThreadStatus(thread) === "live";
+  const failed = useThreadError(thread) !== null;
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const reconnect = useAtomCommand(environmentCatalog.retryNow, QUIET);
+  const enabled = connected && live && !failed && canOperate;
+  if (shell === null) return null;
+  const has = (reason: NeedsYouChat["reasons"][number]) => reasons.includes(reason);
+  return (
+    <>
+      {!connected || failed ? (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2">
+          <p>
+            {connected
+              ? gt`This chat could not load.`
+              : gt`Its computer is not connected. You can answer once it is back.`}
+          </p>
+          <Button size="sm" variant="outline" onClick={() => void reconnect(environmentId)}>
+            {gt`Reconnect`}
+          </Button>
+        </div>
+      ) : value === null ? (
+        <p role="status" className="text-muted-foreground">{gt`Loading the request…`}</p>
+      ) : canOperate ? null : (
+        <p className="text-muted-foreground">{gt`This connection can only read.`}</p>
+      )}
+      {value?.approvals.map((request) => (
+        <ApprovalAsk key={request.requestId} thread={thread} request={request} enabled={enabled} />
+      ))}
+      {value?.questions.map((request) => (
+        <QuestionAsk
+          key={request.requestId}
+          thread={thread}
+          request={request}
+          enabled={enabled}
+          hasNext={hasNext}
+        />
+      ))}
+      {value?.forms.map((request) => (
+        <ToolFormCard
+          key={request.requestId}
+          environmentId={environmentId}
+          threadId={threadId}
+          request={request}
+        />
+      ))}
+      {value?.links.map((request) => (
+        <ToolLinkCard
+          key={request.requestId}
+          environmentId={environmentId}
+          threadId={threadId}
+          request={request}
+        />
+      ))}
+      {value?.cards.map((item) => (
+        <CardAsk key={item.id} thread={thread} item={item} />
+      ))}
+      {value?.signIns.map((item) =>
+        item.mcpSignIn && item.providerThreadId ? (
+          <McpSignInCard
+            key={item.id}
+            environmentId={environmentId}
+            threadId={threadId}
+            providerThreadId={item.providerThreadId}
+            server={item.mcpSignIn.server}
+            noticeAt={DateTime.toEpochMillis(item.updatedAt)}
           />
-        ))}
-        {live ? (
-          requests?.cards.map((item) => (
-            <NativeRequest
-              key={JSON.stringify([
-                item.type,
-                item.id,
-                item.type === "secret_request"
-                  ? [item.fields, item.delivery, item.url, item.label, item.reason]
-                  : null,
-              ])}
-              thread={thread}
-              item={item}
-            />
+        ) : null,
+      )}
+      {/* The chat list says it asks, and its records show nothing this app can draw. */}
+      {value !== null && live && (value.unknown || (has("request") && !hasRequest(value))) ? (
+        <Ask label={gt`Request`}>
+          <p>{gt`This app does not know this kind of request. Update Swarm Galaxy, or open the chat to see it.`}</p>
+          <Actions>
+            <Button size="sm" variant="outline" onClick={onOpenChat}>
+              {gt`Open chat`}
+            </Button>
+          </Actions>
+        </Ask>
+      ) : null}
+      {value?.signInAgain ? (
+        <Ask label={gt`Sign in`}>
+          <p>{gt`The agent's sign-in ran out. Sign in to it again in the settings, then go on in the chat.`}</p>
+          <Actions>
+            <Button size="sm" variant="outline" onClick={onOpenChat}>
+              {gt`Open chat`}
+            </Button>
+          </Actions>
+        </Ask>
+      ) : null}
+      {has("action") ? <UserWorkAsk shell={shell} enabled={enabled} /> : null}
+      {has("guest") ? (
+        <GuestPendingMessages
+          threadRef={thread}
+          onImageExpand={onOpenChat}
+          onFileOpen={onOpenChat}
+        />
+      ) : null}
+      {has("plan") && value !== null && value.plan !== null ? (
+        <PlanAsk
+          key={value.plan.id}
+          shell={shell}
+          thread={thread}
+          plan={value.plan}
+          enabled={enabled}
+          onOpenChat={onOpenChat}
+        />
+      ) : null}
+      {has("limit") && shell.latestRun !== null ? (
+        <LimitAsk shell={shell} runId={shell.latestRun.runId} onOpenChat={onOpenChat} />
+      ) : null}
+      {has("held") ? <HeldAsk thread={thread} enabled={enabled} onOpenChat={onOpenChat} /> : null}
+      {has("stop") ? <StopAsk thread={thread} /> : null}
+      {has("setup")
+        ? value?.failedSetups.map((runId) => (
+            <SetupAsk key={runId} thread={thread} runId={runId} enabled={enabled} />
           ))
-        ) : requests?.cards.some((item) => item.type === "secret_request") ? (
-          <p>{gt`Private input required. Wait for the secure field and keep the value out of chat.`}</p>
-        ) : null}
-        {live &&
-          children.map((entry) => (
-            <RelatedApproval
-              key={JSON.stringify([
-                entry.thread.environmentId,
-                entry.thread.threadId,
-                entry.approval.requestId,
-              ])}
-              entry={entry}
-            />
-          ))}
-      </div>
-    </aside>
+        : null}
+    </>
   );
 }

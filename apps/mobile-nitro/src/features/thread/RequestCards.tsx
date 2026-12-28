@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { isPendingUserInputOptionSelected } from "@t3tools/client-runtime/state/pending-user-input";
+import {
+  draftAnswerProblem,
+  isPendingUserInputOptionSelected,
+} from "@t3tools/client-runtime/state/pending-user-input";
 import {
   approvalTextParts,
   FULL_ACCESS_OVERRIDE_QUESTION,
@@ -10,7 +13,6 @@ import {
   type ThreadPendingApproval,
   type ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pending-user-input";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProviderApprovalOption } from "@t3tools/contracts/providerPolicy";
@@ -23,6 +25,7 @@ import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-r
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import {
+  cardAnswers,
   dismissUserInput,
   respondingRequestsAtom,
   respondToApproval,
@@ -347,7 +350,7 @@ export function PendingUserInputCard(props: {
   const [collapsed, setCollapsed] = useState(false);
   const drafts = userInputDrafts(useAtomValue(userInputDraftsAtom), props.threadRef, request);
   const responding = useAtomValue(respondingRequestsAtom)[request.requestId] === true;
-  const answers = buildPendingUserInputAnswers(request.questions, drafts);
+  const answers = cardAnswers(request, drafts);
   const canRespond = request.responseCapability !== "not_resumable";
   const disabled = !canRespond || responding;
   const stop = props.onStop ? (
@@ -423,8 +426,14 @@ export function PendingUserInputCard(props: {
         layout={{ flex: undefined, flexShrink: 1 }}
       >
         <ScrollViewContent layout={{ gap: 10 }}>
+          {request.form?.tool === undefined ? null : (
+            <Text fontSize={14} fontWeight="medium" color={theme.muted}>
+              {m(msg`${{ tool: request.form.tool.server }} needs some details`)}
+            </Text>
+          )}
           {request.questions.map((question) => {
             const draft = drafts[question.id];
+            const problem = draftAnswerProblem(question, draft, m);
             const hint = question.multiSelect ? m(msg("Select all that apply")) : null;
             return (
               <View key={question.id} layout={{ gap: 8, paddingTop: 4 }}>
@@ -504,7 +513,11 @@ export function PendingUserInputCard(props: {
                     );
                   })}
                 </GroupedSection>
-                {question.allowCustomAnswer !== false ? (
+                {question.allowCustomAnswer !== false && question.secret === true ? (
+                  <Text fontSize={12} color={theme.muted}>
+                    {m(msg("You type this into a private box when you submit."))}
+                  </Text>
+                ) : question.allowCustomAnswer !== false ? (
                   <TextInput
                     multiline
                     defaultValue={draft?.customAnswer ?? ""}
@@ -533,6 +546,7 @@ export function PendingUserInputCard(props: {
                     }}
                   />
                 ) : null}
+                <RequestError message={problem} />
               </View>
             );
           })}
@@ -564,9 +578,13 @@ export function PendingUserInputCard(props: {
         </View>
         {stop}
       </View>
-      {request.dismissible ? (
+      {request.dismissible || request.form !== undefined ? (
         <Button
-          label={m(msg("Dismiss without answering"))}
+          label={
+            request.dismissible
+              ? m(msg("Dismiss without answering"))
+              : m(msg({ context: "verb, refuses to fill in a form" })`Decline`)
+          }
           tone="text"
           fullWidth
           disabled={responding}

@@ -4,49 +4,61 @@
 // A secret the user pasted in chat goes straight to such a file, with no card.
 import {
   CommandId,
-  SecretRef,
   type ProjectId,
+  type RuntimeRequestId,
+  type SecretRef,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import type { SecretReference } from "@t3tools/contracts/secretReference";
 import {
+  isStoredSecretAnswer,
   SecretRequestError,
   type SecretRequestAnswerInput,
+  type SecretRequestExtendInput,
+  type SecretRequestExtendResult,
 } from "@t3tools/contracts/secretRequest";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { formValueProblem } from "@t3tools/shared/questionAnswers";
 
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
-import * as Mac from "effect/crypto/Mac";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
-import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as QuestionSecrets from "./QuestionSecrets.ts";
+import {
+  decodeStored,
+  encodeStored,
+  makeRefFor,
+  SECRET_REF_PREFIX,
+  SECRET_REF_TTL_MS,
+  storeName,
+} from "./secretRefs.ts";
 
-const SECRET_REF_PREFIX = "secret-ref:";
-const storeName = (ref: SecretRef) => `secret-request-${ref.slice(SECRET_REF_PREFIX.length)}`;
 const REF_PATTERN = /^secret-ref:[0-9a-f]{32}$/;
-const SECRET_REF_TTL_MS = 24 * 60 * 60 * 1000;
+/** How much longer one "Give me longer" keeps a form open. */
+const EXTENSION_MS = 10 * 60 * 1000;
 const STORE_NAME_PATTERN = /^(secret-request-[0-9a-f]{32})\.bin$/;
 const FILE_NAME_PATTERN = /^[0-9a-f]{32}(\.partial)?$/;
 
-const StoredSecret = Schema.fromJsonString(
-  Schema.Struct({ projectId: Schema.String, value: Schema.String, savedAt: Schema.Number }),
-);
-const encodeStored = Schema.encodeEffect(StoredSecret);
-const decodeStored = Schema.decodeUnknownOption(StoredSecret);
-
 type SecretRequestItem = Extract<OrchestrationV2TurnItem, { readonly type: "secret_request" }>;
+type QuestionItem = Extract<OrchestrationV2TurnItem, { readonly type: "user_input_request" }>;
+type RespondCommand = Extract<OrchestrationV2Command, { readonly type: "runtime-request.respond" }>;
 /** `undefined` names the value of a request without fields. */
 type FieldName = string | undefined;
 const fieldNames = (item: SecretRequestItem): ReadonlyArray<FieldName> =>
@@ -58,7 +70,10 @@ const fieldNames = (item: SecretRequestItem): ReadonlyArray<FieldName> =>
  */
 function answerValues(
   item: SecretRequestItem,
-  answer: Exclude<SecretRequestAnswerInput["answer"], { readonly type: "decline" }>,
+  answer: Exclude<
+    SecretRequestAnswerInput["answer"],
+    { readonly type: "decline" } | { readonly type: "question" }
+  >,
 ): ReadonlyArray<readonly [FieldName, string]> | undefined {
   if (item.fields === undefined)
     return "secret" in answer ? [[undefined, answer.secret]] : undefined;
@@ -77,6 +92,18 @@ export class SecretRequests extends Context.Service<
   SecretRequests,
   {
     readonly answer: (input: SecretRequestAnswerInput) => Effect.Effect<void, SecretRequestError>;
+    /** Moves a pending request's deadline later and returns it. */
+    readonly extend: (
+      input: SecretRequestExtendInput,
+    ) => Effect.Effect<SecretRequestExtendResult, SecretRequestError>;
+    /**
+     * Stores the answers to questions marked as secret and hands `dispatch` a command with markers
+     * in their place, so it can be recorded and logged. An answer that is not taken is deleted.
+     */
+    readonly respond: <A, E, R>(
+      command: RespondCommand,
+      dispatch: (command: RespondCommand) => Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E | SecretRequestError, R>;
     readonly savedRef: (input: {
       readonly threadId: ThreadId;
       readonly turnItemId: string;
@@ -111,31 +138,14 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const resolver = yield* SecretResolver.SecretResolver;
+  const random = yield* SecureRandom.SecureRandom;
   // Beside the store's own files so the same owner-only directory and cleanup rules apply.
   const filesDir = store.directory === undefined ? undefined : path.join(store.directory, "files");
 
-  const mac = yield* Mac.Mac;
-  // Keyed by the salt's hex text, as refs saved by earlier versions were.
-  const refKey = yield* Mac.key(
-    Mac.hmacSha256,
-    new TextEncoder().encode(
-      Hex.encode(yield* store.getOrCreateRandom("secret-request-salt", 32).pipe(Effect.orDie)),
-    ),
-  ).pipe(Effect.orDie);
+  const questionSecrets = yield* QuestionSecrets.make;
+  const deriveRef = yield* makeRefFor;
   const refFor = (threadId: ThreadId, turnItemId: string, field?: string) =>
-    mac
-      .sign(
-        refKey,
-        new TextEncoder().encode(
-          field === undefined
-            ? `${threadId}\u0000${turnItemId}`
-            : `${threadId}\u0000${turnItemId}\u0000${field}`,
-        ),
-      )
-      .pipe(
-        Effect.orDie,
-        Effect.map((tag) => SecretRef.make(`${SECRET_REF_PREFIX}${Hex.encode(tag).slice(0, 32)}`)),
-      );
+    field === undefined ? deriveRef(threadId, turnItemId) : deriveRef(threadId, turnItemId, field);
   const removeAnswered = (threadId: ThreadId, item: SecretRequestItem) =>
     Effect.forEach(fieldNames(item), (field) =>
       refFor(threadId, item.id, field).pipe(Effect.flatMap((ref) => removeLogged(storeName(ref)))),
@@ -156,16 +166,144 @@ const make = Effect.gen(function* () {
     return value;
   });
 
-  // One answer at a time: fields are stored one by one, so two racing answers could otherwise
-  // each keep some of their values on one card.
-  const answerLock = yield* Semaphore.make(1);
-  const answer: SecretRequests["Service"]["answer"] = Effect.fn("SecretRequests.answer")(function* (
-    input,
+  const loadQuestion = Effect.fn("SecretRequests.loadQuestion")(function* (
+    threadId: ThreadId,
+    question: { readonly requestId: RuntimeRequestId } | { readonly turnItemId: string },
   ) {
-    yield* Effect.annotateCurrentSpan({
-      "orchestration_v2.thread_id": input.threadId,
-      "secret_request.answer": input.answer.type,
-    });
+    const records = yield* threadManagement
+      .getThreadRecords(threadId, ["turnItems", "runtimeRequests"], {
+        turnItemTypes: ["user_input_request"],
+        ...("requestId" in question
+          ? { turnItemRequestIds: [question.requestId] }
+          : { turnItemStatuses: ["waiting" as const] }),
+        runtimeRequestStatuses: ["pending"],
+        messageRoles: [],
+      })
+      .pipe(Effect.mapError((cause) => new SecretRequestError({ reason: "load_failed", cause })));
+    const item = records.turnItems.find(
+      (candidate): candidate is QuestionItem =>
+        candidate.type === "user_input_request" &&
+        ("requestId" in question
+          ? candidate.requestId === question.requestId
+          : candidate.id === question.turnItemId),
+    );
+    const request = records.runtimeRequests.find((candidate) => candidate.id === item?.requestId);
+    return { projectId: records.thread.projectId, item, request };
+  });
+
+  // A resend of one command shares its stored value, so it waits for the first to be done.
+  const responding = yield* KeyedLock.make<CommandId>();
+  const respondOnce = Effect.fn("SecretRequests.respond")(function* <A, E, R>(
+    command: RespondCommand,
+    dispatch: (command: RespondCommand) => Effect.Effect<A, E, R>,
+  ) {
+    const { answers, commandId, requestId, threadId } = command;
+    if (answers === undefined) return yield* dispatch(command);
+    const { projectId, item, request } = yield* loadQuestion(threadId, { requestId });
+    const secrets = new Map(
+      item?.questions.flatMap((question) =>
+        question.secret === true ? [[question.id, question] as const] : [],
+      ),
+    );
+    if (secrets.size === 0) return yield* dispatch(command);
+
+    const toStore: Array<readonly [string, string]> = [];
+    const entries: Array<readonly [string, unknown]> = [];
+    for (const [questionId, answer] of Object.entries(answers)) {
+      const question = secrets.get(questionId);
+      // Only this method may say a value was stored.
+      if (isStoredSecretAnswer(answer) || (question !== undefined && typeof answer !== "string")) {
+        return yield* new SecretRequestError({ reason: "fields_mismatch" });
+      }
+      if (question === undefined) {
+        entries.push([questionId, answer]);
+        continue;
+      }
+      // A skipped optional question has nothing to store.
+      if (typeof answer !== "string" || answer === "") continue;
+      // Checked here because nothing past this point sees the value.
+      if (formValueProblem(answer.trim(), question.valueType) !== null) {
+        return yield* new SecretRequestError({ reason: "answer_refused" });
+      }
+      toStore.push([questionId, answer]);
+      entries.push([questionId, { storedSecret: true, attempt: commandId }]);
+    }
+    const marked = { ...command, answers: Object.fromEntries(entries) };
+    // A resend gets the first try's outcome, and must not store a value nobody will read.
+    if (yield* threadManagement.hasReceipt(commandId)) return yield* dispatch(marked);
+    if (request === undefined) return yield* new SecretRequestError({ reason: "already_answered" });
+    // An agent that stopped waiting would get the answer as a message, in plain sight.
+    if (request.responseCapability.type !== "live") {
+      return yield* new SecretRequestError({ reason: "agent_stopped" });
+    }
+    return yield* Effect.forEach(
+      toStore,
+      ([questionId, value]) =>
+        questionSecrets.save({
+          threadId,
+          projectId,
+          requestId,
+          questionId,
+          attempt: commandId,
+          value,
+        }),
+      { discard: true },
+    ).pipe(
+      Effect.andThen(dispatch(marked)),
+      // Interrupted or failed. Dispatch can still have been taken, and then the agent reads it.
+      Effect.onError(() =>
+        Effect.gen(function* () {
+          if (yield* threadManagement.hasAcceptedReceipt(commandId)) return;
+          yield* Effect.forEach(
+            toStore,
+            ([questionId]) =>
+              questionSecrets.discard({ threadId, requestId, questionId, attempt: commandId }),
+            { discard: true },
+          );
+        }),
+      ),
+    );
+  });
+  const respond: SecretRequests["Service"]["respond"] = (command, dispatch) =>
+    responding.withLock(command.commandId, respondOnce(command, dispatch));
+
+  const answerQuestion = Effect.fn("SecretRequests.answerQuestion")(function* (
+    input: Pick<SecretRequestAnswerInput, "threadId" | "turnItemId">,
+    answers: Readonly<Record<string, string | ReadonlyArray<string>>>,
+  ) {
+    const { item, request } = yield* loadQuestion(input.threadId, { turnItemId: input.turnItemId });
+    if (item === undefined || request === undefined) {
+      return yield* new SecretRequestError({ reason: "already_answered" });
+    }
+    // Two tries, from one app or two, never share a command: each keeps its own stored value.
+    const commandId = CommandId.make(`secret-question:${item.requestId}:${yield* random.uuidV4()}`);
+    yield* respond(
+      {
+        type: "runtime-request.respond",
+        commandId,
+        threadId: input.threadId,
+        requestId: item.requestId,
+        answers,
+        createdBy: "user",
+      },
+      (command) =>
+        threadManagement.dispatch(command).pipe(
+          Effect.catch((cause) =>
+            Effect.gen(function* () {
+              const accepted = yield* threadManagement.hasAcceptedReceipt(commandId);
+              return yield* new SecretRequestError({
+                reason: accepted ? "record_failed" : "answer_refused",
+                cause,
+              });
+            }),
+          ),
+        ),
+    );
+  });
+
+  const loadSecretRequest = Effect.fn("SecretRequests.loadSecretRequest")(function* (
+    input: Pick<SecretRequestAnswerInput, "threadId" | "turnItemId">,
+  ) {
     const records = yield* threadManagement
       .getThreadRecords(input.threadId, ["runs", "turnItems"], {
         turnItemTypes: ["secret_request"],
@@ -182,6 +320,73 @@ const make = Effect.gen(function* () {
     const run = records.runs.find((candidate) => candidate.id === item.runId);
     if (run === undefined || ThreadManagementService.isTerminalRunStatus(run.status)) {
       return yield* new SecretRequestError({ reason: "agent_stopped" });
+    }
+    const { runId, nodeId } = item;
+    return {
+      projectId: records.thread.projectId,
+      item,
+      /** The command that records this request again with only what changed. */
+      record: {
+        type: "secret_request.record" as const,
+        threadId: input.threadId,
+        runId,
+        nodeId,
+        turnItemId: item.id,
+        label: item.label,
+        reason: item.reason,
+        ...(item.url === undefined ? {} : { url: item.url }),
+        ...(item.placeholder === undefined ? {} : { placeholder: item.placeholder }),
+        ...(item.delivery === undefined ? {} : { delivery: item.delivery }),
+        ...(item.fields === undefined ? {} : { fields: item.fields }),
+      },
+    };
+  });
+
+  const extend: SecretRequests["Service"]["extend"] = Effect.fn("SecretRequests.extend")(
+    function* (input) {
+      const { item, record } = yield* loadSecretRequest(input);
+      if (item.expiresAt === undefined || item.extendableUntil === undefined) {
+        return yield* new SecretRequestError({ reason: "extend_limit" });
+      }
+      const closesAt = Date.parse(item.expiresAt);
+      const latest = Date.parse(item.extendableUntil);
+      const next = Math.min(closesAt + EXTENSION_MS, latest);
+      if (!(next > closesAt)) return yield* new SecretRequestError({ reason: "extend_limit" });
+      const expiresAt = DateTime.formatIso(DateTime.makeUnsafe(next));
+      yield* threadManagement
+        .dispatch({
+          ...record,
+          // Two clicks on one deadline name the same command, so they add time once.
+          commandId: CommandId.make(`secret-request:${item.id}:extend:${next}`),
+          expiresAt,
+          secretStatus: "pending",
+        })
+        .pipe(Effect.mapError((cause) => new SecretRequestError({ reason: "load_failed", cause })));
+      // The form may have closed while this was on its way.
+      const extended = yield* loadSecretRequest(input);
+      return { expiresAt: extended.item.expiresAt ?? expiresAt };
+    },
+  );
+
+  // One answer at a time: fields are stored one by one, so two racing answers could otherwise
+  // each keep some of their values on one card.
+  const answerLock = yield* Semaphore.make(1);
+  const answer: SecretRequests["Service"]["answer"] = Effect.fn("SecretRequests.answer")(function* (
+    input,
+  ) {
+    yield* Effect.annotateCurrentSpan({
+      "orchestration_v2.thread_id": input.threadId,
+      "secret_request.answer": input.answer.type,
+    });
+    if (input.answer.type === "question") return yield* answerQuestion(input, input.answer.answers);
+    const { projectId, item, record } = yield* loadSecretRequest(input);
+    // Past its time the form is closed, though the wait that says so may not have ended yet.
+    if (
+      input.answer.type !== "decline" &&
+      item.expiresAt !== undefined &&
+      Date.parse(item.expiresAt) <= (yield* Clock.currentTimeMillis)
+    ) {
+      return yield* new SecretRequestError({ reason: "extend_limit" });
     }
     // Overwrite before recording under answerLock so retries replace stale values from failed attempts.
     const values =
@@ -209,7 +414,7 @@ const make = Effect.gen(function* () {
         yield* Effect.forEach(values, ([field, value]) =>
           Effect.gen(function* () {
             const encoded = yield* encodeStored({
-              projectId: records.thread.projectId,
+              projectId,
               value,
               savedAt,
             }).pipe(Effect.orDie);
@@ -231,18 +436,8 @@ const make = Effect.gen(function* () {
     const secretStatus = values === undefined ? "declined" : "saved";
     yield* threadManagement
       .dispatch({
-        type: "secret_request.record",
+        ...record,
         commandId: CommandId.make(`secret-request:${item.id}:${secretStatus}`),
-        threadId: input.threadId,
-        runId: item.runId,
-        nodeId: item.nodeId,
-        turnItemId: item.id,
-        label: item.label,
-        reason: item.reason,
-        ...(item.url === undefined ? {} : { url: item.url }),
-        ...(item.placeholder === undefined ? {} : { placeholder: item.placeholder }),
-        ...(item.delivery === undefined ? {} : { delivery: item.delivery }),
-        ...(item.fields === undefined ? {} : { fields: item.fields }),
         secretStatus,
       })
       .pipe(
@@ -472,7 +667,15 @@ const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
 
-  return SecretRequests.of({ answer, savedRef, consume, saveToFile, savePasted });
+  return SecretRequests.of({
+    answer,
+    extend,
+    respond,
+    savedRef,
+    consume,
+    saveToFile,
+    savePasted,
+  });
 });
 
 export const layer = Layer.effect(SecretRequests, make);

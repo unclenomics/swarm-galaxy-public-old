@@ -1,11 +1,16 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { MessagesSquareIcon, PlusIcon, RotateCwIcon, SettingsIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { openCommandPalette } from "../../commandPaletteBus";
+import { useHandleNewThread } from "../../hooks/useHandleNewThread";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { startNewThreadFromContext } from "../../lib/chatThreadActions";
 import { resolvePostMessageOrigin } from "../../lib/gamepadNav";
+import { readNewThreadProjectRef } from "../../lib/newThreadProject";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import {
@@ -14,6 +19,7 @@ import {
   usePrimaryEnvironmentId,
 } from "../../state/environments";
 import { GALAXY_VIEW_NAME, useGalaxyBoardAddress } from "../../state/galaxy";
+import type { ThreadRouteTarget } from "../../threadRoutes";
 import { Button } from "../ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -22,26 +28,36 @@ import { Spinner } from "../ui/spinner";
 import { GalaxyBoardDictation } from "./GalaxyBoardDictation";
 import { GalaxyChatDock } from "./GalaxyChatDock";
 import { GalaxyFpsCounter } from "./GalaxyFpsCounter";
-import { GalaxyWindow, GalaxyWindowBar, useGalaxyWindows } from "./GalaxyWindows";
+import { GalaxyLayoutRequests } from "./GalaxyLayoutRequests";
+import { GalaxyNeedsYou, NeedsYouButton, openNeedsYou } from "./GalaxyNeedsYou";
+import { receiveNeedsYouBoardMessage } from "./galaxyNeedsYouBoard";
+import {
+  GalaxyWindow,
+  GalaxyWindowBar,
+  type GalaxyWindowView,
+  useGalaxyWindows,
+} from "./GalaxyWindows";
 import {
   applyGalaxyShellOpenMessage,
   isTrustedGalaxyFrameEvent,
   parseGalaxyBoardStatusMessage,
   parseGalaxyShellOpenMessage,
+  parseGalaxyTicketNames,
   type GalaxyShellOpenMessage,
 } from "./galaxyShell";
-import { createAutoReadTracker, getTtsEnabled, speakText, type AutoReadTracker } from "./galaxyTts";
+import { moveOldUnsentText } from "./galaxyOldChat";
+import { galaxyPanes, useGalaxyPaneStore } from "./galaxyPaneStore";
+import type { GalaxyWindowId } from "./galaxyPaneWindows";
+import { useSmallWindows } from "./galaxySmallWindows";
+import { setTicketNames, useGalaxyTicketLinks, useTicketsOpenOnBoard } from "./galaxyTicketLinks";
 import { useGalaxyViewState } from "./galaxyViewState";
+import { GALAXY_HOME_PATH } from "../sidebar/mainAppLocation";
+import { useGalaxyPaneRoute } from "./useGalaxyPaneRoute";
 
 /** The board starts with its whole width below this; the chat opens on request. */
 const COLLAPSE_CHAT_BELOW_PX = 1440;
-/** Below this the board is too narrow beside the chat, which opens over the side of it instead. */
+/** Below this the board is too narrow beside a chat, which covers it instead. */
 const OVERLAY_CHAT_BELOW_PX = 1100;
-/**
- * Wait briefly for `GalaxyChatView`'s projected `latestAssistantText` to stabilize while tokens
- * stream in so auto-read does not stutter on every chunk.
- */
-const AUTO_READ_DEBOUNCE_MS = 500;
 
 function BoardUnavailableState({
   origin,
@@ -115,6 +131,8 @@ function BoardFrame({
   onRetry,
   onOpenSettings,
   onShellOpen,
+  onTicketNames,
+  onShowBoard,
 }: {
   readonly environmentId: EnvironmentId;
   readonly workspace?: "galaxy" | "backlog" | undefined;
@@ -123,6 +141,9 @@ function BoardFrame({
   readonly onRetry: () => void;
   readonly onOpenSettings: () => void;
   readonly onShellOpen: (message: GalaxyShellOpenMessage) => void;
+  readonly onTicketNames: (names: ReadonlyMap<string, string>) => void;
+  /** Brings this board into view for a ticket. Left out for a board that opens none. */
+  readonly onShowBoard?: () => void;
 }) {
   const gt = useGT();
   const address = useGalaxyBoardAddress(environmentId);
@@ -146,12 +167,15 @@ function BoardFrame({
   }>({ active: false, origin: null });
 
   const handleShellOpen = useEffectEvent(onShellOpen);
+  const handleTicketNames = useEffectEvent(onTicketNames);
+  useTicketsOpenOnBoard({ frameRef: iframeRef, showBoard: onShowBoard });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window postMessage bridge for trusted Galaxy board shell actions and unreachable status; sg-theme-changed passes through to useGalaxyTheme
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const frame = iframeRef.current;
       if (!isTrustedGalaxyFrameEvent(event, frame, window.location.href)) return;
+      if (receiveNeedsYouBoardMessage(event.data, frame, () => openNeedsYou())) return;
       if (event.data?.type === "sg-shell-new-chat-support") {
         announceNewChatSupport(frame);
         return;
@@ -159,6 +183,11 @@ function BoardFrame({
       const shellMessage = parseGalaxyShellOpenMessage(event.data);
       if (shellMessage !== null) {
         handleShellOpen(shellMessage);
+        return;
+      }
+      const ticketNames = parseGalaxyTicketNames(event.data);
+      if (ticketNames !== null) {
+        handleTicketNames(ticketNames);
         return;
       }
       const statusMessage = parseGalaxyBoardStatusMessage(event.data);
@@ -243,8 +272,17 @@ function BoardFrame({
   );
 }
 
-export function GalaxyPage({ paused = false }: { readonly paused?: boolean } = {}) {
+/** The board, and the chats beside it, over it or in a window of their own. */
+export function GalaxyPage({
+  target = null,
+  paused = false,
+}: {
+  /** The chat the page address names. */
+  readonly target?: ThreadRouteTarget | null;
+  readonly paused?: boolean;
+}) {
   const gt = useGT();
+  const newThread = useHandleNewThread();
   const navigate = useNavigate();
   const [view, updateView] = useGalaxyViewState();
   const { environments } = useEnvironments();
@@ -266,21 +304,54 @@ export function GalaxyPage({ paused = false }: { readonly paused?: boolean } = {
   const stillLoading = connected.some((entry) => entry.serverConfig === null);
   const collapsed = useMediaQuery({ max: COLLAPSE_CHAT_BELOW_PX });
   const overlay = useMediaQuery({ max: OVERLAY_CHAT_BELOW_PX });
-  const displays = useGalaxyWindows(environment !== null, () => updateView({ chatOpen: true }));
-  const chatOpen = Boolean(displays.chat) || (view.chatOpen ?? !collapsed);
-  const selectView = (target: "galaxy" | "chat" | "backlog") => {
-    void displays.select(target, () => updateView({ chatOpen: true }));
+  const dockOpen = view.chatOpen ?? !collapsed;
+  const displays = useGalaxyWindows({
+    enabled: environment !== null,
+    chatWindow: view.chatWindow,
+    onChatWindow: (chatWindow) => updateView({ chatWindow }),
+    onChatDocked: () => updateView({ chatOpen: true }),
+    onChatsBack: (chatsShown) => {
+      // The address can still name a chat that just went back among the hidden ones.
+      if (!chatsShown && !dockOpen) void navigate({ to: GALAXY_HOME_PATH, replace: true });
+    },
+  });
+  useSmallWindows(displays.ready && displays.hasWindows);
+  const chatWindows = useGalaxyPaneStore((state) => state.windows);
+  const chatOpen = Boolean(displays.chat) || dockOpen;
+  const chatMode = displays.chat
+    ? "window"
+    : overlay || view.chatCovers === true
+      ? "cover"
+      : "beside";
+  const chats = useGalaxyPaneRoute({
+    target,
+    paused,
+    chatOpen: chatOpen && (displays.ready || target !== null),
+    setChatOpen: (open) => updateView({ chatOpen: open }),
+    // Beside the board one chat fits, so the next one takes its place.
+    linkPlace: chatMode === "beside" ? "here" : "beside",
+    reveal: displays.revealChats,
+    onSeveral: () => {
+      if (chatMode === "beside") updateView({ chatCovers: true });
+    },
+  });
+  const selectView = (next: GalaxyWindowView) => {
+    void displays.select(next, () => chats.show());
   };
   const [reloads, setReloads] = useState(0);
-  const [draftId, setDraftId] = useState<number | null>(null);
-  const nextDraftId = useRef(0);
-  // A sent new chat can come back after Chat moved to another window, so this outlives the dock.
-  const openDraftId = useRef<number | null>(null);
-  const openNewChat = () => {
-    displays.raise("chat");
-    openDraftId.current = ++nextDraftId.current;
-    setDraftId(openDraftId.current);
-    updateView({ chatOpen: true });
+  const ticketNames = useGalaxyTicketLinks((state) => state.names);
+  const openNewChat = (windowId?: GalaxyWindowId) => {
+    if (windowId !== undefined) galaxyPanes.use(windowId);
+    const inUse = useGalaxyPaneStore.getState().inUse;
+    displays.raise(inUse === null ? "chat" : `chat:${inUse}`);
+    void startNewThreadFromContext({
+      activeDraftThread: newThread.activeDraftThread,
+      activeThread: newThread.activeThread ?? undefined,
+      defaultProjectRef: newThread.defaultProjectRef,
+      handleNewThread: (ref) => newThread.handleNewThread(readNewThreadProjectRef(ref)),
+    }).then((started) => {
+      if (!started) openCommandPalette({ open: "new-thread-in" });
+    });
   };
   const reload = () => {
     if (environment === null) return;
@@ -290,12 +361,27 @@ export function GalaxyPage({ paused = false }: { readonly paused?: boolean } = {
     if (displays.multiple) void window.desktopBridge?.revealWindow();
     void navigate({ to: "/settings" });
   };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves text saved by the chat this one replaced, once
+  useEffect(moveOldUnsentText, []);
   const setChatOpen = (open: boolean) => {
-    if (!open) displays.closeChat();
-    updateView({ chatOpen: open });
+    if (open) {
+      chats.show();
+      return;
+    }
+    displays.dockChat();
+    chats.hide();
   };
   const toggleChat = () => {
     setChatOpen(displays.raise("chat") || !chatOpen);
+  };
+  const openThreadChat = (threadRef: ScopedThreadRef) => {
+    const { inUse } = useGalaxyPaneStore.getState();
+    chats
+      .of(inUse)
+      .open(
+        { kind: "server", threadRef },
+        inUse === null && chatMode === "beside" ? "here" : "beside",
+      );
   };
   const handleShellOpen = (message: GalaxyShellOpenMessage) => {
     if (message.target === "chat" && message.open !== false && displays.raise("chat")) {
@@ -306,90 +392,49 @@ export function GalaxyPage({ paused = false }: { readonly paused?: boolean } = {
       chatOpen,
       setChatOpen,
       openSettings,
-      openNewChat,
+      openNewChat: () => openNewChat(),
+      openThread: openThreadChat,
     });
   };
 
-  const autoReadTrackerRef = useRef<AutoReadTracker | null>(null);
-  const autoReadTimerRef = useRef<number | null>(null);
-
-  const getAutoReadTracker = () => {
-    autoReadTrackerRef.current ??= createAutoReadTracker();
-    return autoReadTrackerRef.current;
+  const boardCovered = chatOpen && chatMode === "cover";
+  const showBoard = () => {
+    if (displays.multiple) void window.desktopBridge?.revealWindow();
+    if (displays.chat) return;
+    if (overlay) chats.hide();
+    else if (boardCovered) updateView({ chatCovers: false });
   };
-
-  const clearAutoReadTimer = () => {
-    if (autoReadTimerRef.current !== null) {
-      window.clearTimeout(autoReadTimerRef.current);
-      autoReadTimerRef.current = null;
-    }
-  };
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pending auto-read debounce timer and resets tracker when chat dock closes or unmounts
-  useEffect(() => {
-    if (!chatOpen) {
-      if (autoReadTimerRef.current !== null) {
-        window.clearTimeout(autoReadTimerRef.current);
-        autoReadTimerRef.current = null;
+  const openChatWindow = displays.hasWindows
+    ? (paneId?: string) => {
+        galaxyPanes.addWindow(displays.oneMonitor, paneId);
+        chats.goToActive();
       }
-      autoReadTrackerRef.current?.reset();
-    }
-    return () => {
-      if (autoReadTimerRef.current !== null) {
-        window.clearTimeout(autoReadTimerRef.current);
-        autoReadTimerRef.current = null;
-      }
-    };
-  }, [chatOpen]);
-
-  const handleLatestAssistantText = (text: string | null, threadKey?: string | null) => {
-    const tracker = getAutoReadTracker();
-    clearAutoReadTimer();
-    const resolvedThreadKey = threadKey !== undefined ? threadKey : view.chatThreadKey;
-
-    // Prime immediately when an existing reply is already present on mount so a quick
-    // follow-up reply is not accidentally swallowed as the initial observation.
-    if (!tracker.isInitialized() && text !== null && text.trim().length > 0) {
-      tracker.observe(text, { threadKey: resolvedThreadKey, enabled: false });
-      return;
-    }
-
-    autoReadTimerRef.current = window.setTimeout(() => {
-      autoReadTimerRef.current = null;
-      const nextToSpeak = tracker.observe(text, {
-        threadKey: resolvedThreadKey,
-        enabled: getTtsEnabled(),
-      });
-      if (nextToSpeak) {
-        void speakText(nextToSpeak);
-      }
-    }, AUTO_READ_DEBOUNCE_MS);
-  };
-
+    : undefined;
+  const moveChat = (paneId: string, to: GalaxyWindowId) =>
+    chats.of(to).move(paneId, "beside", null);
   const chat = chatOpen ? (
     <GalaxyChatDock
-      overlay={!displays.chat && overlay}
-      draftId={draftId}
-      onNewChat={openNewChat}
-      onLeaveDraft={() => {
-        if (openDraftId.current !== draftId) return false;
-        openDraftId.current = null;
-        setDraftId(null);
-        return true;
-      }}
+      windowId={null}
+      mode={chatMode}
+      covered={paused}
+      actions={chats.of(null)}
+      onShow={() => chats.show()}
+      onNewWindow={openChatWindow}
+      onMove={moveChat}
+      canStayBeside={!overlay}
+      ticketNames={ticketNames}
+      onNewChat={() => openNewChat(null)}
+      onModeChange={(mode) => updateView({ chatCovers: mode === "cover" })}
       onClose={() => setChatOpen(false)}
-      onPopOutWindow={displays.popOutChat}
-      popoutName={displays.chat?.name}
-      onDockWindow={
+      onPopOut={
         displays.chat
           ? () => {
-              setChatOpen(true);
-              displays.closeChat();
+              displays.dockChat();
+              chats.show();
               void window.desktopBridge?.revealWindow();
             }
-          : undefined
+          : displays.popOutChat && (() => void displays.popOutChat?.())
       }
-      onLatestAssistantText={handleLatestAssistantText}
     />
   ) : null;
 
@@ -398,6 +443,14 @@ export function GalaxyPage({ paused = false }: { readonly paused?: boolean } = {
       {...workspaceAreaProps("galaxy", 1)}
       className="h-(--app-shell-height) min-h-0 w-full overflow-hidden overscroll-y-none"
     >
+      <GalaxyLayoutRequests
+        environmentId={environment?.environmentId ?? null}
+        displays={displays}
+        covers={chatMode !== "beside"}
+        view={view}
+        updateView={updateView}
+        onArranged={() => chats.arrived()}
+      />
       {displays.multiple ? <GalaxyWindowBar view="galaxy" select={selectView} /> : null}
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background sm:flex-row">
         {/* Phone shell bar (<640px): the mobile SWARM CONTROL board has no Chat/Settings rail,
@@ -442,6 +495,7 @@ export function GalaxyPage({ paused = false }: { readonly paused?: boolean } = {
           >
             <RotateCwIcon />
           </Button>
+          <NeedsYouButton />
           <Button
             size="sm"
             variant={chatOpen ? "secondary" : "outline"}
@@ -452,7 +506,12 @@ export function GalaxyPage({ paused = false }: { readonly paused?: boolean } = {
             <MessagesSquareIcon />
             <span>{gt({ context: "button that shows or hides the chat sidebar" })`Chat`}</span>
           </Button>
-          <Button size="icon-sm" variant="outline" aria-label={gt`New chat`} onClick={openNewChat}>
+          <Button
+            size="icon-sm"
+            variant="outline"
+            aria-label={gt`New chat`}
+            onClick={() => openNewChat()}
+          >
             <PlusIcon />
           </Button>
           <Button
@@ -466,14 +525,56 @@ export function GalaxyPage({ paused = false }: { readonly paused?: boolean } = {
           </Button>
         </header>
         {displays.chat ? (
-          <GalaxyWindow pane={displays.chat} view="chat" select={selectView}>
+          <GalaxyWindow
+            pane={displays.chat}
+            view="chat"
+            select={selectView}
+            onClose={() => displays.close("chat")}
+          >
             {chat}
           </GalaxyWindow>
         ) : (
           chat
         )}
+        {chatWindows.map(({ id }) => {
+          const pane = displays.otherChat(id);
+          return pane === undefined ? null : (
+            <GalaxyWindow
+              key={id}
+              pane={pane}
+              view={`chat:${id}`}
+              select={selectView}
+              onClose={() => displays.close(`chat:${id}`)}
+            >
+              <GalaxyChatDock
+                windowId={id}
+                mode="window"
+                covered={paused}
+                actions={chats.of(id)}
+                onShow={() => chats.goToActive()}
+                canStayBeside={false}
+                ticketNames={ticketNames}
+                onNewChat={() => openNewChat(id)}
+                onModeChange={() => undefined}
+                onClose={() => displays.close(`chat:${id}`)}
+                onPopOut={() => {
+                  galaxyPanes.closeWindow(id);
+                  chats.show();
+                  if (!displays.raise("chat")) void window.desktopBridge?.revealWindow();
+                }}
+                onNewWindow={openChatWindow}
+                onMove={moveChat}
+              />
+            </GalaxyWindow>
+          );
+        })}
         {displays.backlog && environment ? (
-          <GalaxyWindow pane={displays.backlog} view="backlog" select={selectView}>
+          <GalaxyWindow
+            pane={displays.backlog}
+            view="backlog"
+            select={selectView}
+            onClose={() => displays.close("backlog")}
+          >
             <BoardFrame
               key={`backlog:${environment.environmentId}:${reloads}`}
               workspace="backlog"
@@ -483,10 +584,11 @@ export function GalaxyPage({ paused = false }: { readonly paused?: boolean } = {
               onRetry={reload}
               onOpenSettings={openSettings}
               onShellOpen={handleShellOpen}
+              onTicketNames={setTicketNames}
             />
           </GalaxyWindow>
         ) : null}
-        <div className="relative min-h-0 min-w-0 flex-1">
+        <div className="relative min-h-0 min-w-0 flex-1" inert={boardCovered}>
           {environment !== null && withBoard.length > 1 ? (
             <div className="absolute top-2 right-2 z-10 hidden rounded-md bg-background/85 shadow-sm backdrop-blur-sm sm:block">
               <Select
@@ -546,13 +648,21 @@ export function GalaxyPage({ paused = false }: { readonly paused?: boolean } = {
               workspace={displays.multiple ? "galaxy" : undefined}
               environmentId={environment.environmentId}
               chatOpen={chatOpen}
-              paused={paused}
+              // The board stops drawing while nobody can see it.
+              paused={paused || boardCovered}
               onRetry={reload}
               onOpenSettings={openSettings}
               onShellOpen={handleShellOpen}
+              onTicketNames={setTicketNames}
+              onShowBoard={showBoard}
             />
           )}
         </div>
+        {/* On the side the chats leave free. */}
+        <GalaxyNeedsYou
+          side={chatOpen && !displays.chat ? "right" : "left"}
+          onOpenChat={openThreadChat}
+        />
       </div>
     </SidebarInset>
   );

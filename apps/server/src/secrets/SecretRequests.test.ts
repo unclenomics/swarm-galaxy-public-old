@@ -132,6 +132,7 @@ const withService = <A, E>(
     readonly runStatus?: "running" | "completed";
     readonly failedRecords?: number;
     readonly resolver?: Layer.Layer<SecretResolver.SecretResolver>;
+    readonly deadline?: { readonly expiresAt: string; readonly extendableUntil: string };
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -394,6 +395,7 @@ const withService = <A, E>(
           url: "https://github.com/settings/tokens",
           ...(options.delivery === undefined ? {} : { delivery: options.delivery }),
           ...(options.fields === undefined ? {} : { fields: options.fields }),
+          ...options.deadline,
           secretStatus: "pending",
         },
       });
@@ -838,4 +840,49 @@ it.effect("a pasted secret goes straight to an owner-only file, with no card", (
     yield* withService(() => Effect.void, { directory });
     assert.isFalse(yield* fs.exists(file));
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("keeps a form open longer up to its limit, and not once it is answered", () =>
+  withService(
+    ({ service, dispatched }) =>
+      Effect.gen(function* () {
+        const input = { threadId, turnItemId };
+        assert.deepEqual(yield* service.extend(input), { expiresAt: "2026-01-01T00:20:00.000Z" });
+        assert.deepEqual(yield* service.extend(input), { expiresAt: "2026-01-01T00:25:00.000Z" });
+        assert.equal((yield* Effect.flip(service.extend(input))).reason, "extend_limit");
+        yield* service.answer({ ...input, answer: { type: "save", secret: "made-up" } });
+        assert.equal((yield* Effect.flip(service.extend(input))).reason, "already_answered");
+        assert.lengthOf(dispatched, 3);
+      }),
+    {
+      deadline: {
+        expiresAt: "2026-01-01T00:10:00.000Z",
+        extendableUntil: "2026-01-01T00:25:00.000Z",
+      },
+    },
+  ),
+);
+
+it.effect("takes no value once the form's time is over, and still lets it be declined", () =>
+  withService(
+    ({ service, dispatched }) =>
+      Effect.gen(function* () {
+        const input = { threadId, turnItemId };
+        yield* TestClock.setTime(Date.parse("2026-01-01T00:10:00.000Z"));
+        const late = yield* Effect.flip(
+          service.answer({ ...input, answer: { type: "save", secret: "made-up" } }),
+        );
+        assert.equal(late.reason, "extend_limit");
+        assert.lengthOf(dispatched, 0);
+        assert.isTrue(Option.isNone(yield* service.savedRef(input)));
+        yield* service.answer({ ...input, answer: { type: "decline" } });
+        assert.lengthOf(dispatched, 1);
+      }),
+    {
+      deadline: {
+        expiresAt: "2026-01-01T00:10:00.000Z",
+        extendableUntil: "2026-01-01T00:25:00.000Z",
+      },
+    },
+  ),
 );

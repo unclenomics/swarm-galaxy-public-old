@@ -16,6 +16,7 @@ import {
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { getClientSettings } from "../hooks/useSettings";
+import { isPaneDraft } from "../paneDrafts";
 import { hasActiveVoiceInput } from "../speech/voiceInputSession";
 import { trackPendingWorkspaceDefault } from "./draftWorkspaceDefaults";
 import { retargetDraftWorkspace } from "./retargetDraftWorkspace";
@@ -23,8 +24,9 @@ import { seedDraftModelSelection } from "./seedDraftModelSelection";
 
 /**
  * Moves an unsent draft with content, preparing images, pending keys or active dictation to
- * `project`. For an empty draft with none of these, the caller should open the project's own
- * draft to avoid replacing it and stranding browser tabs on it.
+ * `project`, and any draft that is open beside other chats. For an empty draft with none of these,
+ * the caller should open the project's own draft to avoid replacing it and stranding browser tabs
+ * on it.
  */
 export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject): boolean {
   const store = useComposerDraftStore.getState();
@@ -35,7 +37,8 @@ export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject
     session.promotedTo != null ||
     (session.environmentId !== project.environmentId &&
       pastedSecretReferenceFiles(draft?.prompt ?? "").length > 0) ||
-    (!composerDraftHasUserContent(draft) &&
+    (!isPaneDraft(draftId) &&
+      !composerDraftHasUserContent(draft) &&
       countPreparingComposerImages(composerTargetKey(draftId)) === 0 &&
       !hasPendingKeys(composerTargetKey(draftId)) &&
       !hasActiveVoiceInput(composerTargetKey(draftId)))

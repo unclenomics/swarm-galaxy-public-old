@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
@@ -108,8 +109,11 @@ export function shouldRenderThreadScopedToast(
       }
     | undefined,
   activeThreadRef: ScopedThreadRef | null,
+  /** Other chats on screen beside the active one, by thread key. */
+  shownThreadKeys?: ReadonlySet<string>,
 ): boolean {
   if (data?.threadRef) {
+    if (shownThreadKeys?.has(scopedThreadKey(data.threadRef))) return true;
     return (
       activeThreadRef !== null &&
       data.threadRef.environmentId === activeThreadRef.environmentId &&

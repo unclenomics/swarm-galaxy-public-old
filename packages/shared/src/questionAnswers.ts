@@ -1,5 +1,8 @@
 import type { OrchestrationV2UserInputQuestion } from "@t3tools/contracts/orchestrationV2";
 import type { UserInputAttachmentAnswerPayload } from "@t3tools/contracts/providerPolicy";
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+
 import { composerContextProviderTextForDisplay } from "./composerContextReferences.ts";
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -107,4 +110,134 @@ export function questionAnswerEntries(
       attachments: answer.attachmentsByQuestionId[id] ?? [],
     };
   });
+}
+
+/** The question fields that decide which answers fit it. */
+export interface AnswerableQuestion {
+  readonly options: ReadonlyArray<{ readonly label: string; readonly value?: string | undefined }>;
+  readonly multiSelect?: boolean | undefined;
+  readonly minSelections?: number | undefined;
+  readonly maxSelections?: number | undefined;
+  readonly allowCustomAnswer?: boolean | undefined;
+  readonly required?: boolean | undefined;
+  readonly valueType?: string | undefined;
+}
+
+// Provider option values stay exact, including whitespace. Only options without a value match by label.
+export function resolveQuestionOptionValue(
+  question: AnswerableQuestion,
+  value: string,
+): string | null {
+  if (question.options.some((option) => option.value === value)) {
+    return value;
+  }
+
+  const label = value.trim();
+  return label.length > 0 &&
+    question.options.some((option) => option.value === undefined && option.label.trim() === label)
+    ? label
+    : null;
+}
+
+/** The selections that name an offered option, deduplicated, in selection order. */
+export function normalizeSelectedOptionValues(
+  question: AnswerableQuestion,
+  value: ReadonlyArray<string> | undefined,
+): ReadonlyArray<string> {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return Array.from(
+    new Set(
+      value
+        .map((entry) => resolveQuestionOptionValue(question, entry))
+        .filter((entry): entry is string => entry !== null),
+    ),
+  );
+}
+
+/** Why a form's field cannot be sent as it stands. */
+export type FormFieldProblem =
+  | "required"
+  | "selections"
+  | "tooManySelections"
+  | "number"
+  | "integer"
+  | "email"
+  | "url"
+  | "date";
+
+/** Whether checking `count` options, at least one, is too few or too many. */
+export function selectionCountProblem(
+  question: AnswerableQuestion,
+  count: number,
+): "selections" | "tooManySelections" | null {
+  if (count < (question.minSelections ?? 1)) return "selections";
+  return question.maxSelections !== undefined && count > question.maxSelections
+    ? "tooManySelections"
+    : null;
+}
+
+const FORM_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function isUrl(value: string): boolean {
+  // React Native's URL has no `canParse`.
+  try {
+    return new URL(value).href !== "";
+  } catch {
+    return false;
+  }
+}
+
+export function formValueProblem(
+  value: string,
+  valueType: string | undefined,
+): FormFieldProblem | null {
+  switch (valueType) {
+    case "number":
+      return Number.isFinite(Number(value)) ? null : "number";
+    case "integer":
+      return Number.isSafeInteger(Number(value)) ? null : "integer";
+    case "email":
+      return /^[^\s@]+@[^\s@]+$/.test(value) ? null : "email";
+    case "url":
+      return isUrl(value) ? null : "url";
+    case "date": {
+      // A day past the month's end parses as one in the next month.
+      const day = FORM_DATE.test(value) ? DateTime.make(`${value}T00:00:00Z`) : Option.none();
+      return Option.isSome(day) && DateTime.formatIsoDateUtc(day.value) === value ? null : "date";
+    }
+    default:
+      return null;
+  }
+}
+
+/** One field of a form that shows its questions together, checked before it is sent and taken. */
+export function formFieldAnswer(
+  question: AnswerableQuestion,
+  value: string | ReadonlyArray<string> | undefined,
+):
+  | { readonly answer: string | ReadonlyArray<string> }
+  | { readonly answer: null; readonly problem: FormFieldProblem } {
+  if (question.multiSelect) {
+    const selected = normalizeSelectedOptionValues(
+      question,
+      typeof value === "string" ? [value] : value,
+    );
+    if (selected.length === 0) {
+      return question.required ? { answer: null, problem: "required" } : { answer: [] };
+    }
+    const problem = selectionCountProblem(question, selected.length);
+    return problem === null ? { answer: selected } : { answer: null, problem };
+  }
+  const text = typeof value === "string" ? value : "";
+  const option = question.options.length === 0 ? null : resolveQuestionOptionValue(question, text);
+  if (option !== null) return { answer: option };
+  const typed = question.allowCustomAnswer === false ? "" : text.trim();
+  if (typed === "") {
+    return question.required === false ? { answer: "" } : { answer: null, problem: "required" };
+  }
+  const problem = formValueProblem(typed, question.valueType);
+  return problem === null ? { answer: typed } : { answer: null, problem };
 }
