@@ -3,8 +3,10 @@ import * as Schema from "effect/Schema";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 
 const GalaxyViewState = Schema.Struct({
-  /** Null follows the primary environment. */
+  /** What an older version's board menu last showed. No longer read. */
   environmentId: Schema.NullOr(Schema.String),
+  /** The computer chosen in Settings to show its board. Null or left out picks it automatically. */
+  boardEnvironmentId: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** Null follows the screen size: open on wide screens, collapsed on small ones. */
   chatOpen: Schema.NullOr(Schema.Boolean),
   /** The one chat an older version had open. */

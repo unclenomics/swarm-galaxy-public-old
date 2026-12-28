@@ -13,16 +13,11 @@ import { resolvePostMessageOrigin } from "../../lib/gamepadNav";
 import { readNewThreadProjectRef } from "../../lib/newThreadProject";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
-import {
-  useConnectedEnvironmentIds,
-  useEnvironments,
-  usePrimaryEnvironmentId,
-} from "../../state/environments";
+import { useConnectedEnvironmentIds, useEnvironments } from "../../state/environments";
 import { GALAXY_VIEW_NAME, useGalaxyBoardAddress } from "../../state/galaxy";
 import type { ThreadRouteTarget } from "../../threadRoutes";
 import { Button } from "../ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset } from "../ui/sidebar";
 import { Spinner } from "../ui/spinner";
 import { GalaxyBoardDictation } from "./GalaxyBoardDictation";
@@ -50,6 +45,7 @@ import { galaxyPanes, useGalaxyPaneStore } from "./galaxyPaneStore";
 import type { GalaxyWindowId } from "./galaxyPaneWindows";
 import { useSmallWindows } from "./galaxySmallWindows";
 import { setTicketNames, useGalaxyTicketLinks, useTicketsOpenOnBoard } from "./galaxyTicketLinks";
+import { useBoardEnvironment } from "./galaxyBoardEnvironment";
 import { useGalaxyViewState } from "./galaxyViewState";
 import { GALAXY_HOME_PATH } from "../sidebar/mainAppLocation";
 import { useGalaxyPaneRoute } from "./useGalaxyPaneRoute";
@@ -291,21 +287,13 @@ export function GalaxyPage({
   const [view, updateView] = useGalaxyViewState();
   const { environments } = useEnvironments();
   const connectedIds = useConnectedEnvironmentIds();
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const connected = environments.filter((environment) =>
     connectedIds.includes(environment.environmentId),
   );
-  // The board runs on one computer. Only servers that can serve theirs are offered; a stock T3
-  // server would answer the frame with the app itself.
-  const withBoard = connected.filter(
-    (entry) => entry.serverConfig?.environment.capabilities.galaxyBoard === true,
-  );
-  const environment =
-    withBoard.find((entry) => entry.environmentId === view.environmentId) ??
-    withBoard.find((entry) => entry.environmentId === primaryEnvironmentId) ??
-    withBoard[0] ??
-    null;
-  const stillLoading = connected.some((entry) => entry.serverConfig === null);
+  const { environment, missing } = useBoardEnvironment();
+  const stillLoading =
+    connected.some((entry) => entry.serverConfig === null) ||
+    missing?.connection.phase === "connecting";
   const collapsed = useMediaQuery({ max: COLLAPSE_CHAT_BELOW_PX });
   const overlay = useMediaQuery({ max: OVERLAY_CHAT_BELOW_PX });
   const dockOpen = view.chatOpen ?? !collapsed;
@@ -473,29 +461,6 @@ export function GalaxyPage({
           <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
             {GALAXY_VIEW_NAME}
           </span>
-          {environment !== null && withBoard.length > 1 ? (
-            <Select
-              value={environment.environmentId}
-              onValueChange={(value) => {
-                if (value !== null) updateView({ environmentId: value });
-              }}
-            >
-              <SelectTrigger
-                size="sm"
-                className="w-auto min-w-0 max-w-36"
-                aria-label={gt({ context: "a T3 Code server to pick" })`Environment`}
-              >
-                <SelectValue>{environment.label}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                {withBoard.map((entry) => (
-                  <SelectItem key={entry.environmentId} value={entry.environmentId}>
-                    {entry.label}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          ) : null}
           <Button
             size="icon-sm"
             variant="ghost-muted"
@@ -610,31 +575,6 @@ export function GalaxyPage({
           </GalaxyWindow>
         ) : null}
         <div className="relative min-h-0 min-w-0 flex-1" inert={boardCovered}>
-          {environment !== null && withBoard.length > 1 ? (
-            <div className="absolute top-2 right-2 z-10 hidden rounded-md bg-background/85 shadow-sm backdrop-blur-sm sm:block">
-              <Select
-                value={environment.environmentId}
-                onValueChange={(value) => {
-                  if (value !== null) updateView({ environmentId: value });
-                }}
-              >
-                <SelectTrigger
-                  size="sm"
-                  className="w-auto max-w-72"
-                  aria-label={gt({ context: "a T3 Code server to pick" })`Environment`}
-                >
-                  <SelectValue>{environment.label}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {withBoard.map((entry) => (
-                    <SelectItem key={entry.environmentId} value={entry.environmentId}>
-                      {entry.label}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            </div>
-          ) : null}
           {environment === null || !displays.ready ? (
             stillLoading || (environment !== null && !displays.ready) ? (
               <div className="flex size-full items-center justify-center">
@@ -644,9 +584,11 @@ export function GalaxyPage({
               <Empty className="size-full">
                 <EmptyHeader>
                   <EmptyTitle>
-                    {connected.length === 0
-                      ? gt`No environment connected`
-                      : gt`No connected environment has a Swarm Galaxy board`}
+                    {missing !== null
+                      ? gt`${{ computer: missing.label }} is not connected`
+                      : connected.length === 0
+                        ? gt`No environment connected`
+                        : gt`No connected environment has a Swarm Galaxy board`}
                   </EmptyTitle>
                 </EmptyHeader>
                 <EmptyContent>

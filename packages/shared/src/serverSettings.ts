@@ -34,6 +34,7 @@ import {
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import { setSharedProviderOff, shareOwnProvider } from "./providerSharing.ts";
 import { deepMerge } from "./Struct.ts";
 import { fromLenientJson } from "./schemaJson.ts";
 import { createModelSelection, readCustomModelEntries } from "./model.ts";
@@ -432,6 +433,8 @@ function setMembership(names: readonly string[], name: string, include: boolean)
 export function applyServerSettingsPatch(
   current: ServerSettings,
   rawPatch: ServerSettingsPatch,
+  /** When it was made, for what linked machines share. Clients that only preview it leave it out. */
+  now = 0,
 ): ServerSettings {
   const patch = translateLegacyProjectOverridePatch(current, rawPatch);
   const selectionPatch = patch.textGenerationModelSelection;
@@ -440,6 +443,8 @@ export function applyServerSettingsPatch(
     setModelFavorites,
     setModelsHidden,
     setProviderModelOrder,
+    setSharedProviderOff: sharedProviderOff,
+    shareOwnProvider: ownProviderToShare,
     providerModelPreferences,
     automaticGitFetchInterval,
     providerHealthRefreshInterval,
@@ -775,8 +780,18 @@ export function applyServerSettingsPatch(
         projectServer.server,
       )
     : updated;
+  // Last, so it also carries a rename or switch from the same patch.
+  const withProviderSharing = (settings: ServerSettings) => {
+    const switched =
+      sharedProviderOff === undefined
+        ? settings
+        : setSharedProviderOff(settings, sharedProviderOff, now);
+    return ownProviderToShare === undefined
+      ? switched
+      : shareOwnProvider(switched, ownProviderToShare, now);
+  };
   if (!selectionPatch) {
-    return nextWithReplacements;
+    return withProviderSharing(nextWithReplacements);
   }
 
   const instanceId = selectionPatch.instanceId ?? current.textGenerationModelSelection.instanceId;
@@ -788,10 +803,10 @@ export function applyServerSettingsPatch(
         patch: selectionPatch.options,
       });
 
-  return {
+  return withProviderSharing({
     ...nextWithReplacements,
     textGenerationModelSelection: createModelSelection(instanceId, model, options),
-  };
+  });
 }
 
 export function resolveModelPreferences(

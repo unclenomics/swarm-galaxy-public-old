@@ -26,6 +26,7 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
+import * as Clock from "effect/Clock";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -432,6 +433,11 @@ export class ServerSettingsService extends Context.Service<
       patch?: ProjectSettingsOverrides,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
+    /** Changes what linked machines share about their providers. Writes only when it changes. */
+    readonly updateProviderSharing: (
+      update: (current: ServerSettings) => ServerSettings,
+    ) => Effect.Effect<ServerSettings, ServerSettingsError>;
+
     readonly withSettingsSnapshot: <A, E, R>(
       use: (settings: ServerSettings) => Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E | ServerSettingsError, R>;
@@ -493,14 +499,18 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     getSettings,
     updateSettings: (patch, guard) =>
       updateTestSettings(
-        (currentSettings) => Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
+        (currentSettings) =>
+          Effect.map(Clock.currentTimeMillis, (now) =>
+            applyServerSettingsPatch(currentSettings, patch, now),
+          ),
         guard,
       ),
     updateProviderInstance: (mutation, patch = {}) =>
       updateTestSettings((currentSettings) =>
         Effect.gen(function* () {
           yield* ensureProviderInstanceMutationAllowed(currentSettings, mutation, "test settings");
-          const patched = applyServerSettingsPatch(currentSettings, patch);
+          const now = yield* Clock.currentTimeMillis;
+          const patched = applyServerSettingsPatch(currentSettings, patch, now);
           return applyProviderInstanceMutation(patched, mutation);
         }),
       ),
@@ -511,6 +521,11 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     updateProjectSettingsOverrides: (projectId, update) =>
       updateTestSettings((currentSettings) =>
         Effect.succeed(applyProjectSettingsOverridesUpdate(currentSettings, projectId, update)),
+      ),
+    updateProviderSharing: (update) =>
+      updateTestSettings(
+        (currentSettings) => Effect.succeed(update(currentSettings)),
+        (currentSettings) => update(currentSettings) !== currentSettings,
       ),
     withSettingsSnapshot: (use) =>
       writeSemaphore.withPermits(1)(getSettings.pipe(Effect.flatMap(use))),
@@ -2017,7 +2032,8 @@ const make = Effect.gen(function* () {
         patch,
         (current) =>
           ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
-            Effect.as(applyServerSettingsPatch(current, patch)),
+            Effect.andThen(Clock.currentTimeMillis),
+            Effect.map((now) => applyServerSettingsPatch(current, patch, now)),
           ),
         guard,
       ),
@@ -2026,7 +2042,8 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
           yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
-          const patched = applyServerSettingsPatch(current, patch);
+          const now = yield* Clock.currentTimeMillis;
+          const patched = applyServerSettingsPatch(current, patch, now);
           return applyProviderInstanceMutation(patched, mutation);
         }),
       ),
@@ -2039,6 +2056,12 @@ const make = Effect.gen(function* () {
         patch === undefined ? {} : { projectSettingsOverrides: { [projectId]: patch } },
         (current) =>
           Effect.succeed(applyProjectSettingsOverridesUpdate(current, projectId, update)),
+      ),
+    updateProviderSharing: (update) =>
+      updateAndPersistSettings(
+        {},
+        (current) => Effect.succeed(update(current)),
+        (current) => update(current) !== current,
       ),
     withSettingsSnapshot,
     get streamChanges() {

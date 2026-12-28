@@ -24,6 +24,7 @@ import {
   persistClientSettingsPatch,
   persistClientSettingsUpdate,
   prepareModelPreferencesPatch,
+  splitPatch,
 } from "./useSettings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 
@@ -241,4 +242,19 @@ it("uses the environment's model preferences after migration, including empty li
   );
   expect(merged.favorites).toEqual([]);
   expect(merged.providerModelPreferences).toEqual({});
+});
+
+it("sends one-off changes to the server and keeps only this app's settings here", () => {
+  const { serverPatch, clientPatch } = splitPatch({
+    shareOwnProvider: { instanceId: ProviderInstanceId.make("opencode"), as: null },
+    setModelsHidden: [],
+    providerInstances: {},
+    diffIgnoreWhitespace: true,
+  });
+  expect(Object.keys(serverPatch).toSorted()).toEqual([
+    "providerInstances",
+    "setModelsHidden",
+    "shareOwnProvider",
+  ]);
+  expect(clientPatch).toEqual({ diffIgnoreWhitespace: true });
 });

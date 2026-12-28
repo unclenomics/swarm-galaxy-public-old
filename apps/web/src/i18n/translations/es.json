@@ -13525,5 +13525,22 @@
   "a3ba97233cdeb61c": ["¿Cerrar la sesión de los demás clientes en ", ["count"], " entornos?"],
   "5effc6199cade99e": ["Los vínculos de otros equipos dejan de funcionar: ", ["machines"], "."],
   "e7c7ac22e46f735b": "Volver al tablero",
-  "4a9ba03bc081f837": "Tablero"
+  "4a9ba03bc081f837": "Tablero",
+  "c33a404334ec0e26": ["Automático (", ["computer"], ")"],
+  "0f9dd12ca6cb7d3e": "El ordenador cuyo tablero de Swarm Galaxy se abre en esta app.",
+  "9459e207bce3657e": "Tablero de Swarm Galaxy",
+  "1716a29d1df7c006": "Ordenadores vinculados",
+  "f8b2f7dfb5eda619": "Solo en este ordenador",
+  "b48c03d5c6c84a62": "Compártelo o elige el proveedor que ya es en tus otros ordenadores.",
+  "2cde69952b904ae8": ["Compartir ", ["provider"]],
+  "ff5b5ded874ab25b": "No compartido",
+  "9da159b665a8b651": "Compartir con todos los ordenadores",
+  "464fad73d8157417": ["Igual que ", ["provider"]],
+  "b0718c96f133d304": "Necesita una actualización de Swarm Galaxy para compartir proveedores",
+  "390c00600e261fc7": ["Recibirá los ajustes más recientes cuando ", ["computer"], " vuelva a estar en línea"],
+  "f3f3cd4607dcdf0b": "Desactivado en todos los ordenadores",
+  "a04963d8eb15db2e": ["Usar ", ["provider"], " en ", ["computer"]],
+  "3d561d323f2b3367": "El nombre, el color, el interruptor y los modelos son iguales en todos los ordenadores vinculados. Los inicios de sesión se quedan en cada uno.",
+  "99e619d55ba437dd": "tablero ordenador entorno mostrar abrir principal predeterminado cambiar",
+  "04d1749c54bc325d": [["computer"], " no está conectado"]
 }

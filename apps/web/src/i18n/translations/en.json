@@ -12991,5 +12991,22 @@
   "a3ba97233cdeb61c": ["Sign out all other clients on ", ["count"], " environments?"],
   "5effc6199cade99e": ["Links from other machines stop working: ", ["machines"], "."],
   "e7c7ac22e46f735b": "Back to board",
-  "4a9ba03bc081f837": "Board"
+  "4a9ba03bc081f837": "Board",
+  "c33a404334ec0e26": ["Automatic (", ["computer"], ")"],
+  "0f9dd12ca6cb7d3e": "The computer whose Swarm Galaxy board opens in this app.",
+  "9459e207bce3657e": "Swarm Galaxy board",
+  "1716a29d1df7c006": "Linked computers",
+  "f8b2f7dfb5eda619": "Only on this computer",
+  "b48c03d5c6c84a62": "Share it, or pick the provider it already is on your other computers.",
+  "2cde69952b904ae8": ["Share ", ["provider"]],
+  "ff5b5ded874ab25b": "Not shared",
+  "9da159b665a8b651": "Share with every computer",
+  "464fad73d8157417": ["Same as ", ["provider"]],
+  "b0718c96f133d304": "Needs a Swarm Galaxy update to share providers",
+  "390c00600e261fc7": ["Gets the latest settings when ", ["computer"], " is back online"],
+  "f3f3cd4607dcdf0b": "Off on every computer",
+  "a04963d8eb15db2e": ["Use ", ["provider"], " on ", ["computer"]],
+  "3d561d323f2b3367": "The name, color, on/off switch and models are the same on every linked computer. Sign-ins stay on each one.",
+  "99e619d55ba437dd": "board computer environment show open main default switch",
+  "04d1749c54bc325d": [["computer"], " is not connected"]
 }

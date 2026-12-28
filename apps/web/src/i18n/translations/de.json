@@ -13779,5 +13779,22 @@
   "a3ba97233cdeb61c": ["Alle anderen Clients auf ", ["count"], " Umgebungen abmelden?"],
   "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."],
   "e7c7ac22e46f735b": "Zurück zum Board",
-  "4a9ba03bc081f837": "Board"
+  "4a9ba03bc081f837": "Board",
+  "c33a404334ec0e26": ["Automatisch (", ["computer"], ")"],
+  "0f9dd12ca6cb7d3e": "Der Computer, dessen Swarm-Galaxy-Board in dieser App geöffnet wird.",
+  "9459e207bce3657e": "Swarm-Galaxy-Board",
+  "1716a29d1df7c006": "Verknüpfte Computer",
+  "f8b2f7dfb5eda619": "Nur auf diesem Computer",
+  "b48c03d5c6c84a62": "Teile ihn oder wähle den Anbieter, der er auf deinen anderen Computern bereits ist.",
+  "2cde69952b904ae8": [["provider"], " teilen"],
+  "ff5b5ded874ab25b": "Nicht geteilt",
+  "9da159b665a8b651": "Mit allen Computern teilen",
+  "464fad73d8157417": ["Identisch mit ", ["provider"]],
+  "b0718c96f133d304": "Benötigt ein Swarm-Galaxy-Update, um Anbieter zu teilen",
+  "390c00600e261fc7": ["Erhält die neuesten Einstellungen, sobald ", ["computer"], " wieder online ist"],
+  "f3f3cd4607dcdf0b": "Auf allen Computern aus",
+  "a04963d8eb15db2e": [["provider"], " auf ", ["computer"], " verwenden"],
+  "3d561d323f2b3367": "Name, Farbe, Ein/Aus-Schalter und Modelle sind auf allen verknüpften Computern gleich. Anmeldungen bleiben auf dem jeweiligen Computer.",
+  "99e619d55ba437dd": "board computer umgebung anzeigen öffnen haupt standard wechseln",
+  "04d1749c54bc325d": [["computer"], " ist nicht verbunden"]
 }

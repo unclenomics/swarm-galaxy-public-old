@@ -1663,6 +1663,12 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("machine glyph sidebar mac mini studio laptop desktop server cloud vm")],
   },
   {
+    id: "board-environment",
+    title: msg("Swarm Galaxy board"),
+    to: "/settings/connections",
+    searchTerms: [msg("board computer environment show open main default switch")],
+  },
+  {
     id: "local-environment",
     title: msg("Local environment"),
     to: "/settings/connections",
@@ -2007,7 +2013,7 @@ const SETTINGS_SUBSECTIONS = {
       "speech-correction-word",
     ],
   },
-  "this-app": { title: msg("This app"), rows: ["local-environment"] },
+  "this-app": { title: msg("This app"), rows: ["board-environment", "local-environment"] },
   beta: {
     title: msg("Beta"),
     rows: [

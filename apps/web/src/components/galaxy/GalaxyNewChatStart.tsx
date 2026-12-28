@@ -28,7 +28,6 @@ import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { PickerRowContent } from "../ui/picker-row-content";
 import { toastManager } from "../ui/toast";
 import { NewChatChip, NewChatRow } from "./GalaxyNewChatRow";
-import { environmentSupportsGalaxyBoard } from "./galaxyShell";
 import {
   type GalaxyTicketEntry,
   type GalaxyTicketReader,
@@ -36,7 +35,7 @@ import {
   ticketMessage,
   useTicketReader,
 } from "./galaxyTicketReader";
-import { useGalaxyViewState } from "./galaxyViewState";
+import { useBoardEnvironment } from "./galaxyBoardEnvironment";
 
 const SHOWN_ROWS = 60;
 const ISSUE_READ_TIMEOUT = "10 seconds";
@@ -251,7 +250,6 @@ export function NewChatStart({
 }) {
   const gt = useGT();
   const [picking, setPicking] = useState<"issue" | "ticket" | null>(null);
-  const [view] = useGalaxyViewState();
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const connected = useConnectedEnvironmentIds();
@@ -260,15 +258,7 @@ export function NewChatStart({
     environments.find((entry) => entry.environmentId === id)?.serverConfig?.environment
       .capabilities;
 
-  const withBoard = environments.filter(
-    (entry) => connected.includes(entry.environmentId) && environmentSupportsGalaxyBoard(entry),
-  );
-  const boardEnvironmentId =
-    (
-      withBoard.find((entry) => entry.environmentId === view.environmentId) ??
-      withBoard.find((entry) => entry.environmentId === primaryEnvironmentId) ??
-      withBoard[0]
-    )?.environmentId ?? null;
+  const boardEnvironmentId = useBoardEnvironment().environment?.environmentId ?? null;
   const triageEnvironmentId = pickTriageEnvironment({
     onScreen: environmentId,
     primary: primaryEnvironmentId,

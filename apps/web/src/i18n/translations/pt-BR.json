@@ -13485,5 +13485,22 @@
   "a3ba97233cdeb61c": ["Desconectar todos os outros clientes em ", ["count"], " ambientes?"],
   "5effc6199cade99e": ["Os vínculos de outras máquinas param de funcionar: ", ["machines"], "."],
   "e7c7ac22e46f735b": "Voltar ao quadro",
-  "4a9ba03bc081f837": "Quadro"
+  "4a9ba03bc081f837": "Quadro",
+  "c33a404334ec0e26": ["Automático (", ["computer"], ")"],
+  "0f9dd12ca6cb7d3e": "O computador cujo quadro do Swarm Galaxy abre neste app.",
+  "9459e207bce3657e": "Quadro do Swarm Galaxy",
+  "1716a29d1df7c006": "Computadores vinculados",
+  "f8b2f7dfb5eda619": "Somente neste computador",
+  "b48c03d5c6c84a62": "Compartilhe ou escolha o provedor que ele já é nos seus outros computadores.",
+  "2cde69952b904ae8": ["Compartilhar ", ["provider"]],
+  "ff5b5ded874ab25b": "Não compartilhado",
+  "9da159b665a8b651": "Compartilhar com todos os computadores",
+  "464fad73d8157417": ["Igual a ", ["provider"]],
+  "b0718c96f133d304": "Precisa de uma atualização do Swarm Galaxy para compartilhar provedores",
+  "390c00600e261fc7": ["Recebe as configurações mais recentes quando ", ["computer"], " voltar a ficar online"],
+  "f3f3cd4607dcdf0b": "Desativado em todos os computadores",
+  "a04963d8eb15db2e": ["Usar ", ["provider"], " em ", ["computer"]],
+  "3d561d323f2b3367": "O nome, a cor, o botão liga/desliga e os modelos são iguais em todos os computadores vinculados. Os logins ficam em cada um.",
+  "99e619d55ba437dd": "quadro computador ambiente mostrar abrir principal padrão trocar",
+  "04d1749c54bc325d": [["computer"], " não está conectado"]
 }

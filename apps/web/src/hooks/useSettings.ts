@@ -13,7 +13,7 @@ import {
   requiredScopesForServerSettingsPatch,
   ServerSettings,
   DEFAULT_CLIENT_SETTINGS,
-  type ServerSettingsPatch,
+  ServerSettingsPatch,
   type ClientSettingsPatch,
   type ClientSettings,
   type EnvironmentIdentificationMode,
@@ -256,9 +256,13 @@ export async function persistClientSettingsUpdate(
   });
 }
 
-const SERVER_SETTINGS_KEYS = new Set<string>(Struct.keys(ServerSettings.fields));
+// One-off changes, such as hiding a model, are in the patch without being a setting of their own.
+const SERVER_SETTINGS_KEYS = new Set<string>([
+  ...Struct.keys(ServerSettings.fields),
+  ...Struct.keys(ServerSettingsPatch.fields),
+]);
 
-function splitPatch(patch: UnifiedSettingsPatch): {
+export function splitPatch(patch: UnifiedSettingsPatch): {
   serverPatch: ServerSettingsPatch;
   clientPatch: ClientSettingsPatch;
 } {
