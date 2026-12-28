@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import {
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   useId,
@@ -69,9 +70,14 @@ import type { GalaxyPaneActions } from "./useGalaxyPaneRoute";
 
 const WIDTH_STORAGE_KEY = "swarm-galaxy:chat-width:v1";
 const LIST_FOLDED_KEY = "swarm-galaxy:chat-list-folded:v1";
+const LIST_SPLIT_KEY = "swarm-galaxy:chat-list-split:v1";
 
 const DEFAULT_WIDTH_PX = 440;
 const MIN_WIDTH_PX = 360;
+/** The list's share of the stacked body when nothing is stored. */
+const DEFAULT_LIST_SPLIT = 0.4;
+/** How far an arrow key moves the split. */
+const SPLIT_KEY_STEP = 0.02;
 /** Board width a chat beside it leaves. */
 const MIN_BOARD_WIDTH_PX = 680;
 /** Wide enough for the list and one readable chat. */
@@ -209,6 +215,19 @@ function readStoredWidth(): number {
   }
 }
 
+function readStoredSplit(): number {
+  try {
+    const stored = localStorage.getItem(LIST_SPLIT_KEY);
+    if (stored === null) return DEFAULT_LIST_SPLIT;
+    const split = Number(stored);
+    return Number.isFinite(split) && split >= 0 && split <= 1 ? split : DEFAULT_LIST_SPLIT;
+  } catch {
+    return DEFAULT_LIST_SPLIT;
+  }
+}
+
+const clampSplit = (split: number) => Math.max(0, Math.min(1, split));
+
 /** The chat list, and the chats that are open beside it. */
 export function GalaxyChatDock({
   windowId,
@@ -275,6 +294,25 @@ export function GalaxyChatDock({
 
   const [width, setWidth] = useState(readStoredWidth);
   const resize = useRef<{ readonly startX: number; readonly startWidth: number } | null>(null);
+  // Without room beside the chats the list stacks above them, split by a divider that goes end to end.
+  const stacked = !listFits;
+  const [split, setSplit] = useState(readStoredSplit);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const splitRef = useRef<HTMLDivElement | null>(null);
+  const splitDrag = useRef<{
+    readonly startY: number;
+    readonly startSplit: number;
+    readonly room: number;
+  } | null>(null);
+  const keepSplit = (next: number) => {
+    const clamped = clampSplit(next);
+    setSplit(clamped);
+    try {
+      localStorage.setItem(LIST_SPLIT_KEY, String(clamped));
+    } catch {
+      // Without storage the split lasts until the page closes.
+    }
+  };
   const shownKeys = useSyncExternalStore(subscribeShownPaneThreads, shownPaneThreads);
 
   const active = panes.find((pane) => pane.id === activeId) ?? null;
@@ -307,7 +345,8 @@ export function GalaxyChatDock({
       if (chat.kind === "server") popOutThread(chat.threadRef, m);
       return;
     }
-    if (!listFits) setListOpen(null);
+    // The stacked list stays while you pick chats; a collapsed chat makes room for the one opened.
+    if (stacked && split === 1) keepSplit(DEFAULT_LIST_SPLIT);
     // Two chats need the board's space.
     if (beside && place === "beside" && panes.length > 0) onModeChange("cover");
     actions.open(chat, place);
@@ -343,6 +382,22 @@ export function GalaxyChatDock({
     } catch {
       // Without storage the width lasts until the page closes.
     }
+  };
+
+  const onSplitMove = (event: ReactPointerEvent) => {
+    if (splitDrag.current === null) return;
+    const by = (event.clientY - splitDrag.current.startY) / splitDrag.current.room;
+    setSplit(clampSplit(splitDrag.current.startSplit + by));
+  };
+  const onSplitEnd = () => {
+    if (splitDrag.current === null) return;
+    splitDrag.current = null;
+    keepSplit(split);
+  };
+  const onSplitKey = (event: ReactKeyboardEvent) => {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    keepSplit(split + (event.key === "ArrowDown" ? SPLIT_KEY_STEP : -SPLIT_KEY_STEP));
   };
 
   const listLabel = showList ? gt`Hide the chat list` : gt`Show the chat list`;
@@ -388,7 +443,12 @@ export function GalaxyChatDock({
                 aria-controls={listId}
                 data-galaxy-toggle-threads=""
                 className="flex h-full w-10 shrink-0 cursor-pointer items-center justify-center text-(--ink-secondary) hover:bg-(--bg-surface-2) aria-expanded:bg-(--th-accent) aria-expanded:text-(--n-0)"
-                onClick={() => setListOpen(!showList)}
+                onClick={() => {
+                  const next = !showList;
+                  setListOpen(next);
+                  // A list dragged flat still needs somewhere to appear when it is shown again.
+                  if (next && split === 0) keepSplit(DEFAULT_LIST_SPLIT);
+                }}
               >
                 <ListIcon className="size-4" aria-hidden="true" />
               </button>
@@ -484,7 +544,7 @@ export function GalaxyChatDock({
         </WorkspacePageHeader>
 
         {/* oxlint-disable-next-line shadcn/no-unknown-classes -- .ge-dock-body selector is defined in ./galaxyTheme.css */}
-        <div className="ge-dock-body relative min-w-0 flex-row!">
+        <div ref={bodyRef} className={cn("ge-dock-body relative min-w-0", listFits && "flex-row!")}>
           <div
             id={listId}
             hidden={!showList}
@@ -492,10 +552,18 @@ export function GalaxyChatDock({
             aria-label={gt`Chats`}
             data-galaxy-chat-threads=""
             className={cn(
-              showList && "flex min-h-0 flex-col border-r border-(--line-strong) bg-(--bg-deck)",
+              showList && "flex min-h-0 flex-col bg-(--bg-deck)",
               showList &&
-                (listFits ? cn("shrink-0", folded ? "w-13" : "w-72") : "absolute inset-0 z-50"),
+                (listFits
+                  ? cn("shrink-0 border-r border-(--line-strong)", folded ? "w-13" : "w-72")
+                  : cn(
+                      "overflow-hidden",
+                      split > 0 && "border-b border-(--line-strong)",
+                      // oxlint-disable-next-line shadcn/no-unknown-classes -- .ge-dock-list-flat selector is defined in ./galaxyTheme.css
+                      split === 0 && "ge-dock-list-flat",
+                    )),
             )}
+            style={showList && stacked ? { flexGrow: split, flexBasis: 0 } : undefined}
           >
             <GalaxyThreadList
               onOpen={openChat}
@@ -512,17 +580,53 @@ export function GalaxyChatDock({
               }}
             />
           </div>
-          <GalaxyChatPanes
-            windowId={windowId}
-            single={beside}
-            covered={covered}
-            actions={actions}
-            onNewWindow={onNewWindow}
-            onMove={onMove}
-            onNeedsRoom={() => {
-              if (beside) onModeChange("cover");
-            }}
-          />
+          {stacked && showList ? (
+            <div
+              ref={splitRef}
+              role="separator"
+              tabIndex={0}
+              aria-orientation="horizontal"
+              aria-label={gt`Resize the chat list`}
+              aria-valuenow={Math.round(split * 100)}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              data-galaxy-list-split=""
+              className="h-2 shrink-0 cursor-row-resize touch-none rounded-full outline-none select-none hover:bg-(--accent-50) focus-visible:bg-(--accent-65) active:bg-(--accent-65) any-pointer-coarse:h-4"
+              onKeyDown={onSplitKey}
+              onDoubleClick={() => keepSplit(0.5)}
+              onPointerDown={(event) => {
+                if (event.button !== 0) return;
+                event.currentTarget.setPointerCapture(event.pointerId);
+                const room =
+                  (bodyRef.current?.clientHeight ?? 0) - (splitRef.current?.clientHeight ?? 0);
+                if (room <= 0) return;
+                splitDrag.current = { startY: event.clientY, startSplit: split, room };
+              }}
+              onPointerMove={onSplitMove}
+              onPointerUp={onSplitEnd}
+              onPointerCancel={onSplitEnd}
+            />
+          ) : null}
+          <div
+            className={cn(
+              "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
+              // oxlint-disable-next-line shadcn/no-unknown-classes -- .ge-dock-chat-flat selector is defined in ./galaxyTheme.css
+              stacked && showList && split === 1 && "ge-dock-chat-flat",
+            )}
+            style={stacked && showList ? { flexGrow: 1 - split, flexBasis: 0 } : undefined}
+          >
+            <GalaxyChatPanes
+              windowId={windowId}
+              single={beside}
+              covered={covered}
+              actions={actions}
+              onNewWindow={onNewWindow}
+              onMove={onMove}
+              onNeedsRoom={() => {
+                if (beside) onModeChange("cover");
+              }}
+            />
+          </div>
         </div>
 
         {beside ? (

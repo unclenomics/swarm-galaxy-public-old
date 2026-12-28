@@ -446,6 +446,15 @@
   background: var(--bg-deck);
 }
 
+/* A pane dragged flat is clipped to nothing, but its scrollport keeps a hair of height:
+   a scrollport with no height at all loses its scroll position. */
+.ge-dock-list-flat [data-slot="scroll-area-viewport"] {
+  min-height: 1px;
+}
+.ge-dock-chat-flat .messages-timeline-scroll {
+  min-height: 1px;
+}
+
 .ge-dock-grip {
   position: absolute;
   top: 0;
