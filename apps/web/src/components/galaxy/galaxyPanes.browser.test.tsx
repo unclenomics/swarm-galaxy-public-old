@@ -16,7 +16,9 @@ import {
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
+  type FakeThread,
 } from "../../../test/fakeEnvironment";
+import { privateFormChat } from "../../../test/needsYouExamples";
 import { openApp } from "../../../test/openApp";
 import { subscribeDraftThreadPromotion, useComposerDraftStore } from "../../composerDraftStore";
 import { startWorkspaceFocus } from "../../lib/workspaceFocus";
@@ -61,10 +63,17 @@ function forgetLastTest() {
   });
 }
 
-async function openChats(path: string, width: number, height: number) {
+async function openChats(
+  path: string,
+  width: number,
+  height: number,
+  more: ReadonlyArray<FakeThread> = [],
+) {
   forgetLastTest();
   await using stack = new AsyncDisposableStack();
-  stack.use(installFakeEnvironment([...chats], { galaxyBoard: true, acceptCommands: true }));
+  stack.use(
+    installFakeEnvironment([...chats, ...more], { galaxyBoard: true, acceptCommands: true }),
+  );
   stack.use(
     vi
       .spyOn(primaryAuth, "resolveInitialServerAuthGateState")
@@ -334,3 +343,33 @@ it("stashes only the text of the chat in use, and steps through the chats with F
     await until(() => expect(focusedArea()).toBe(area));
   }
 });
+
+it.each(["a click", "the keyboard"])(
+  "keeps a key in its form when %s goes there from another chat",
+  async (how) => {
+    const { screen, app } = await openChats(pathOf("harbor"), 1600, 900, [
+      privateFormChat("store", "Thread store"),
+    ]);
+    await using _app = app;
+    await until(() => expect(messageBox("harbor")).toBeTruthy());
+    await screen.getByRole("button", { name: "Use the whole window for chats" }).click();
+    await screen.router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: ENVIRONMENT_ID, threadId: ThreadId.make("store") },
+    });
+    const field = screen.getByLabelText("PRACTICE_KEY", { exact: true });
+    await expect.element(field, { timeout: 10_000 }).toBeVisible();
+    await userEvent.click(messageBox("harbor"));
+    await until(() => expect(activeTitle()).toBe("Thread harbor"));
+
+    if (how === "a click") await userEvent.click(field);
+    else (field.element() as HTMLInputElement).focus();
+    await until(() => expect(activeTitle()).toBe("Thread store"));
+    await userEvent.keyboard("made-up-example");
+    await expect.element(field).toHaveFocus();
+    expect((field.element() as HTMLInputElement).value.length).toBe("made-up-example".length);
+    for (const name of ["harbor", "store"]) {
+      expect(messageBox(name).textContent.includes("made-up")).toBe(false);
+    }
+  },
+);

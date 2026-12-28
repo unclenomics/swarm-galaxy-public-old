@@ -1,6 +1,7 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useEffect } from "react";
 
+import { isInPrivateForm } from "../../lib/privateTyping";
 import { restoreFocusOnThreadEnter } from "../../lib/terminalFocus";
 import { canReturnFocusTo, requestWorkspaceFocus } from "../../lib/workspaceFocus";
 
@@ -21,6 +22,15 @@ export function useFocusComposerOnThreadOpen(
         // Keep focus on a sidebar rename input or the draft project picker trigger.
         const active = root.ownerDocument.activeElement;
         if (active?.matches("[data-sidebar-row] input, [data-draft-project-trigger]")) return;
+        // Of chats side by side, one is entered by going to a field in it. What is typed next, a
+        // password among it, belongs there.
+        if (
+          active &&
+          root.contains(active) &&
+          (isInPrivateForm(active) || active.matches("input, textarea:not(.xterm-helper-textarea)"))
+        ) {
+          return;
+        }
         // Thread pop-outs leave conversation tabs in the main window.
         if (sideChatId && root.ownerDocument === document) {
           if (window.matchMedia("(pointer: coarse)").matches) return;
