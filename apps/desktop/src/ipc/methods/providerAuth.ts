@@ -33,7 +33,7 @@ export const receiveProviderAuthCallback = DesktopIpc.makeIpcMethod({
       catch: () =>
         new CodexAuthCallbackError({
           detail:
-            "Could not receive ChatGPT sign-in on this computer. Try again or paste the redirect URL.",
+            "Could not receive the sign-in on this computer. Try again or paste the redirect URL.",
         }),
     });
     const window = yield* windows.currentMainOrFirst;
@@ -49,6 +49,6 @@ export const cancelProviderAuthCallback = DesktopIpc.makeIpcMethod({
   handler: (authorizationUrl) =>
     Effect.try({
       try: () => cancelCodexAuthCallback(authorizationUrl),
-      catch: () => new CodexAuthCallbackError({ detail: "Invalid ChatGPT sign-in request." }),
+      catch: () => new CodexAuthCallbackError({ detail: "Invalid sign-in request." }),
     }),
 });

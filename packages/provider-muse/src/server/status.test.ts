@@ -9,7 +9,7 @@ import { vi } from "vite-plus/test";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 import type { MuseSdkHost } from "./sdk.ts";
 import { COMPACT_SLASH_COMMAND } from "@t3tools/provider-core/server/snapshotProbe";
-import { checkMuseProviderStatus } from "./status.ts";
+import { checkMuseProviderStatus, museSignInStatus } from "./status.ts";
 
 const settings = Schema.decodeSync(MuseSettings);
 const makeHost = (catalog: Record<string, unknown>) => {
@@ -106,4 +106,20 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
       expect(host.close).toHaveBeenCalledOnce();
     }),
   );
+});
+
+it("knows from `muse usage` whether Muse Code is signed in", () => {
+  const usage = (stdout: string, code = 0, stderr = "") =>
+    museSignInStatus({ stdout, stderr, code });
+  expect(usage('{"schemaVersion":1,"allowance":{"tier":"x"},"reason":null,"hint":null}')).toBe(
+    "authenticated",
+  );
+  expect(usage('{"schemaVersion":1,"allowance":null,"reason":"api_key","hint":null}')).toBe(
+    "authenticated",
+  );
+  expect(usage("", 1, "muse usage: not logged in: run `muse login` first")).toBe("unauthenticated");
+  // An older CLI, no connection, or an account without an allowance says nothing about it.
+  expect(usage("", 2, "unknown command")).toBeNull();
+  expect(usage('{"schemaVersion":1,"allowance":null,"reason":"offline","hint":null}')).toBeNull();
+  expect(usage("not json")).toBeNull();
 });

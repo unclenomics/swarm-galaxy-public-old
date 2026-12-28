@@ -4,8 +4,10 @@ import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 
 import { createMuseSdkHost, makeMuseEnvironment } from "./sdk.ts";
@@ -25,6 +27,7 @@ import {
   providerModelsFromSettings,
   providerProbeEnvironment,
   spawnAndCollect,
+  type CommandResult,
   type ProviderProbeResult,
 } from "@t3tools/provider-core/server/snapshotProbe";
 
@@ -37,6 +40,27 @@ const MUSE_PRESENTATION = {
 } as const;
 
 const FALLBACK_CAPABILITIES = museModelCapabilities();
+
+const MuseUsage = Schema.fromJsonString(
+  Schema.Struct({
+    allowance: Schema.NullOr(Schema.Struct({})),
+    reason: Schema.NullOr(Schema.String),
+  }),
+);
+const decodeMuseUsage = Schema.decodeUnknownOption(MuseUsage);
+
+/** MSP serves cached models while logged out, so only `muse usage` tells. Null when it doesn't. */
+export function museSignInStatus({
+  stdout,
+  stderr,
+  code,
+}: Pick<CommandResult, "stdout" | "stderr" | "code">): "authenticated" | "unauthenticated" | null {
+  if (code !== 0) return /\bnot logged in\b/iu.test(stderr) ? "unauthenticated" : null;
+  const usage = Option.getOrNull(decodeMuseUsage(stdout));
+  return usage !== null && (usage.allowance !== null || usage.reason === "api_key")
+    ? "authenticated"
+    : null;
+}
 
 export const makePendingMuseProvider = Effect.fn("makePendingMuseProvider")(function* (
   settings: MuseSettings,
@@ -78,8 +102,8 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
       slashCommands: [COMPACT_SLASH_COMMAND],
       probe,
     });
-  const versionResult = yield* Effect.gen(function* () {
-    const spawnCommand = yield* resolveSpawnCommand(settings.binaryPath, ["--version"], {
+  const runMuse = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
+    const spawnCommand = yield* resolveSpawnCommand(settings.binaryPath, args, {
       env: museEnvironment,
     });
     return yield* spawnAndCollect(
@@ -90,7 +114,8 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
         ...(cwd ? { cwd } : {}),
       }),
     );
-  }).pipe(
+  });
+  const versionResult = yield* runMuse(["--version"]).pipe(
     Effect.timeoutOption(resolveMuseProbeTimeoutMs(DEFAULT_TIMEOUT_MS, platform, museEnvironment)),
     Effect.result,
   );
@@ -132,29 +157,46 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
     });
   }
 
+  const signIn = yield* runMuse(["usage", "--json"]).pipe(
+    Effect.timeoutOption(resolveMuseStartupTimeoutMs(platform, museEnvironment)),
+    Effect.map((result) => (Option.isSome(result) ? museSignInStatus(result.value) : null)),
+    Effect.orElseSucceed(() => null),
+    Effect.forkScoped,
+  );
   const catalog = yield* discoverMuseModels(settings, museEnvironment, cwd, createHost).pipe(
     Effect.scoped,
     // Startup shares the override, so the catalog keeps its 4 seconds on top of it.
     Effect.timeoutOption(resolveMuseStartupTimeoutMs(platform, museEnvironment) + 4_000),
     Effect.result,
   );
+  const signInStatus = yield* Fiber.join(signIn);
+  if (signInStatus === "unauthenticated") {
+    return snapshot({
+      installed: true,
+      version,
+      status: "error",
+      auth: { status: "unauthenticated" },
+      message:
+        "Muse Code is not signed in. Sign in from this provider's settings, or run `muse login` on this T3 server host.",
+    });
+  }
+  const auth = { status: signInStatus ?? "unknown" } as const;
   if (Result.isFailure(catalog) || Option.isNone(catalog.success)) {
     return snapshot({
       installed: true,
       version,
       status: "error",
-      auth: { status: "unknown" },
+      auth,
       message:
         "Muse Code SDK could not read the model catalog. Check your Muse installation and run `muse login` on this T3 server host.",
     });
   }
   const models = catalog.success.value;
-  // MSP has no auth signal and serves cached models while logged out; failures surface on first turn.
   return snapshot(
     {
       installed: true,
       version,
-      auth: { status: "unknown" },
+      auth,
       ...(models.length > 0
         ? { status: "ready" }
         : {
@@ -165,4 +207,4 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
     },
     models,
   );
-});
+}, Effect.scoped);

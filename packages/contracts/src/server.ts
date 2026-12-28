@@ -85,6 +85,8 @@ export const ServerProviderAuth = Schema.Struct({
   subscriptionSharing: Schema.optional(Schema.Boolean),
   profileId: Schema.optional(TrimmedNonEmptyString),
   workspaceId: Schema.optional(TrimmedNonEmptyString),
+  /** When the sign-in stops working however much it is used, where the provider says so. */
+  signInEndsAt: Schema.optional(IsoDateTime),
   /** Origin of the custom endpoint the instance sends its requests to. */
   endpoint: Schema.optional(TrimmedNonEmptyString),
   /** The instance's routing could not be read, so it may send its requests to a custom endpoint. */

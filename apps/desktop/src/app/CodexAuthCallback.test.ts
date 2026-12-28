@@ -100,6 +100,25 @@ describe("desktop Codex callback helper", () => {
     );
     await opening;
   });
+  it("catches the answer of a CLI's own sign-in, and refuses a link to another site", async () => {
+    const [port] = await freePorts(1);
+    const state = "cli-state-1234567890";
+    const link = (host: string) =>
+      `https://${host}/oauth/authorize?response_type=code&redirect_uri=${encodeURIComponent(`http://localhost:${port}/auth/callback`)}&state=${state}`;
+    const answer = await receiveCodexAuthCallback(link("auth.openai.com"), async () => {
+      const base = `http://127.0.0.1:${port}/auth/callback`;
+      expect((await fetch(`${base}?code=one-time&state=wrong`)).status).toBe(400);
+      expect((await fetch(`${base}?code=one-time&state=${state}`)).status).toBe(200);
+      return true;
+    });
+    expect(answer).toBe(`http://localhost:${port}/auth/callback?code=one-time&state=${state}`);
+    let opened = false;
+    await expect(
+      receiveCodexAuthCallback(link("example.com"), async () => (opened = true)),
+    ).rejects.toThrow("Invalid ChatGPT sign-in request.");
+    expect(opened).toBe(false);
+  });
+
   it("cancels and releases its listener so exact-port reauthorization can run again", async ({
     onTestFinished,
     signal,

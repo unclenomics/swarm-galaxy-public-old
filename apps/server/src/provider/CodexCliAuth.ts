@@ -1,6 +1,7 @@
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderSetupError, type ProviderAuthMethod } from "@t3tools/contracts/providerSetup";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
+import { loopbackSignIn } from "@t3tools/shared/providerSignInPages";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -11,6 +12,7 @@ import * as CodexErrors from "effect-codex-app-server/errors";
 import type * as CodexSchema from "effect-codex-app-server/schema";
 
 import { withCodexAppServerClient } from "./CodexProvider.ts";
+import { completeLoopbackSignIn } from "./loopbackCallback.ts";
 
 const METHODS: ReadonlyArray<ProviderAuthMethod> = [
   { id: "chatgpt", name: "ChatGPT account", description: null, type: "agent" },
@@ -103,12 +105,11 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
     yield* client.handleServerNotification("account/login/completed", (notification) =>
       Queue.offer(completions, notification).pipe(Effect.asVoid),
     );
-    // Only a client on this machine (server mode) can reach the CLI's localhost callback.
+    // Only a client on this machine (server mode), or one that passes on what the page answers
+    // (relay mode), can reach the CLI's localhost callback.
+    const usesCallback = context.callbackMode === "server" || context.callbackMode === "relay";
     const started = yield* client
-      .request(
-        "account/login/start",
-        context.callbackMode === "server" ? { type: "chatgpt" } : { type: "chatgptDeviceCode" },
-      )
+      .request("account/login/start", { type: usesCallback ? "chatgpt" : "chatgptDeviceCode" })
       .pipe(
         Effect.mapError((cause) =>
           loginFailure(isRequestError(cause) ? cause.errorMessage : null, cause),
@@ -131,13 +132,20 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
       return yield* failure("start", "Codex returned an invalid sign-in link.");
     if (started.type === "chatgpt") {
       // The callback is a localhost port on this machine, which the client shares in server mode.
-      yield* context.setInteraction({
-        type: "browser",
-        id: "browser",
-        url,
-        requiresConsent: false,
-        acceptsCallback: false,
-      });
+      const relayed = context.callbackMode === "relay" ? loopbackSignIn(url) : undefined;
+      if (context.callbackMode === "relay" && relayed === undefined)
+        return yield* failure("start", "Codex returned an invalid sign-in link.");
+      yield* context.setInteraction(
+        {
+          type: "browser",
+          id: "browser",
+          url,
+          requiresConsent: false,
+          acceptsCallback: relayed !== undefined,
+        },
+        undefined,
+        relayed && completeLoopbackSignIn(options.instanceId, relayed),
+      );
     } else {
       const userCode = started.userCode.trim();
       if (!userCode || userCode.length > 256)

@@ -9,6 +9,13 @@ import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 
+/**
+ * Who receives what the sign-in page answers. `server`: the provider itself, on the computer the
+ * browser also runs on. `client`: nobody, so the user brings a code. `relay`: the client, on its own
+ * computer's localhost, which sends it here for the provider's own listener.
+ */
+export type ProviderAuthCallbackMode = "server" | "client" | "relay";
+
 export interface ProviderAuthController {
   readonly credentialBinding?: { readonly owner: "provider" | "t3"; readonly key: string };
   readonly reconnectProfile?: (
@@ -36,7 +43,7 @@ export interface ProviderAuthController {
     stopSessions?: Effect.Effect<void, ProviderSetupError>,
     methodId?: string,
     returnUrl?: string,
-    callbackMode?: "server" | "client",
+    callbackMode?: ProviderAuthCallbackMode,
   ) => Effect.Effect<ProviderAuthState, ProviderSetupError>;
   readonly complete: (
     ownerSessionId: string,

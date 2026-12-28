@@ -22,10 +22,7 @@ import {
   parseAntigravityAuthorizationUrl,
   type AntigravityAuthorizationUrl,
 } from "./antigravityAuthSupport.ts";
-import {
-  forwardAntigravityCallback,
-  validateAntigravityCallbackUrl,
-} from "./antigravityCallback.ts";
+import { forwardLoopbackCallback, validateAntigravityCallbackUrl } from "./loopbackCallback.ts";
 import type { ProviderAuthController } from "./ProviderAuthService.ts";
 
 const AUTH_TIMEOUT_MS = 300_000;
@@ -518,7 +515,7 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
           });
           const forwarding = yield* (
             options.forwardCallback?.(callback) ??
-            forwardAntigravityCallback(options.instanceId, callback)
+            forwardLoopbackCallback(options.instanceId, callback)
           ).pipe(
             // stopFlow interrupts this fiber, so it runs from a sibling fiber.
             Effect.tapError(() =>

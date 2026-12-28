@@ -3,6 +3,8 @@ import * as NodeHttp from "node:http";
 
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import { oauthCallbackUrl } from "@t3tools/shared/oauthCallback";
+import type { LoopbackSignIn } from "@t3tools/shared/providerSignInPages";
 import * as Effect from "effect/Effect";
 
 export interface AntigravityPendingCallback {
@@ -60,9 +62,11 @@ export const validateAntigravityCallbackUrl = Effect.fn("validateAntigravityCall
   },
 );
 
-export const forwardAntigravityCallback = (
+/** Hands what a sign-in page answered to the provider that listens for it on this computer. */
+export const forwardLoopbackCallback = (
   instanceId: ProviderInstanceId,
   callback: URL,
+  acceptsRedirect = false,
 ): Effect.Effect<void, ProviderSetupError> =>
   Effect.callback<void, ProviderSetupError>((resume) => {
     const failed = () =>
@@ -72,6 +76,8 @@ export const forwardAntigravityCallback = (
         detail: "Could not deliver the sign-in response. Start sign-in again.",
       });
     let response: NodeHttp.IncomingMessage | undefined;
+    // One that received the answer may send the browser on to a page of its own.
+    const received = (status: number) => status >= 200 && status < (acceptsRedirect ? 400 : 300);
     const request = NodeHttp.request(
       {
         protocol: "http:",
@@ -86,7 +92,7 @@ export const forwardAntigravityCallback = (
         incoming.once("error", () => resume(Effect.fail(failed())));
         incoming.once("end", () => {
           const status = incoming.statusCode ?? 0;
-          resume(status >= 200 && status < 300 ? Effect.void : Effect.fail(failed()));
+          resume(received(status) ? Effect.void : Effect.fail(failed()));
         });
         incoming.resume();
       },
@@ -110,3 +116,25 @@ export const forwardAntigravityCallback = (
         ),
     }),
   );
+
+/**
+ * Takes, once, what a sign-in page answered on the client's computer, and hands it to the provider
+ * that waits for it here. Untraced, and never logged: the argument holds the one-time code.
+ */
+export const completeLoopbackSignIn = (
+  instanceId: ProviderInstanceId,
+  { redirectUri, state }: LoopbackSignIn,
+) => {
+  let sent = false;
+  return Effect.fnUntraced(function* (callbackUrl: string) {
+    const failed = (detail: string) =>
+      new ProviderSetupError({ instanceId, operation: "complete", detail });
+    if (sent) return yield* failed("The sign-in response was already sent.");
+    const callback = yield* Effect.try({
+      try: () => oauthCallbackUrl(callbackUrl, redirectUri, state),
+      catch: () => failed("This redirect URL does not belong to the current sign-in."),
+    });
+    sent = true;
+    yield* forwardLoopbackCallback(instanceId, callback, true);
+  });
+};

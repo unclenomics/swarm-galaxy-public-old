@@ -1,4 +1,5 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
+import { IsoDateTime } from "@t3tools/contracts/baseSchemas";
 import type { ModelCapabilities } from "@t3tools/contracts/model";
 import type { ServerProviderResetCredits } from "@t3tools/contracts/providerUsageLimits";
 import type {
@@ -153,6 +154,17 @@ function claudeSubscriptionLabel(subscriptionType: string | undefined): string |
       return toTitleCaseWords(subscriptionType!);
   }
 }
+
+const ClaudeSignInEnd = Schema.fromJsonString(
+  Schema.Struct({ authMethod: Schema.Literal("claude.ai"), loginExpiresAt: IsoDateTime }),
+);
+const decodeClaudeSignInEnd = Schema.decodeUnknownOption(ClaudeSignInEnd);
+
+/** When the claude.ai sign-in ends, from `claude auth status --json`. An older CLI doesn't say. */
+export const claudeSignInEnd = (stdout: string): string | undefined => {
+  const endsAt = Option.getOrUndefined(decodeClaudeSignInEnd(stdout))?.loginExpiresAt;
+  return endsAt === undefined || Number.isNaN(Date.parse(endsAt)) ? undefined : endsAt;
+};
 
 function normalizeClaudeAuthMethod(authMethod: string | undefined): string | undefined {
   const normalized = authMethod?.toLowerCase().replace(/[\s_-]+/g, "");
@@ -865,9 +877,24 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     });
   }
 
-  // Started alongside `--version`; the scope interrupts it on the early returns below.
+  // Started alongside `--version`; the scope interrupts them on the early returns below.
   const probeFiber = resolveCapabilities
     ? yield* resolveCapabilities(claudeSettings).pipe(Effect.result, Effect.forkScoped)
+    : undefined;
+  const signInEndFiber = resolveCapabilities
+    ? yield* runClaudeCommand(
+        claudeSettings,
+        ["auth", "status", "--json"],
+        providerProbeEnvironment(resolvedEnvironment),
+        cwd,
+      ).pipe(
+        Effect.timeoutOption(CLAUDE_VERSION_CHECK_TIMEOUT_MS * 2),
+        Effect.map((result) =>
+          Option.isSome(result) ? claudeSignInEnd(result.value.stdout) : undefined,
+        ),
+        Effect.catchCause(() => Effect.undefined),
+        Effect.forkScoped,
+      )
     : undefined;
 
   const versionProbe = yield* runClaudeCommand(
@@ -1060,6 +1087,8 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       authMethod: capabilities.tokenSource,
       apiKeySource: capabilities.apiKeySource,
     });
+  const signInEndsAt =
+    signInEndFiber && !customApiEndpoint ? yield* Fiber.join(signInEndFiber) : undefined;
   const usageCheckedAt = capabilities.usageCheckedAt ?? checkedAt;
   const usageLimits = !capabilities.usage
     ? makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" })
@@ -1096,6 +1125,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         ...(capabilities.email ? { email: capabilities.email } : {}),
         ...(capabilities.workspaceId ? { workspaceId: capabilities.workspaceId } : {}),
         ...(authMetadata ? authMetadata : {}),
+        ...(signInEndsAt ? { signInEndsAt } : {}),
       },
       ...(versionUpgradeMessage ? { message: versionUpgradeMessage } : {}),
       usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,

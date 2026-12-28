@@ -276,7 +276,7 @@ export const makeWithRelease = Effect.fn("ProviderAuthService.makeWithRelease")(
             stopSessions(input.instanceId, auth.credentialBinding),
             input.methodId,
             input.returnUrl,
-            input.callbackMode,
+            input.callbackMode === "client" && input.catchesCallback ? "relay" : input.callbackMode,
           );
           // Starting again while a sign-in runs rejoins the same flow.
           if (lastAttempts.get(input.instanceId)?.flowId !== state.flowId)

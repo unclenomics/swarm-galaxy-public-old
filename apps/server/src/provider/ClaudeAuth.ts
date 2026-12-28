@@ -4,6 +4,7 @@ import type { ProviderAuthController } from "@t3tools/provider-core/server/auth"
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { loopbackSignIn } from "@t3tools/shared/providerSignInPages";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -17,6 +18,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+
+import { completeLoopbackSignIn } from "./loopbackCallback.ts";
 
 /**
  * Sign-in runs the unmodified `claude auth login` and only passes the one-time code from claude.ai
@@ -171,8 +174,9 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
     context: ProviderAuthFlow.ProviderAuthFlowContext,
   ) {
     // "server": the client's browser runs on this machine, so the CLI's localhost callback works.
-    // Anything else gets claude.ai's code page, and the client pastes the code back.
-    const sameMachine = context.callbackMode === "server";
+    // A client that catches the callback on its own computer ("relay") gets the same page. Anything
+    // else gets claude.ai's code page, and the client pastes the code back.
+    const reachesCallback = context.callbackMode === "server" || context.callbackMode === "relay";
     // A helper stands in for the browser and records the link the CLI wanted to open, so no
     // browser ever opens on this machine. Windows has no portable helper, so it always gets the
     // pasted-code flow; a CLI that ignores BROWSER=true there opens the browser as it did before.
@@ -281,7 +285,7 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
         Effect.fail(failure("start", "Claude Code stopped before it showed a sign-in link.")),
       ),
     );
-    const useOpenedUrl = sameMachine && capturing;
+    const useOpenedUrl = reachesCallback && capturing;
     // If Claude skips $BROWSER in server mode (e.g. headless/SSH), fall back to the printed link.
     const [url, fromOpenedBrowser] = yield* Effect.raceFirst(
       useOpenedUrl
@@ -311,6 +315,10 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
       stoppedEarly,
     );
     const acceptsCodeCallback = !fromOpenedBrowser || !claudeSignInUsesLoopbackCallback(url);
+    const relayed =
+      context.callbackMode === "relay" && !acceptsCodeCallback ? loopbackSignIn(url) : undefined;
+    if (context.callbackMode === "relay" && !acceptsCodeCallback && relayed === undefined)
+      return yield* failure("start", "Claude Code returned an invalid sign-in link.");
     let submitted = false;
     yield* context.setInteraction(
       {
@@ -318,9 +326,10 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
         id: context.flowId,
         url,
         requiresConsent: false,
-        // A localhost redirect completes automatically; claude.ai's code page shows a code to paste back.
-        acceptsCallback: acceptsCodeCallback,
-        callbackKind: "code",
+        // A localhost redirect completes automatically, or through the client that catches it;
+        // claude.ai's code page shows a code to paste back.
+        acceptsCallback: acceptsCodeCallback || relayed !== undefined,
+        callbackKind: relayed === undefined ? "code" : "url",
       },
       undefined,
       acceptsCodeCallback
@@ -343,7 +352,7 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
             yield* Queue.offer(stdin, `${code}\n`);
             yield* context.verifying;
           })
-        : undefined,
+        : relayed && completeLoopbackSignIn(options.instanceId, relayed),
     );
 
     const exitCode = yield* Fiber.join(exited);

@@ -1,3 +1,5 @@
+import * as NodeURL from "node:url";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -10,6 +12,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
+import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 import { makeCodexCliAuth } from "./CodexCliAuth.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -25,20 +28,19 @@ const isAlive = (pid: number) => {
 };
 
 const makeHarness = Effect.fn("CodexCliAuth.test.makeHarness")(function* (
-  scenario: "complete" | "hang" | "deviceCodeDisabled" | "rejectApiKey",
+  scenario: "complete" | "hang" | "deviceCodeDisabled" | "rejectApiKey" | "callback",
   options: { readonly missingBinary?: boolean } = {},
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-codex-login-" });
   const log = path.join(dir, "requests.jsonl");
-  const binaryPath = path.join(dir, "codex");
   const peer = path.join(import.meta.dirname, "testFixtures", "codexLoginMockPeer.mjs");
-  yield* fileSystem.writeFileString(
-    binaryPath,
-    `#!/bin/sh\nexec "${process.execPath}" "${peer}" "$@"\n`,
-  );
-  yield* fileSystem.chmod(binaryPath, 0o755);
+  const binaryPath = writeFakeCli({
+    directory: dir,
+    name: "codex",
+    source: `await import(${JSON.stringify(NodeURL.pathToFileURL(peer).href)});`,
+  });
   let changed = 0;
   const controller = yield* makeCodexCliAuth({
     instanceId,
@@ -139,6 +141,36 @@ it.live.each([
       assert.isFalse(isAlive(pid));
       assert.strictEqual(h.changed(), 0);
     }).pipe(Effect.scoped, provide),
+);
+
+it.live("hands Codex the answer another computer's browser got, once", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness("callback");
+    const started = yield* h.controller.start("owner", undefined, undefined, undefined, "relay");
+    const waiting = yield* h.phase("waiting");
+    assert.isTrue(
+      waiting.interaction?.type === "browser" && waiting.interaction.acceptsCallback === true,
+    );
+    const redirect = new URL(new URL(waiting.authorizationUrl!).searchParams.get("redirect_uri")!);
+    const answer = (state: string) => {
+      const url = new URL(redirect);
+      url.searchParams.set("code", "one-time-code");
+      url.searchParams.set("state", state);
+      return h.controller.complete("owner", {
+        flowId: started.flowId!,
+        callbackUrl: url.toString(),
+      });
+    };
+    const refused = yield* Effect.flip(answer("another-state"));
+    assert.strictEqual(refused.detail, "This redirect URL does not belong to the current sign-in.");
+    yield* answer("callback-state");
+    const done = yield* h.phase("succeeded");
+    assert.notInclude(JSON.stringify(done), "one-time-code");
+    const callbacks = (yield* h.requests).filter((request) => request.method === "callback");
+    assert.deepEqual(callbacks, [
+      { method: "callback", params: "?code=one-time-code&state=callback-state" },
+    ]);
+  }).pipe(Effect.scoped, provide),
 );
 
 it.live("explains how to enable device code sign-in when ChatGPT refuses it", () =>

@@ -107,6 +107,11 @@ export const ProviderAuthStartInput = Schema.Struct({
   methodId: Schema.optionalKey(SetupOperationId),
   returnUrl: Schema.optionalKey(Schema.String),
   callbackMode: Schema.optionalKey(Schema.Literals(["server", "client"])),
+  /**
+   * With `client`: this client can listen on its own computer's localhost and send back what the
+   * sign-in page answers there. An older server ignores it and asks for a code instead.
+   */
+  catchesCallback: Schema.optionalKey(Schema.Boolean),
 });
 export type ProviderAuthStartInput = typeof ProviderAuthStartInput.Type;
 

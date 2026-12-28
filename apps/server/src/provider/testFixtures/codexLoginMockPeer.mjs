@@ -1,7 +1,9 @@
 // Mock `codex app-server` for Codex CLI sign-in tests. It ignores its arguments, appends each
 // request to $T3_CODEX_LOGIN_LOG, writes its PID to $T3_CODEX_LOGIN_LOG.pid, and follows
-// $T3_CODEX_LOGIN_SCENARIO: "complete" (default), "hang", "deviceCodeDisabled", "rejectApiKey".
+// $T3_CODEX_LOGIN_SCENARIO: "complete" (default), "hang", "deviceCodeDisabled", "rejectApiKey",
+// "callback" (listens on localhost for the sign-in page's answer, and completes with it).
 import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
 import * as NodeReadline from "node:readline";
 
 const log = process.env.T3_CODEX_LOGIN_LOG;
@@ -45,6 +47,31 @@ NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
         },
       });
     case "account/login/start":
+      if (params.type === "chatgpt" && scenario === "callback") {
+        const server = NodeHttp.createServer((request, response) => {
+          const url = new URL(request.url, "http://127.0.0.1");
+          NodeFS.appendFileSync(
+            log,
+            `${JSON.stringify({ method: "callback", params: url.search })}\n`,
+          );
+          response.writeHead(302, { location: "/success" }).end();
+          complete("login-browser");
+        });
+        server.listen(0, "127.0.0.1", () => {
+          const redirect = encodeURIComponent(
+            `http://127.0.0.1:${server.address().port}/auth/callback`,
+          );
+          write({
+            id,
+            result: {
+              type: "chatgpt",
+              loginId: "login-browser",
+              authUrl: `https://auth.openai.com/oauth/authorize?response_type=code&redirect_uri=${redirect}&state=callback-state`,
+            },
+          });
+        });
+        return;
+      }
       if (params.type === "chatgpt") {
         write({
           id,

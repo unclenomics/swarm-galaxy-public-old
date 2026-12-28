@@ -171,6 +171,7 @@
     "./codexAuthCallback": "./src/codexAuthCallback.ts",
     "./codexAuthHandoff": "./src/codexAuthHandoff.ts",
     "./oauthCallback": "./src/oauthCallback.ts",
+    "./providerSignInPages": "./src/providerSignInPages.ts",
     "./codexArtifactTemplates": "./src/codexArtifactTemplates.ts",
     "./codexFileCitations": "./src/codexFileCitations.ts",
     "./codexMarkdownDirectives": "./src/codexMarkdownDirectives.ts",

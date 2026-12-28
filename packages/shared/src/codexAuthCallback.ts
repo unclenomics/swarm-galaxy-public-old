@@ -2,6 +2,8 @@
 import * as Schema from "effect/Schema";
 import * as NodeHttp from "node:http";
 import { codexAuthorizationRequest, codexCallbackUrl } from "@t3tools/shared/codexAuthHandoff";
+import { oauthCallbackUrl } from "@t3tools/shared/oauthCallback";
+import { loopbackSignIn } from "@t3tools/shared/providerSignInPages";
 
 export class CodexAuthCallbackError extends Schema.TaggedError<CodexAuthCallbackError>()(
   "CodexAuthCallbackError",
@@ -14,8 +16,19 @@ export class CodexAuthCallbackError extends Schema.TaggedError<CodexAuthCallback
 
 const listeners = new Map<string, AbortController>();
 
+/** What to listen for. T3 Code's own ChatGPT accounts have rules beyond those of a CLI's sign-in. */
+function callbackRequest(authorizationUrl: string) {
+  const signIn =
+    URL.parse(authorizationUrl)?.pathname === "/api/accounts/authorize"
+      ? undefined
+      : loopbackSignIn(authorizationUrl);
+  return signIn === undefined
+    ? { ...codexAuthorizationRequest(authorizationUrl), readCallback: codexCallbackUrl }
+    : { ...signIn, readCallback: oauthCallbackUrl };
+}
+
 export function cancelCodexAuthCallback(authorizationUrl: string) {
-  const { state } = codexAuthorizationRequest(authorizationUrl);
+  const { state } = callbackRequest(authorizationUrl);
   listeners.get(state)?.abort();
 }
 
@@ -26,7 +39,7 @@ export async function receiveCodexAuthCallback(
   destination?: (callbackUrl: string) => string,
   signal?: AbortSignal,
 ) {
-  const request = codexAuthorizationRequest(authorizationUrl);
+  const request = callbackRequest(authorizationUrl);
   if (listeners.has(request.state))
     throw new Error("This sign-in is already open on this computer.");
   const abort = new AbortController();
@@ -39,11 +52,13 @@ export async function receiveCodexAuthCallback(
   const server = NodeHttp.createServer((incoming, response) => {
     try {
       if (incoming.method !== "GET") throw new Error("method");
-      const url = codexCallbackUrl(
-        new URL(incoming.url ?? "/", request.redirectUri).toString(),
-        request.redirectUri,
-        request.state,
-      ).toString();
+      const url = request
+        .readCallback(
+          new URL(incoming.url ?? "/", request.redirectUri).toString(),
+          request.redirectUri,
+          request.state,
+        )
+        .toString();
       const returnUrl = destination?.(url);
       response.setHeader("cache-control", "no-store");
       response.setHeader("referrer-policy", "no-referrer");
@@ -79,7 +94,7 @@ export async function receiveCodexAuthCallback(
       server.once("error", () =>
         reject(
           new Error(
-            "The ChatGPT callback port is in use on this computer. Close the other sign-in and try again, or paste the redirect URL in T3 Code.",
+            "The sign-in's callback port is in use on this computer. Close the other sign-in and try again, or paste the redirect URL in T3 Code.",
           ),
         ),
       );

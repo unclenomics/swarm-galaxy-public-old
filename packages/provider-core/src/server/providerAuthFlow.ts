@@ -27,7 +27,7 @@ export interface ProviderAuthFlowContext {
   readonly flowId: string;
   readonly expiresAt: number;
   readonly returnUrl?: string;
-  readonly callbackMode?: "server" | "client";
+  readonly callbackMode?: ProviderAuth.ProviderAuthCallbackMode;
   readonly setInteraction: (
     interaction: ProviderAuthInteraction,
     respond?: (response: ProviderAuthResponse) => Effect.Effect<void, ProviderSetupError>,

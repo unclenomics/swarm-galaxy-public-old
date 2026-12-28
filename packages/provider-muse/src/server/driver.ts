@@ -2,6 +2,7 @@ import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { MuseSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Ref from "effect/Ref";
@@ -21,11 +22,13 @@ import {
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
+import { makeMuseAuth } from "./auth.ts";
 import { makeMuseEnvironment, MuseProviderCapabilities } from "./capabilities.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { checkMuseProviderStatus, makePendingMuseProvider } from "./status.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import type { ProviderUsageLimitsReport } from "@t3tools/provider-core/server/snapshot";
 import { makeUsageLimits } from "@t3tools/provider-core/server/usageLimits";
@@ -61,7 +64,8 @@ export type MuseDriverEnv =
   | HttpClient.HttpClient
   | ProviderLatestVersions.ProviderLatestVersions
   | Path.Path
-  | ProviderEventLoggers.ProviderEventLoggers;
+  | ProviderEventLoggers.ProviderEventLoggers
+  | SecureRandom.SecureRandom;
 
 export const MuseDriver: ProviderDriver<
   MuseSettings,
@@ -105,12 +109,18 @@ export const MuseDriver: ProviderDriver<
       driverKind: DRIVER_KIND,
       instanceId,
     });
-    const stampIdentity = withInstanceIdentity({
+    // Muse puts the instance's own key before a sign-in, so there is none to change then.
+    const usesOwnKey = Boolean(processEnvironment.META_API_KEY?.trim());
+    const withIdentity = withInstanceIdentity({
       instanceId,
       driverKind: DRIVER_KIND,
       displayName,
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
+    });
+    const stampIdentity = (draft: ServerProviderDraft): ServerProvider => ({
+      ...withIdentity(draft),
+      setup: { canAuthenticate: !usesOwnKey, canInstall: false },
     });
     // Only a running CLI reports usage; status probes cannot fetch it.
     const latestUsage = yield* Ref.make<ProviderUsageLimitsReport | undefined>(undefined);
@@ -208,6 +218,14 @@ export const MuseDriver: ProviderDriver<
           }),
       ),
     );
+    const auth = usesOwnKey
+      ? undefined
+      : yield* makeMuseAuth({
+          instanceId,
+          binaryPath: effectiveConfig.binaryPath,
+          environment: processEnvironment,
+          onChanged: snapshot.refresh.pipe(Effect.asVoid),
+        });
     const modelCatalog = snapshot.getSnapshot.pipe(Effect.map((current) => current.models));
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
@@ -256,6 +274,7 @@ export const MuseDriver: ProviderDriver<
       snapshot: { ...snapshot, resolveMaintenance, refreshUsage: () => Effect.void },
       orchestrationAdapter,
       textGeneration,
+      ...(auth ? { auth } : {}),
     } satisfies ProviderInstance;
   }),
 };
