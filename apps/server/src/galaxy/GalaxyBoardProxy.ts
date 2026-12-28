@@ -85,7 +85,7 @@ const unreachableBoardHtml = (boardOrigin: string): string => {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Galaxy board unreachable</title>
+<title>Swarm Galaxy board unreachable</title>
 <style>
   :root { color-scheme: dark light; font-family: system-ui, -apple-system, sans-serif; }
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0f1115; color: #e5e7eb; }
@@ -99,7 +99,7 @@ const unreachableBoardHtml = (boardOrigin: string): string => {
 </head>
 <body>
 <div class="card">
-  <h1>Could not reach the Galaxy board</h1>
+  <h1>Could not reach the Swarm Galaxy board</h1>
   <p>The board server at <code>${safeOrigin}</code> is not responding. Start the board or configure <code>SWARM_GALAXY_BOARD_URL</code>, then retry.</p>
   <button type="button" onclick="window.location.reload()">Retry</button>
 </div>
@@ -152,7 +152,7 @@ const handleBoardRequest = Effect.fn("GalaxyBoardProxy.handle")(function* (
     return HttpServerResponse.text("Bad Request", { status: 400 });
   }
   if (board === undefined) {
-    return HttpServerResponse.text("The Galaxy board is turned off on this server.", {
+    return HttpServerResponse.text("The Swarm Galaxy board is turned off on this server.", {
       status: 404,
     });
   }
@@ -183,7 +183,7 @@ const handleBoardRequest = Effect.fn("GalaxyBoardProxy.handle")(function* (
     claims.value.exp > (yield* Clock.currentTimeMillis) &&
     (yield* Effect.isSuccess(sessions.verifyActive(claims.value.sid)));
   if (!active) {
-    return HttpServerResponse.text("This board link has expired. Reload the Galaxy view.", {
+    return HttpServerResponse.text("This board link has expired. Reopen GRAVITY ENGINE.", {
       status: 403,
       headers: PRIVATE_HEADERS,
     });
@@ -230,7 +230,7 @@ const handleBoardRequest = Effect.fn("GalaxyBoardProxy.handle")(function* (
         contentType: "text/html; charset=utf-8",
       });
     }
-    return HttpServerResponse.text("The Galaxy board is not running or is unreachable.", {
+    return HttpServerResponse.text("The Swarm Galaxy board is not running or is unreachable.", {
       status: 502,
       headers: PRIVATE_HEADERS,
     });

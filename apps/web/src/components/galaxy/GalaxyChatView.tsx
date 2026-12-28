@@ -1,3 +1,12 @@
+import {
+  getProviderAttachmentLimitError,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+} from "@t3tools/contracts/chatAttachment";
+import { useAssetUrls } from "~/assets/assetUrls";
+import { isImageAttachment } from "../../types";
+import { prepareImageForAttachment, readFileAsDataUrl } from "../../lib/imageCompression";
+
 import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -29,26 +38,40 @@ import { useGT } from "gt-react";
 import {
   AlertCircleIcon,
   BotIcon,
+  ImagePlusIcon,
   Loader2Icon,
   SendHorizontalIcon,
   SquareIcon,
   TerminalIcon,
   Volume2Icon,
-  ZapIcon,
 } from "lucide-react";
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { observeResize } from "../../lib/observeResize";
-import { cn, newMessageId, newThreadId } from "../../lib/utils";
+import { newMessageId, newThreadId, randomUUID } from "../../lib/utils";
 import { useAssistantMessageText, useThreadVisibleTurnItems } from "../../state/entities";
 import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import { startComposerTurn, threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
+import { needsRecovery } from "./galaxyRequestPolicy";
+import {
+  FullChatLink,
+  GalaxyRequests,
+  GalaxyRequestNotice,
+  RequestHistory,
+  useGalaxyRequests,
+} from "./GalaxyRequests";
 import { GalaxyVoiceInput } from "./GalaxyVoiceInput";
-import { buildGalaxyThemeStyle, useGalaxyTheme } from "./galaxyTheme";
+import { GalaxyChatOptions } from "./GalaxyChatOptions";
+import {
+  type GalaxyDraftImage,
+  rememberGalaxyCaret,
+  restoreGalaxyCaret,
+  updateGalaxyChatDraft,
+  useGalaxyChatDraft,
+} from "./galaxyChatDrafts";
 
 const ACTIVE_TURN_STATUSES = new Set(["preparing", "queued", "starting", "running"]);
 const EMPTY_PROVIDERS_ATOM = Atom.make<ReadonlyArray<ServerProvider>>(Object.freeze([])).pipe(
@@ -68,6 +91,7 @@ export interface AvailableModelEntry {
   readonly providerLabel: string;
   readonly slug: string;
   readonly name: string;
+  readonly fullName?: string;
   readonly capabilities: ModelCapabilities | null;
 }
 
@@ -136,6 +160,7 @@ export function buildAvailableModelEntries(
         providerLabel,
         slug: model.slug,
         name: model.shortName?.trim() || model.name,
+        fullName: model.name,
         capabilities: model.capabilities,
       });
     }
@@ -267,26 +292,12 @@ export function extractLatestAssistantText(
   return null;
 }
 
-const GE_SELECT_TRIGGER_STYLE = {
-  backgroundColor: "var(--bg-well, var(--background))",
-  borderColor: "var(--line-default, var(--border))",
-  borderRadius: "2px",
-  color: "var(--ink-primary, var(--foreground))",
-  fontFamily: "var(--ge-font-mono, var(--font-mono, monospace))",
-  fontSize: "11px",
-} as const;
-
 const GE_LED_GOOD_STYLE = {
   boxShadow: "0 0 6px var(--good-65)",
 } as const;
 
 const GE_BEVEL_STYLE = {
   boxShadow: "inset 0 1px 0 color-mix(in srgb, var(--ink-primary) 7%, transparent)",
-} as const;
-
-const GE_FAST_ACTIVE_STYLE = {
-  boxShadow:
-    "inset 0 1px 0 color-mix(in srgb, var(--accent-65) 28%, transparent), 0 0 8px color-mix(in srgb, var(--accent-65) 25%, transparent)",
 } as const;
 
 function AssistantMessageRow({
@@ -344,13 +355,45 @@ function AssistantMessageRow({
   );
 }
 
+function SentScreenshots({
+  environmentId,
+  item,
+}: {
+  environmentId: EnvironmentId;
+  item: Extract<OrchestrationV2ProjectedTurnItem["item"], { type: "user_message" }>;
+}) {
+  const images = item.attachments.filter(isImageAttachment);
+  const urls = useAssetUrls(
+    environmentId,
+    images.map((image) => ({ _tag: "attachment" as const, attachmentId: image.id })),
+  );
+  return (
+    <>
+      {images.map((image, index) =>
+        urls[index] ? (
+          <img
+            key={image.id}
+            src={urls[index]}
+            alt={image.name}
+            className="max-h-48 max-w-full object-contain"
+          />
+        ) : (
+          <span key={image.id}>{image.name}</span>
+        ),
+      )}
+    </>
+  );
+}
+
 function TurnItemRow({
   threadRef,
   projected,
+  requests,
   onSpeakMessage,
 }: {
   readonly threadRef: ReturnType<typeof scopeThreadRef>;
   readonly projected: OrchestrationV2ProjectedTurnItem;
+  readonly requests: ReturnType<typeof useGalaxyRequests>;
   readonly onSpeakMessage?: ((text: string) => void) | undefined;
 }) {
   const gt = useGT();
@@ -364,6 +407,9 @@ function TurnItemRow({
             data-ge-msg="user"
             className="max-w-[88%] rounded-xs border border-(--accent-55) border-r-2 border-r-(--accent-65) bg-(--accent-20) px-3 py-2 font-(family-name:--ge-font-ui) text-xs leading-relaxed text-(--ink-primary)"
           >
+            {item.attachments.length > 0 && (
+              <SentScreenshots environmentId={threadRef.environmentId} item={item} />
+            )}
             <div className="whitespace-pre-wrap break-words">{item.text}</div>
           </div>
         </div>
@@ -420,16 +466,57 @@ function TurnItemRow({
           <AlertCircleIcon className="mt-0.5 size-3.5 shrink-0 text-(--alarm-55)" />
           <span className="break-words font-(family-name:--ge-font-ui)">
             {item.failure.message}
+            {item.failure.verificationUrl ? (
+              <>
+                {" "}
+                <FullChatLink thread={threadRef} />
+              </>
+            ) : null}
           </span>
         </div>
+      );
+
+    case "notification":
+    case "proposed_plan":
+      return (
+        <details className="min-w-0 rounded-xs border border-(--line-default) bg-(--bg-deck) p-2 text-xs wrap-anywhere">
+          <summary className="cursor-pointer text-(--accent-75)">
+            {item.type === "notification" ? item.summary : gt`Proposed plan`}
+          </summary>
+          <p className="mt-1 whitespace-pre-wrap">
+            {item.type === "notification" ? item.detail : item.markdown}
+          </p>
+          {item.type === "proposed_plan" ? <FullChatLink thread={threadRef} /> : null}
+        </details>
       );
 
     case "system_notice":
     case "run_interrupt_request":
     case "run_interrupt_result":
+      if (item.type === "system_notice" && (item.mcpSignIn || item.unsupportedRequest)) {
+        return (
+          <GalaxyRequestNotice
+            key={JSON.stringify([
+              threadRef.environmentId,
+              threadRef.threadId,
+              item.id,
+              item.providerThreadId,
+              item.mcpSignIn?.server,
+            ])}
+            thread={threadRef}
+            row={projected}
+          />
+        );
+      }
       return (
         <div className="py-0.5 text-center font-(family-name:--ge-font-mono) text-3xs tracking-wider uppercase text-(--ink-muted)">
           {item.message}
+          {item.type === "run_interrupt_request" && item.unresponsiveAt ? (
+            <p>
+              {gt`Still running. Review stop options in the original chat.`}{" "}
+              <FullChatLink thread={{ ...threadRef, threadId: projected.sourceThreadId }} />
+            </p>
+          ) : null}
         </div>
       );
 
@@ -444,7 +531,9 @@ function TurnItemRow({
       );
 
     default:
-      return null;
+      return item.type.endsWith("_request") || needsRecovery(item) ? (
+        <RequestHistory thread={threadRef} row={projected} receipts={requests?.receipts} />
+      ) : null;
   }
 }
 
@@ -455,6 +544,8 @@ export interface GalaxyChatViewProps {
   readonly preferredModelSelection: ModelSelection | null;
   readonly lastModelSelection: ModelSelection | null;
   readonly focusComposer: boolean;
+  /** Where this chat's unsent message is kept. */
+  readonly draftKey: string;
   readonly onThreadCreated?: ((threadKey: string) => void) | undefined;
   readonly onLatestAssistantText?: ((text: string | null) => void) | undefined;
   readonly onSpeakMessage?: ((text: string) => void) | undefined;
@@ -467,23 +558,16 @@ export function GalaxyChatView({
   preferredModelSelection,
   lastModelSelection,
   focusComposer,
+  draftKey,
   onThreadCreated,
   onLatestAssistantText,
   onSpeakMessage,
 }: GalaxyChatViewProps) {
   const gt = useGT();
-  const theme = useGalaxyTheme();
-  const selectPopupStyle = {
-    ...buildGalaxyThemeStyle(theme),
-    backgroundColor: theme.colors.hull,
-    border: `1px solid ${theme.colors.steel}`,
-    borderRadius: "2px",
-    color: theme.colors.bone,
-    fontFamily: "var(--ge-font-ui, inherit)",
-  };
   const activeEnvironmentId = thread?.environmentId ?? environmentId;
   const threadRef = thread ? scopeThreadRef(thread.environmentId, thread.id) : null;
   const turnItems = useThreadVisibleTurnItems(threadRef);
+  const requests = useGalaxyRequests(threadRef);
 
   const providers = useAtomValue(
     activeEnvironmentId !== null
@@ -492,12 +576,54 @@ export function GalaxyChatView({
   );
   const availableModels = activeEnvironmentId !== null ? buildAvailableModelEntries(providers) : [];
 
-  const [draftModelSelectionState, setDraftModelSelectionState] = useState<{
-    readonly threadKey: string | null;
-    readonly selection: ModelSelection;
-  } | null>(null);
-  const [prompt, setPrompt] = useState("");
-  const [sending, setSending] = useState(false);
+  const { text: prompt, images: attachments, selection, sending } = useGalaxyChatDraft(draftKey);
+  const setPrompt = (value: string | ((previous: string) => string)) =>
+    updateGalaxyChatDraft(draftKey, ({ text }) => ({
+      text: typeof value === "function" ? value(text) : value,
+    }));
+  const setAttachments = (
+    change: (images: ReadonlyArray<GalaxyDraftImage>) => ReadonlyArray<GalaxyDraftImage>,
+  ) => updateGalaxyChatDraft(draftKey, ({ images }) => ({ images: change(images) }));
+  const setSending = (next: boolean) => updateGalaxyChatDraft(draftKey, () => ({ sending: next }));
+  const [threadModelSelection, setThreadModelSelection] = useState<ModelSelection | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const [preparing, setPreparing] = useState(false);
+  const addImages = async (files: File[]) => {
+    if (sending || preparing || !files.length) return;
+    setPreparing(true);
+    try {
+      if (files.length + attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS)
+        throw new Error(gt`Too many images. Send fewer at a time.`);
+      const batch: GalaxyDraftImage[] = [];
+      for (const file of files) {
+        if (!/^image\/(png|jpeg|webp|gif)$/i.test(file.type) || !file.size)
+          throw new Error(gt`Choose a PNG, JPEG, WebP or GIF image.`);
+        const prepared = await prepareImageForAttachment(file, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES);
+        if (!prepared.ok)
+          throw new Error(gt`Could not prepare this image. Try a smaller screenshot.`);
+        const image = prepared.file;
+        batch.push({
+          type: "image" as const,
+          id: randomUUID(),
+          name: image.name.trim().slice(0, 255) || "screenshot.png",
+          mimeType: image.type,
+          sizeBytes: image.size,
+          dataUrl: await readFileAsDataUrl(image),
+        });
+        const limit = getProviderAttachmentLimitError([...attachments, ...batch]);
+        if (limit) throw new Error(limit);
+      }
+      setAttachments((current) => [...current, ...batch]);
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not attach image`,
+        description: String(error),
+      });
+    } finally {
+      setPreparing(false);
+    }
+  };
   const [interrupting, setInterrupting] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const messageListRef = useRef<HTMLDivElement | null>(null);
@@ -505,15 +631,11 @@ export function GalaxyChatView({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const activeThreadKey = threadRef ? scopedThreadKey(threadRef) : null;
-  const draftModelSelection =
-    draftModelSelectionState?.threadKey === activeThreadKey
-      ? draftModelSelectionState.selection
-      : null;
 
   const effectiveSelection = thread
-    ? (draftModelSelection ?? thread.modelSelection)
+    ? (threadModelSelection ?? thread.modelSelection)
     : resolveGalaxyDraftModelSelection(availableModels, [
-        draftModelSelection,
+        selection,
         preferredModelSelection,
         lastModelSelection,
       ]);
@@ -522,6 +644,14 @@ export function GalaxyChatView({
   useEffect(() => {
     if (focusComposer) textareaRef.current?.focus();
   }, [focusComposer]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep typing in place when a monitor change moves Chat to another window
+  useLayoutEffect(() => {
+    const box = textareaRef.current;
+    if (!box) return;
+    restoreGalaxyCaret(draftKey, box);
+    return () => rememberGalaxyCaret(draftKey, box);
+  }, [draftKey]);
 
   const selectedModelEntry = !effectiveSelection
     ? (availableModels[0] ?? null)
@@ -573,8 +703,11 @@ export function GalaxyChatView({
   const persistModelSelection = useOrchestrationCommand(threadEnvironment.setModelSelection);
 
   const commitModelSelection = async (nextSelection: ModelSelection) => {
-    setDraftModelSelectionState({ threadKey: activeThreadKey, selection: nextSelection });
-    if (!thread) return;
+    if (!thread) {
+      updateGalaxyChatDraft(draftKey, () => ({ selection: nextSelection }));
+      return;
+    }
+    setThreadModelSelection(nextSelection);
     const result = await persistModelSelection({
       environmentId: thread.environmentId,
       input: {
@@ -613,7 +746,7 @@ export function GalaxyChatView({
 
   const handleSend = async () => {
     const trimmed = prompt.trim();
-    if (!trimmed || sending) return;
+    if ((!trimmed && !attachments.length) || sending || preparing) return;
     if (activeEnvironmentId === null) {
       toastManager.add({ type: "error", title: gt`No environment connected` });
       return;
@@ -625,6 +758,12 @@ export function GalaxyChatView({
       scroller.scrollTop = scroller.scrollHeight;
     }
     setSending(true);
+    const clearSent = () =>
+      updateGalaxyChatDraft(draftKey, ({ text }) => ({
+        text: text === prompt ? "" : text,
+        images: [],
+        selection: null,
+      }));
     try {
       if (thread) {
         const result = await startTurn({
@@ -635,7 +774,7 @@ export function GalaxyChatView({
               messageId: newMessageId(),
               role: "user",
               text: trimmed,
-              attachments: [],
+              attachments,
             },
             ...(effectiveSelection ? { modelSelection: effectiveSelection } : {}),
             runtimeMode: thread.runtimeMode,
@@ -652,7 +791,7 @@ export function GalaxyChatView({
           });
           return;
         }
-        setPrompt("");
+        clearSent();
         return;
       }
 
@@ -684,7 +823,7 @@ export function GalaxyChatView({
             messageId: newMessageId(),
             role: "user",
             text: trimmed,
-            attachments: [],
+            attachments,
           },
           modelSelection: effectiveSelection,
           titleSeed,
@@ -714,7 +853,7 @@ export function GalaxyChatView({
         });
         return;
       }
-      setPrompt("");
+      clearSent();
       onThreadCreated?.(scopedThreadKey(scopeThreadRef(activeEnvironmentId, nextThreadId)));
     } finally {
       setSending(false);
@@ -749,16 +888,9 @@ export function GalaxyChatView({
     }
   };
 
-  const selectedModelKey = effectiveSelection
-    ? modelEntryKey(effectiveSelection.instanceId, effectiveSelection.model)
-    : "";
-  const selectedModelDisplay = selectedModelEntry
-    ? `${selectedModelEntry.providerLabel} · ${selectedModelEntry.name}`
-    : (effectiveSelection?.model ?? gt`Select model`);
-
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col bg-(--bg-well) font-(family-name:--ge-font-ui) text-(--ink-primary)"
+      className="flex min-h-0 min-w-0 flex-1 flex-col bg-(--bg-well) font-(family-name:--ge-font-ui) text-(--ink-primary)"
       data-galaxy-chat-view=""
       data-galaxy-latest-assistant-text={latestAssistantText ?? undefined}
     >
@@ -784,7 +916,7 @@ export function GalaxyChatView({
           className="flex min-h-full min-w-0 flex-col gap-2 px-2.5 py-2.5"
         >
           {!thread ? (
-            <div className="my-auto mx-2 rounded-xs border border-(--line-default) border-l-2 border-l-(--accent-65) bg-(--bg-surface) px-4 py-4 text-left">
+            <div className="mx-2 rounded-xs border border-(--line-default) border-l-2 border-l-(--accent-65) bg-(--bg-surface) px-4 py-4 text-left">
               <p className="font-(family-name:--ge-font-display) text-xs font-bold tracking-widest uppercase text-(--accent-65)">
                 {gt`New chat`}
               </p>
@@ -802,12 +934,22 @@ export function GalaxyChatView({
                 key={`${projected.sourceItemId}:${projected.position}`}
                 threadRef={threadRef!}
                 projected={projected}
+                requests={requests}
                 onSpeakMessage={onSpeakMessage}
               />
             ))
           )}
         </div>
       </div>
+
+      {thread && threadRef ? (
+        <GalaxyRequests
+          key={activeThreadKey}
+          thread={threadRef}
+          shell={thread}
+          requests={requests}
+        />
+      ) : null}
 
       {/* Working status strip */}
       {isWorking ? (
@@ -845,127 +987,86 @@ export function GalaxyChatView({
         data-galaxy-chat-composer=""
         className="flex shrink-0 flex-col gap-1.5 border-t border-(--line-strong) bg-(--bg-deck) p-2"
       >
-        {/* Model & Speed controls */}
-        <div data-galaxy-chat-options="" className="flex flex-wrap items-center gap-1.5">
-          {availableModels.length > 0 ? (
-            <Select value={selectedModelKey} onValueChange={handleModelChange}>
-              <SelectTrigger
-                size="sm"
-                className="h-7 min-w-0 flex-1"
-                style={GE_SELECT_TRIGGER_STYLE}
-                aria-label={gt`Model`}
-                data-galaxy-model-select=""
-              >
-                <SelectValue>{selectedModelDisplay}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup style={selectPopupStyle}>
-                {availableModels.map((entry) => (
-                  <SelectItem key={entry.key} value={entry.key}>
-                    {entry.providerLabel} · {entry.name}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          ) : (
-            <span className="flex-1 truncate font-(family-name:--ge-font-mono) text-2xs text-(--ink-muted)">
-              {selectedModelDisplay}
-            </span>
-          )}
+        <GalaxyChatOptions
+          models={availableModels}
+          model={selectedModelEntry}
+          missingModel={effectiveSelection?.model}
+          controls={speedControls}
+          onModelChange={handleModelChange}
+          onOptionChange={handleOptionChange}
+        />
 
-          {speedControls.reasoning ? (
-            <Select
-              value={speedControls.reasoning.currentValue ?? ""}
-              onValueChange={(value) => {
-                if (value !== null && speedControls.reasoning) {
-                  handleOptionChange(speedControls.reasoning.descriptorId, value);
+        {attachments.length > 0 && (
+          <div className="flex gap-2 overflow-x-auto">
+            {attachments.map((image) => (
+              <button
+                type="button"
+                key={image.id}
+                disabled={sending}
+                className="relative shrink-0"
+                aria-label={gt`Remove ${{ name: image.name }}`}
+                onClick={() =>
+                  setAttachments((current) => current.filter((other) => other.id !== image.id))
                 }
-              }}
-            >
-              <SelectTrigger
-                size="sm"
-                className="h-7 w-auto max-w-28 shrink-0"
-                style={GE_SELECT_TRIGGER_STYLE}
-                aria-label={speedControls.reasoning.label}
-                data-galaxy-speed-reasoning=""
               >
-                <SelectValue>
-                  {speedControls.reasoning.choices.find(
-                    (choice) => choice.id === speedControls.reasoning?.currentValue,
-                  )?.label ?? speedControls.reasoning.label}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup style={selectPopupStyle}>
-                {speedControls.reasoning.choices.map((choice) => (
-                  <SelectItem key={choice.id} value={choice.id}>
-                    {choice.label}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          ) : null}
-
-          {speedControls.serviceTier ? (
-            <Select
-              value={speedControls.serviceTier.currentValue ?? ""}
-              onValueChange={(value) => {
-                if (value !== null && speedControls.serviceTier) {
-                  handleOptionChange(speedControls.serviceTier.descriptorId, value);
-                }
-              }}
-            >
-              <SelectTrigger
-                size="sm"
-                className="h-7 w-auto max-w-24 shrink-0"
-                style={GE_SELECT_TRIGGER_STYLE}
-                aria-label={speedControls.serviceTier.label}
-                data-galaxy-speed-tier=""
-              >
-                <SelectValue>
-                  {speedControls.serviceTier.choices.find(
-                    (choice) => choice.id === speedControls.serviceTier?.currentValue,
-                  )?.label ?? speedControls.serviceTier.label}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup style={selectPopupStyle}>
-                {speedControls.serviceTier.choices.map((choice) => (
-                  <SelectItem key={choice.id} value={choice.id}>
-                    {choice.label}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          ) : null}
-
-          {speedControls.fastMode ? (
-            <button
-              type="button"
-              aria-pressed={speedControls.fastMode.checked}
-              aria-label={speedControls.fastMode.label}
-              onClick={() =>
-                handleOptionChange(
-                  speedControls.fastMode!.descriptorId,
-                  !speedControls.fastMode!.checked,
-                )
-              }
-              data-galaxy-speed-fast=""
-              style={speedControls.fastMode.checked ? GE_FAST_ACTIVE_STYLE : GE_BEVEL_STYLE}
-              className={cn(
-                "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-xs border px-2 font-(family-name:--ge-font-mono) text-3xs font-bold tracking-wider uppercase transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-(--accent-65)",
-                speedControls.fastMode.checked
-                  ? "border-(--accent-65) bg-(--accent-20) text-(--accent-65)"
-                  : "border-(--line-default) bg-(--bg-surface) text-(--ink-muted) hover:border-(--line-strong) hover:bg-(--bg-surface-2) hover:text-(--ink-primary)",
-              )}
-            >
-              <ZapIcon className="size-3" />
-              <span>{gt`Fast`}</span>
-            </button>
-          ) : null}
-        </div>
-
+                <img
+                  src={image.dataUrl}
+                  alt={image.name}
+                  className="h-14 w-20 rounded object-contain"
+                />
+                <span
+                  aria-hidden
+                  className="absolute top-0 right-0 rounded bg-black px-1 text-white"
+                >
+                  ×
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
         {/* Message input + Voice + Send / Stop */}
         <div data-galaxy-chat-input="" className="flex items-end gap-1.5">
+          <input
+            hidden
+            multiple
+            type="file"
+            ref={picker}
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            onChange={(event) => {
+              void addImages(Array.from(event.currentTarget.files ?? []));
+              event.currentTarget.value = "";
+            }}
+          />
+          <SharedTooltipTrigger
+            label={gt`Attach image`}
+            render={
+              <button
+                type="button"
+                disabled={sending || preparing}
+                aria-label={gt`Attach image`}
+                className="p-2 hover:text-(--accent-65)"
+                onClick={() => picker.current?.click()}
+              >
+                {preparing ? (
+                  <Loader2Icon className="size-4 animate-spin" />
+                ) : (
+                  <ImagePlusIcon className="size-4" />
+                )}
+              </button>
+            }
+          />
           <textarea
+            readOnly={sending}
+            onPaste={(event) => {
+              const images = Array.from(event.clipboardData.files).filter((file) =>
+                file.type.startsWith("image/"),
+              );
+              if (!images.length) return;
+              event.preventDefault();
+              void addImages(images);
+            }}
             ref={textareaRef}
+            data-ge-own-dictation=""
             value={prompt}
             onChange={(event) => setPrompt(event.target.value)}
             onKeyDown={handleKeyDown}
@@ -998,7 +1099,12 @@ export function GalaxyChatView({
             <button
               type="button"
               aria-label={gt`Send message`}
-              disabled={sending || prompt.trim().length === 0 || activeEnvironmentId === null}
+              disabled={
+                sending ||
+                preparing ||
+                (!attachments.length && prompt.trim().length === 0) ||
+                activeEnvironmentId === null
+              }
               onClick={() => void handleSend()}
               data-galaxy-send=""
               style={GE_BEVEL_STYLE}

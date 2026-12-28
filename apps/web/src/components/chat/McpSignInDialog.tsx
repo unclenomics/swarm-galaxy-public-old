@@ -51,6 +51,7 @@ export function useMcpSignInDialog(
 
   const close = () => {
     attempt.current += 1;
+    setCallbackUrl("");
     setSignIn(null);
     setActive(null);
   };
@@ -75,11 +76,19 @@ export function useMcpSignInDialog(
       setSignIn({ phase: "ready", url: result.value });
     }
   };
+  const finishing = useRef(false);
   const finish = async (url: string) => {
-    if (!active || callbackUrl.trim().length === 0) return;
+    if (!active || finishing.current || callbackUrl.trim().length === 0) return;
+    finishing.current = true;
+    setCallbackUrl("");
     const current = attempt.current;
     setSignIn({ phase: "finishing", url });
-    const result = await active.complete(callbackUrl.trim());
+    const result = await active
+      .complete(callbackUrl.trim())
+      .catch(() => ({ ok: false as const, message: gt`Could not finish sign-in. Try again.` }))
+      .finally(() => {
+        finishing.current = false;
+      });
     if (current !== attempt.current) return;
     if (!result.ok) {
       setSignIn({ phase: "failed", url, message: result.message });
@@ -139,6 +148,11 @@ export function useMcpSignInDialog(
                 <T>Address of the page your browser opened</T>
                 <Input
                   // Browsers can hide `http://`, which the environment adds back.
+                  type="password"
+                  data-1p-ignore
+                  data-lpignore="true"
+                  data-bwignore
+                  onPaste={(event) => event.stopPropagation()}
                   inputMode="url"
                   autoComplete="off"
                   spellCheck={false}

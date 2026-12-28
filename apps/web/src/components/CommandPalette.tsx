@@ -2132,8 +2132,8 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push({
     kind: "action",
     value: "action:galaxy",
-    searchTerms: ["galaxy", "swarm", "board", "tickets", "slots"],
-    title: gt`Open Galaxy`,
+    searchTerms: ["galaxy", "swarm", "gravity", "engine", "map", "board", "tickets", "slots"],
+    title: gt`Open GRAVITY ENGINE`,
     icon: <OrbitIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({ to: "/galaxy" });

@@ -491,9 +491,19 @@ export class ServerAuthConnectApprovalPendingError extends Schema.TaggedError<Se
 
 export class ServerAuthMcpApprovalCodeError extends Schema.TaggedError<ServerAuthMcpApprovalCodeError>()(
   "ServerAuthMcpApprovalCodeError",
-  { reason: Schema.Literals(["unknown_or_used", "not_a_pairing_code", "insufficient_scope"]) },
+  {
+    reason: Schema.Literals([
+      "unknown_or_used",
+      "not_a_pairing_code",
+      "insufficient_scope",
+      "declined",
+      "expired",
+    ]),
+  },
 ) {
   override get message(): string {
+    if (this.reason === "declined") return "The receiving computer declined pairing.";
+    if (this.reason === "expired") return "Pairing expired. Ask for a new code and try again.";
     return this.reason === "insufficient_scope"
       ? "That pairing code cannot grant this access. It has not been used, so choose an access level it grants, or create a code with the standard scopes."
       : this.reason === "not_a_pairing_code"
@@ -586,6 +596,7 @@ export class EnvironmentAuth extends Context.Service<
     >;
     readonly approveConnectDevice: (
       pairingLinkId: string,
+      scopes?: ReadonlyArray<AuthEnvironmentScope>,
     ) => Effect.Effect<boolean, ServerAuthInternalError>;
     /** Pairing link ids of waiting devices that show this code; more than one is ambiguous. */
     readonly connectRequestsShowingCode: (
@@ -708,6 +719,7 @@ export class EnvironmentAuth extends Context.Service<
       code: string,
       access: AuthMcpClientAccess,
       peerLink?: boolean,
+      peerName?: string,
     ) => Effect.Effect<
       AuthMcpClientAccess,
       ServerAuthMcpApprovalCodeError | ServerAuthInternalError
@@ -1101,6 +1113,7 @@ export const make = Effect.gen(function* () {
     "scopes" | "subject" | "label"
   > & {
     readonly method: PairingGrantStore.BootstrapGrant["method"] | "reusable-dev-token";
+    readonly expiresAt?: DateTime.DateTime;
   };
   const resolveBootstrapGrant = (
     credential: string,
@@ -1396,8 +1409,9 @@ export const make = Effect.gen(function* () {
 
   const approveConnectDevice: EnvironmentAuth["Service"]["approveConnectDevice"] = (
     pairingLinkId,
+    scopes,
   ) =>
-    bootstrapCredentials.approveConnectRequest(pairingLinkId).pipe(
+    bootstrapCredentials.approveConnectRequest(pairingLinkId, scopes).pipe(
       connectTrustLock.withPermits(1),
       Effect.mapError((cause) => new ServerAuthConnectDevicesError({ cause })),
       Effect.withSpan("EnvironmentAuth.approveConnectDevice"),
@@ -1811,6 +1825,7 @@ export const make = Effect.gen(function* () {
     code,
     access,
     peerLink = false,
+    peerName,
   ) =>
     resolveBootstrapGrant(code.trim(), {
       requiredScopes: mcpClientScopes(access),
@@ -1824,10 +1839,24 @@ export const make = Effect.gen(function* () {
         ServerAuthScopeNotGrantedError: () =>
           Effect.fail(new ServerAuthMcpApprovalCodeError({ reason: "insufficient_scope" })),
       }),
-      Effect.flatMap((grant) =>
-        grant.method !== "one-time-token" && grant.method !== "reusable-dev-token"
-          ? Effect.fail(new ServerAuthMcpApprovalCodeError({ reason: "not_a_pairing_code" }))
-          : Effect.succeed(mcpApprovalLevel(grant.subject) ?? access),
+      Effect.flatMap(
+        Effect.fnUntraced(function* (grant: ResolvedBootstrapGrant) {
+          if (grant.method !== "one-time-token" && grant.method !== "reusable-dev-token") {
+            return yield* new ServerAuthMcpApprovalCodeError({ reason: "not_a_pairing_code" });
+          }
+          const level = mcpApprovalLevel(grant.subject) ?? access;
+          if (peerLink && config.mode === "desktop") {
+            if (!peerName || !grant.expiresAt) {
+              return yield* new ServerAuthMcpApprovalCodeError({ reason: "unknown_or_used" });
+            }
+            const decision = yield* bootstrapCredentials
+              .requestPeerApproval(peerName, level, grant.expiresAt)
+              .pipe(Effect.mapError((cause) => new ServerAuthConnectDevicesError({ cause })));
+            if (decision !== "approved")
+              return yield* new ServerAuthMcpApprovalCodeError({ reason: decision });
+          }
+          return level;
+        }),
       ),
       Effect.withSpan("EnvironmentAuth.consumeMcpApprovalCode"),
     );

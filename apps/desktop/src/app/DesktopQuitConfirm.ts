@@ -50,11 +50,11 @@ export function shouldConfirmDesktopQuit(input: ShouldConfirmDesktopQuitInput): 
 export function buildQuitConfirmDialogOptions(): Electron.MessageBoxOptions {
   return {
     type: "warning",
-    title: "Quit Gravity Engine?",
-    message: "Quit Gravity Engine?",
+    title: "Quit Swarm Galaxy?",
+    message: "Quit Swarm Galaxy?",
     detail:
       "Closing stops the local worker and disconnects any running agent chats on this device. To close only a panel like Chat, use its own ✕ button.",
-    buttons: ["Cancel", "Quit Gravity Engine"],
+    buttons: ["Cancel", "Quit Swarm Galaxy"],
     defaultId: QUIT_CONFIRM_CANCEL_BUTTON_ID,
     cancelId: QUIT_CONFIRM_CANCEL_BUTTON_ID,
     noLink: true,

@@ -19,6 +19,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset } from "../ui/sidebar";
 import { Spinner } from "../ui/spinner";
+import { GalaxyBoardDictation } from "./GalaxyBoardDictation";
 import { GalaxyChatDock } from "./GalaxyChatDock";
 import { GalaxyFpsCounter } from "./GalaxyFpsCounter";
 import { GalaxyWindow, GalaxyWindowBar, useGalaxyWindows } from "./GalaxyWindows";
@@ -32,8 +33,10 @@ import {
 import { createAutoReadTracker, getTtsEnabled, speakText, type AutoReadTracker } from "./galaxyTts";
 import { useGalaxyViewState } from "./galaxyViewState";
 
-/** The board keeps its whole width below this; the chat opens over the side of it on request. */
+/** The board starts with its whole width below this; the chat opens on request. */
 const COLLAPSE_CHAT_BELOW_PX = 1440;
+/** Below this the board is too narrow beside the chat, which opens over the side of it instead. */
+const OVERLAY_CHAT_BELOW_PX = 1100;
 /**
  * Wait briefly for `GalaxyChatView`'s projected `latestAssistantText` to stabilize while tokens
  * stream in so auto-read does not stutter on every chunk.
@@ -56,8 +59,8 @@ function BoardUnavailableState({
         <EmptyTitle>{gt`Could not reach the board`}</EmptyTitle>
         <EmptyDescription>
           {origin
-            ? gt`The Galaxy board at ${{ origin }} is not responding. Start the board server or set SWARM_GALAXY_BOARD_URL, then retry.`
-            : gt`The Galaxy board server is not responding. Start the board server or set SWARM_GALAXY_BOARD_URL, then retry.`}
+            ? gt`The Swarm Galaxy board at ${{ origin }} is not responding. Start the board server or set SWARM_GALAXY_BOARD_URL, then retry.`
+            : gt`The Swarm Galaxy board server is not responding. Start the board server or set SWARM_GALAXY_BOARD_URL, then retry.`}
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
@@ -189,7 +192,7 @@ function BoardFrame({
   }
 
   if (source !== null) {
-    return (
+    const frame = (
       <iframe
         ref={iframeRef}
         src={source}
@@ -224,6 +227,13 @@ function BoardFrame({
         sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals"
       />
     );
+    return (
+      <>
+        <GalaxyBoardDictation environmentId={environmentId} frameRef={iframeRef} host={host} />
+        {frame}
+        <GalaxyFpsCounter paused={paused} />
+      </>
+    );
   }
 
   return (
@@ -254,18 +264,22 @@ export function GalaxyPage({ paused = false }: { readonly paused?: boolean } = {
     withBoard[0] ??
     null;
   const stillLoading = connected.some((entry) => entry.serverConfig === null);
-  const narrow = useMediaQuery({ max: COLLAPSE_CHAT_BELOW_PX });
-  const displays = useGalaxyWindows(environment !== null);
-  const chatOpen = Boolean(displays.chat) || (view.chatOpen ?? !narrow);
+  const collapsed = useMediaQuery({ max: COLLAPSE_CHAT_BELOW_PX });
+  const overlay = useMediaQuery({ max: OVERLAY_CHAT_BELOW_PX });
+  const displays = useGalaxyWindows(environment !== null, () => updateView({ chatOpen: true }));
+  const chatOpen = Boolean(displays.chat) || (view.chatOpen ?? !collapsed);
   const selectView = (target: "galaxy" | "chat" | "backlog") => {
     void displays.select(target, () => updateView({ chatOpen: true }));
   };
   const [reloads, setReloads] = useState(0);
   const [draftId, setDraftId] = useState<number | null>(null);
   const nextDraftId = useRef(0);
+  // A sent new chat can come back after Chat moved to another window, so this outlives the dock.
+  const openDraftId = useRef<number | null>(null);
   const openNewChat = () => {
     displays.raise("chat");
-    setDraftId(++nextDraftId.current);
+    openDraftId.current = ++nextDraftId.current;
+    setDraftId(openDraftId.current);
     updateView({ chatOpen: true });
   };
   const reload = () => {
@@ -354,10 +368,15 @@ export function GalaxyPage({ paused = false }: { readonly paused?: boolean } = {
 
   const chat = chatOpen ? (
     <GalaxyChatDock
-      overlay={!displays.chat && narrow}
+      overlay={!displays.chat && overlay}
       draftId={draftId}
       onNewChat={openNewChat}
-      onLeaveDraft={() => setDraftId((current) => (current === draftId ? null : current))}
+      onLeaveDraft={() => {
+        if (openDraftId.current !== draftId) return false;
+        openDraftId.current = null;
+        setDraftId(null);
+        return true;
+      }}
       onClose={() => setChatOpen(false)}
       onPopOutWindow={displays.popOutChat}
       popoutName={displays.chat?.name}
@@ -504,7 +523,7 @@ export function GalaxyPage({ paused = false }: { readonly paused?: boolean } = {
                   <EmptyTitle>
                     {connected.length === 0
                       ? gt`No environment connected`
-                      : gt`No connected environment has a Galaxy board`}
+                      : gt`No connected environment has a Swarm Galaxy board`}
                   </EmptyTitle>
                 </EmptyHeader>
                 <EmptyContent>
@@ -534,7 +553,6 @@ export function GalaxyPage({ paused = false }: { readonly paused?: boolean } = {
             />
           )}
         </div>
-        <GalaxyFpsCounter paused={paused} />
       </div>
     </SidebarInset>
   );

@@ -2,6 +2,8 @@ import {
   AuthAdministrativeClientScopes,
   AuthStandardClientScopes,
   mcpApprovalCode,
+  mcpClientScopes,
+  AuthAccessWriteScope,
   PAIRING_CODE_ALPHABET,
   PAIRING_CODE_LENGTH,
   parseMcpApprovalCode,
@@ -20,6 +22,7 @@ import {
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Mac from "effect/crypto/Mac";
 import * as Effect from "effect/Effect";
@@ -31,6 +34,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
+import { writeAllToFileDescriptor } from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as AuthConnectDevices from "../persistence/AuthConnectDevices.ts";
 import * as AuthPairingLinks from "../persistence/AuthPairingLinks.ts";
 
@@ -268,9 +272,16 @@ export class PairingGrantStore extends Context.Service<
       pairingLinkId: string,
       client: AuthClientMetadata,
     ) => Effect.Effect<void, BootstrapCredentialInternalError>;
-    /** Trusts the device key behind a waiting request. False when it is gone or not a request. */
+    /** The one-time code was consumed. Keep only a decision for this exact sign-in in memory. */
+    readonly requestPeerApproval: (
+      name: string,
+      access: AuthMcpClientAccess,
+      codeExpiresAt: DateTime.DateTime,
+    ) => Effect.Effect<"approved" | "declined" | "expired", BootstrapCredentialInternalError>;
+    /** A peer approval resolves one sign-in. A Connect approval trusts a device key. */
     readonly approveConnectRequest: (
       pairingLinkId: string,
+      scopes?: ReadonlyArray<AuthEnvironmentScope>,
     ) => Effect.Effect<boolean, BootstrapCredentialInternalError>;
     readonly isConnectDeviceTrusted: (
       proofKeyThumbprint: string,
@@ -425,6 +436,71 @@ const make = Effect.gen(function* () {
     });
   }
 
+  const peerRequests = new Map<
+    string,
+    {
+      readonly link: AuthPairingLink;
+      readonly decision: Deferred.Deferred<"approved" | "declined">;
+    }
+  >();
+  const notifyTray = (status: "pending" | "clear") =>
+    config.desktopPairingNotifyFd === undefined
+      ? Effect.void
+      : writeAllToFileDescriptor(config.desktopPairingNotifyFd, Buffer.from(status + "\n")).pipe(
+          Effect.ignore,
+        );
+
+  const requestPeerApproval: PairingGrantStore["Service"]["requestPeerApproval"] = Effect.fn(
+    "PairingGrantStore.requestPeerApproval",
+  )(function* (name, access, codeExpiresAt) {
+    const createdAt = yield* DateTime.now;
+    const remaining = Math.min(
+      90_000,
+      codeExpiresAt.epochMilliseconds - createdAt.epochMilliseconds,
+    );
+    if (remaining <= 0) return "expired" as const;
+    const id = yield* random
+      .uuidV4()
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new PairingCredentialRandomGenerationError({ operation: "generate-id", cause }),
+        ),
+      );
+    const decision = yield* Deferred.make<"approved" | "declined">();
+    // A peer chooses its own name. Keep formatting controls out of the approval prompt.
+    const device = name
+      .replace(/^T3 Code · /, "")
+      .replace(/[\p{Cc}\p{Cf}]/gu, "")
+      .trim();
+    const link: AuthPairingLink = {
+      id,
+      subject: "pending-peer-link",
+      scopes: mcpClientScopes(access),
+      peerLinkRequest: { name: device || "Unknown device", access },
+      createdAt,
+      expiresAt: DateTime.add(createdAt, { milliseconds: remaining }),
+    };
+    return yield* Effect.acquireUseRelease(
+      Effect.gen(function* () {
+        peerRequests.set(id, { link, decision });
+        yield* emitUpsert(link);
+        if (peerRequests.size === 1) yield* notifyTray("pending");
+      }),
+      () =>
+        Deferred.await(decision).pipe(
+          Effect.timeoutOption(Duration.millis(remaining)),
+          Effect.map(Option.getOrElse(() => "expired" as const)),
+        ),
+      () =>
+        Effect.gen(function* () {
+          peerRequests.delete(id);
+          yield* emitRemoved(id);
+          if (peerRequests.size === 0) yield* notifyTray("clear");
+        }),
+    );
+  });
+
   const listActive: PairingGrantStore["Service"]["listActive"] = Effect.fn(
     "PairingGrantStore.listActive",
   )(
@@ -434,13 +510,20 @@ const make = Effect.gen(function* () {
       // An approved request only waits for its device to come back and spend it.
       return rows
         .filter((row) => !(row.requiresConnectApproval === 1 && row.connectApproved === 1))
-        .map(toPairingLink);
+        .map(toPairingLink)
+        .concat(
+          Array.from(peerRequests.values(), ({ link }) => link).filter((link) =>
+            DateTime.isGreaterThan(link.expiresAt, now),
+          ),
+        );
     },
     Effect.mapError((cause) => new ActivePairingLinksLoadError({ cause })),
   );
 
   const revoke: PairingGrantStore["Service"]["revoke"] = Effect.fn("PairingGrantStore.revoke")(
     function* (id) {
+      const pending = peerRequests.get(id);
+      if (pending) return yield* Deferred.succeed(pending.decision, "declined");
       const revokedAt = yield* DateTime.now;
       const revoked = yield* pairingLinks
         .revoke({
@@ -769,8 +852,18 @@ const make = Effect.gen(function* () {
 
   const approveConnectRequest: PairingGrantStore["Service"]["approveConnectRequest"] = Effect.fn(
     "PairingGrantStore.approveConnectRequest",
-  )(function* (pairingLinkId) {
+  )(function* (pairingLinkId, scopes) {
     const now = yield* DateTime.now;
+    const pending = peerRequests.get(pairingLinkId);
+    if (pending) {
+      if (
+        !DateTime.isGreaterThan(pending.link.expiresAt, now) ||
+        !scopes?.includes(AuthAccessWriteScope) ||
+        !pending.link.scopes.every((scope) => scopes.includes(scope))
+      )
+        return false;
+      return yield* Deferred.succeed(pending.decision, "approved");
+    }
     const approved = yield* connectDevices
       .trustFromActiveConnectRequest({ pairingLinkId, approvedAt: now })
       .pipe(Effect.mapError((cause) => new ConnectDevicesError({ operation: "trust", cause })));
@@ -831,6 +924,8 @@ const make = Effect.gen(function* () {
 
   const revokeConnectDevicesExcept: PairingGrantStore["Service"]["revokeConnectDevicesExcept"] =
     Effect.fn("PairingGrantStore.revokeConnectDevicesExcept")(function* (keepProofKeyThumbprint) {
+      for (const { decision } of peerRequests.values())
+        yield* Deferred.succeed(decision, "declined");
       // "Revoke all others" promises every other way in is gone, so unspent codes go too.
       yield* revokeUnspentLinks({
         proofKeyThumbprint: null,
@@ -846,6 +941,7 @@ const make = Effect.gen(function* () {
 
   return PairingGrantStore.of({
     issueOneTimeToken,
+    requestPeerApproval,
     findPendingConnect,
     recordConnectRequestClient,
     approveConnectRequest,

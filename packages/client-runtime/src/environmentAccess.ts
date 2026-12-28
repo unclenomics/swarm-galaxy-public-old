@@ -125,7 +125,10 @@ export interface EnvironmentAccessLists {
 
 /** An environment's access snapshot in the order clients list it. */
 export function environmentAccessLists(snapshot: AuthAccessSnapshot): EnvironmentAccessLists {
-  const links = sortPairingLinks(snapshot.pairingLinks.map(toAccessPairingLink));
+  // A pending peer approval is not a reusable or shareable credential.
+  const links = sortPairingLinks(
+    snapshot.pairingLinks.filter((link) => !link.peerLinkRequest).map(toAccessPairingLink),
+  );
   return {
     pairingLinks: links.filter((link) => link.connectDeviceRequest === undefined),
     connectDeviceRequests: links.filter((link) => link.connectDeviceRequest !== undefined),

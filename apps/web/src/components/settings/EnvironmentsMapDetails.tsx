@@ -642,7 +642,7 @@ function linksNote(node: FleetEnvironmentNode, gt: GT): string | null {
     case "off":
       return gt`To link from ${{ label: node.label }}, turn on Linked environments in its Labs settings.`;
     case "unknown":
-      return gt`This app may not read the links ${{ label: node.label }} holds.`;
+      return gt`You’re connected to ${{ label: node.label }}. This session lacks permission to view its links. Check access on that machine, then reopen Environments.`;
     case "error":
       return gt`Could not load the links ${{ label: node.label }} holds: ${{ error: node.outgoingError ?? "" }}`;
     case "loading":

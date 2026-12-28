@@ -7,6 +7,8 @@ import {
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
@@ -612,6 +614,65 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           yield* serverAuth.consumeMcpApprovalCode(pairing.credential, "approval-required", true),
         ).toBe("approval-required");
       }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect("only the exact, unexpired desktop peer request can pass after local approval", () =>
+      Effect.gen(function* () {
+        const auth = yield* EnvironmentAuth.EnvironmentAuth;
+        const grants = yield* PairingGrantStore.PairingGrantStore;
+        const ask = Effect.gen(function* () {
+          const pairing = yield* auth.issuePairingCredential({
+            access: "full-access",
+            purpose: "peer-link",
+          });
+          const noticed = yield* grants.streamChanges.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "pairingLinkUpserted" && !!event.pairingLink.peerLinkRequest,
+            ),
+            Stream.runHead,
+            Effect.forkChild({ startImmediately: true }),
+          );
+          const attempt = auth.consumeMcpApprovalCode(
+            pairing.credential,
+            "full-access",
+            true,
+            "T3 Code · Steam Deck",
+          );
+          const waiting = yield* Effect.forkChild(Effect.result(attempt));
+          const event = yield* Fiber.join(noticed);
+          if (event._tag !== "Some" || event.value.type !== "pairingLinkUpserted")
+            throw new Error("Missing request");
+          const request = event.value.pairingLink;
+          expect(request.peerLinkRequest).toEqual({ name: "Steam Deck", access: "full-access" });
+          expect(JSON.stringify(request)).not.toContain(pairing.credential);
+          expect(yield* auth.listPairingLinks()).toContainEqual(
+            expect.objectContaining({ id: request.id }),
+          );
+          expect(yield* Effect.flip(attempt)).toMatchObject({ reason: "unknown_or_used" });
+          return { waiting, id: request.id };
+        });
+        const one = yield* ask;
+        const two = yield* ask;
+        expect(yield* auth.approveConnectDevice(one.id, ["access:write"])).toBe(false);
+        expect(yield* auth.revokePairingLink(two.id)).toBe(true);
+        expect(yield* Fiber.join(two.waiting)).toMatchObject({ failure: { reason: "declined" } });
+        expect(yield* auth.approveConnectDevice(two.id, AuthAdministrativeClientScopes)).toBe(
+          false,
+        );
+        expect(yield* auth.approveConnectDevice(one.id, AuthAdministrativeClientScopes)).toBe(true);
+        expect(yield* Fiber.join(one.waiting)).toMatchObject({ success: "full-access" });
+        expect(yield* auth.approveConnectDevice(one.id, AuthAdministrativeClientScopes)).toBe(
+          false,
+        );
+        const expired = yield* ask;
+        yield* TestClock.adjust("91 seconds");
+        expect(yield* Fiber.join(expired.waiting)).toMatchObject({
+          failure: { reason: "expired" },
+        });
+        expect(yield* auth.listPairingLinks()).toEqual([]);
+        expect(yield* auth.listConnectDevices()).toEqual([]);
+      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "desktop" }))),
     );
 
     it.effect("narrows seeded desktop grants to the requested scopes", () =>

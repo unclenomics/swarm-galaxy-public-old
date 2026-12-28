@@ -340,7 +340,7 @@ function findScrollableForAxis(el: Element | null, axis: "x" | "y"): HTMLElement
 function findGalaxyBoardFrame(doc: Document): HTMLIFrameElement | null {
   const frame =
     doc.querySelector<HTMLIFrameElement>("iframe[data-galaxy-board-frame]") ??
-    doc.querySelector<HTMLIFrameElement>('iframe[title="Galaxy"]');
+    doc.querySelector<HTMLIFrameElement>('iframe[title="GRAVITY ENGINE"], iframe[title="Galaxy"]');
   return frame && isElementVisible(frame) ? frame : null;
 }
 

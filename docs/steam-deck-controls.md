@@ -1,10 +1,10 @@
 # Steam Deck Mouse-First Controls
 
-Swarm Galaxy / Gravity Engine uses a **mouse-first** Steam Deck control scheme. D-pad focus-ring navigation is removed completely: the right trackpad and left stick drive the native OS mouse cursor, the right stick always scrolls whatever scrollable container is under the cursor, shoulders/triggers switch tabs and subtabs, and 10 dedicated buttons act as per-tab hotkeys.
+Swarm Galaxy uses a **mouse-first** Steam Deck control scheme. D-pad focus-ring navigation is removed completely: the right trackpad and left stick drive the native OS mouse cursor, the right stick always scrolls whatever scrollable container is under the cursor, shoulders/triggers switch tabs and subtabs, and 10 dedicated buttons act as per-tab hotkeys.
 
 ---
 
-## 1. Steam Input VDF Mapping (`AppId 3687743182`, `Gravity Engine`)
+## 1. Steam Input VDF Mapping (`AppId 3687743182`, `Swarm Galaxy`)
 
 Template source: [`docs/steam-deck/controller_neptune_gravity_engine.vdf`](./steam-deck/controller_neptune_gravity_engine.vdf)
 
@@ -33,15 +33,15 @@ Template source: [`docs/steam-deck/controller_neptune_gravity_engine.vdf`](./ste
 ### Conflict-Free Input Split (Why This VDF Design Works)
 
 - **Mouse & clicks:** Right trackpad (`absolute_mouse`) and left stick (`joystick_mouse`) drive the real OS mouse cursor with Left Click on trackpad click; holding L3 opens the zoom lens and releasing closes it; D-pad Right and R3 send OS Right Click (`mouse_button RIGHT`).
-- **Right-stick scroll:** Right stick stays `joystick_move` (XInput axes `[2, 3]`) so `apps/web/src/lib/gamepadNav.ts` provides smooth, frame-paced scrolling over any hovered T3 container (`document.elementFromPoint`) and forwards `scroll` messages to the `/galaxy` iframe when hovering the board.
+- **Right-stick scroll:** Right stick stays `joystick_move` (XInput axes `[2, 3]`) so `apps/web/src/lib/gamepadNav.ts` provides smooth, frame-paced scrolling over any hovered app panel (`document.elementFromPoint`) and forwards `scroll` messages to the `/galaxy` iframe when hovering the board.
 - **Rear grips (`L4`–`R5`):** Standard XInput omits rear paddles. Binding `L4`–`R5` to `F13`–`F16` works on both the parent window and the same-origin `/galaxy` iframe without typing into text fields, triggering SteamOS OSK, or hitting Linux XKB's `FK20` (`XF86AudioMicMute`) mapping. `gamepadNav.ts` matches `KeyboardEvent.code` (`"F13"`–`"F16"`) before `KeyboardEvent.key` because Linux XKB maps `FK13`–`FK16` to `XF86Tools`/`XF86Launch5–7`.
 - **No `SHOW_KEYBOARD`:** Zero buttons in `controller_neptune_gravity_engine.vdf` bind `controller_action SHOW_KEYBOARD`.
 
 ---
 
-## 2. Galaxy Board `postMessage` Bridge (`/galaxy`)
+## 2. GRAVITY ENGINE `postMessage` Bridge (`/galaxy`)
 
-Matches the authoritative Galaxy board contract in `unclenomics/gravity-engine-web` (`galaxy_ui/gamepad.js`).
+Matches the authoritative Swarm Galaxy board contract in `unclenomics/gravity-engine-web` (`galaxy_ui/gamepad.js`).
 
 ### Inbound (`parent -> iframe`)
 
@@ -86,15 +86,15 @@ Subsequent messages carry `source: "t3-shell"` and a monotonic integer `seq`:
 
 ### Outbound (`iframe -> parent`)
 
-`startGamepadNav({ router, onBoardState })` accepts `{ type: "sg-deck-state", activeTab, legendVisible, inlineBadges }` messages posted back from the Galaxy board iframe.
+`startGamepadNav({ router, onBoardState })` accepts `{ type: "sg-deck-state", activeTab, legendVisible, inlineBadges }` messages posted back from the Swarm Galaxy board iframe.
 
-When `/galaxy` is open alongside `GalaxyChatDock` or the T3 sidebar, hovering the cursor over the dock or sidebar scrolls that T3 container locally instead of posting `scroll` to the board iframe.
+When `/galaxy` is open alongside `GalaxyChatDock` or the Swarm Galaxy sidebar, hovering the cursor over the dock or sidebar scrolls that app panel locally instead of posting `scroll` to the board iframe.
 
 ---
 
-## 3. Non-Galaxy T3 Shell Bindings (Chat / Settings / Pull Requests)
+## 3. Controls Outside GRAVITY ENGINE (Chat / Settings / Pull Requests)
 
-| Control         | Action on Non-Galaxy Views                                                                                                                                 |
+| Control         | Action Outside the Map                                                                                                                                 |
 | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **L1 / R1**     | Cycle major shell views: active chat thread ↔ `/pull-requests` ↔ `/settings/general` ↔ `/galaxy`                                                           |
 | **L2 / R2**     | Cycle subtabs: right-panel tabs (`[data-right-panel-tab-list] [role="tab"]`), visible `[role="tablist"]`, or Settings sections (`[data-settings-section]`) |
@@ -102,7 +102,7 @@ When `/galaxy` is open alongside `GalaxyChatDock` or the T3 sidebar, hovering th
 | **X / R4**      | Toggle right panel                                                                                                                                         |
 | **D-pad Down**  | Toggle terminal drawer                                                                                                                                     |
 | **Y**           | Open command palette                                                                                                                                       |
-| **D-pad Up**    | Switch to `/galaxy`                                                                                                                                        |
+| **D-pad Up**    | Open **GRAVITY ENGINE**                                                                                                                                        |
 | **L5**          | New thread picker (`openCommandPalette({ open: "new-thread-in" })`)                                                                                        |
 | **R5**          | Toggle Settings (`/settings/general` ↔ last chat thread)                                                                                                   |
 | **D-pad Left**  | Navigate back (or close Settings back to last chat thread)                                                                                                 |
@@ -120,10 +120,12 @@ Steam caches `configset_controller_neptune.vdf` in memory while running and may 
 - **Steam configset:** `~/.local/share/Steam/steamapps/common/Steam Controller Configs/81429322/config/configset_controller_neptune.vdf`
 - **Backup before edit:** `~/.local/share/Steam/steamapps/common/Steam Controller Configs/81429322/config/configset_controller_neptune.vdf.bak-2026-12-25-pre-mouse-first` (also copied to `~/galaxy/steam-input/`)
 
+Older shortcuts and saved layouts may still say **Gravity Engine**. Keep the original shortcut and Steam Input profile. The app ID and template filename stay the same.
+
 ### Activating Without Restarting Steam (Recommended Live Path)
 
-1. Press the **Steam** button on the Deck → **Gravity Engine** → **Controller Settings** → **Current Button Layout**.
-2. Open the **Templates** tab and select **Gravity Engine (Mouse-First)**.
+1. Press the **Steam** button on the Deck → **Swarm Galaxy** → **Controller Settings** → **Current Button Layout**.
+2. Open the **Templates** tab and select **Swarm Galaxy (Mouse-First)**.
 3. Apply the layout; Steam updates both its live input map and `configset_controller_neptune.vdf` immediately.
 
 ### Activating While Steam Is Stopped (CLI / Recovery Path)
@@ -134,7 +136,7 @@ If a Steam client update or shutdown overwrites `configset_controller_neptune.vd
 bash ~/galaxy/steam-input/apply-steam-input.sh
 ```
 
-Then start Steam and launch **Gravity Engine**.
+Then start Steam and launch **Swarm Galaxy**.
 
 ---
 

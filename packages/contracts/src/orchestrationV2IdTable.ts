@@ -95,19 +95,23 @@ const ParsedJson = Schema.declare((_: unknown): _ is unknown => true, {
 export const withRecordIdTable = <S extends Schema.Top>(
   schema: S,
   container: (value: JsonObject) => string | null | undefined,
+  prepare?: (value: JsonObject) => void,
 ) => {
   const codec = Schema.toCodecJson(schema);
   type Encoded = typeof codec.Encoded;
   return ParsedJson.pipe(
     Schema.decodeTo(codec, {
       decode: SchemaGetter.transform((raw: unknown): Encoded => {
-        if (!isObject(raw) || !Array.isArray(raw.ids)) return raw as Encoded;
-        // Consumed on the parsed object itself, so decoding it again is a no-op.
-        const ids: ReadonlyArray<unknown> = raw.ids;
-        delete raw.ids;
-        const key = container(raw);
-        const target = key === null ? raw : key === undefined ? undefined : raw[key];
-        if (isObject(target)) expandRecordIds(target, ids);
+        if (!isObject(raw)) return raw as Encoded;
+        if (Array.isArray(raw.ids)) {
+          // Expand before handling forward-compatible records, including projected item IDs.
+          const ids: ReadonlyArray<unknown> = raw.ids;
+          delete raw.ids;
+          const key = container(raw);
+          const target = key === null ? raw : key === undefined ? undefined : raw[key];
+          if (isObject(target)) expandRecordIds(target, ids);
+        }
+        prepare?.(raw);
         return raw as Encoded;
       }),
       encode: SchemaGetter.transform((encoded: Encoded): unknown => {

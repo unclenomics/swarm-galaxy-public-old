@@ -67,7 +67,12 @@ import { environmentIdsKey } from "~/state/environmentAtomList";
 import { peerLinkEnvironment, peerLinkListsAtom, usePeerLinkHosts } from "~/state/peerLinks";
 import { formatEnvironmentQueryError } from "~/state/query";
 import { relayEnvironmentDiscovery } from "~/state/relay";
-import { preparedConnectionsAtom, useEnvironmentsWithScope } from "~/state/session";
+import {
+  environmentSession,
+  environmentSessionStatesAtom,
+  preparedConnectionsAtom,
+  useEnvironmentsWithScope,
+} from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { accessConfig } from "../auth/ConnectAgentSurface";
 import { connectionPhaseDotClassName } from "../ConnectionStatusDot";
@@ -274,6 +279,8 @@ function useFleetGraph() {
   const m = useMessages();
   const { environments } = useEnvironments();
   const hosts = usePeerLinkHosts();
+  const allIds = environmentIdsKey(environments.map((e) => e.environmentId));
+  const sessions = useAtomValue(environmentSessionStatesAtom(allIds));
   const nowMinute = useNowMinute();
   const hostsKey = environmentIdsKey(hosts.map((host) => host.environmentId));
   const lists = useAtomValue(peerLinkListsAtom(hostsKey));
@@ -283,6 +290,17 @@ function useFleetGraph() {
   // asked. Listing probes every linked machine: too costly for a timer.
   useLiveRefresh(
     () => {
+      // A permission change can happen on another device while the map is hidden.
+      for (const environment of environments) {
+        if (
+          environment.connection.phase !== "connected" ||
+          !offersLinkedEnvironments(environment.serverConfig)
+        )
+          continue;
+        if (hosts.some((host) => host.environmentId === environment.environmentId)) continue;
+        const session = environmentSession.sessionStateAtom(environment.environmentId);
+        if (!registry.get(session).waiting) registry.refresh(session);
+      }
       for (const host of hosts) {
         const list = peerLinkEnvironment.list({ environmentId: host.environmentId, input: {} });
         if (!registry.get(list).waiting) registry.refresh(list);
@@ -307,6 +325,7 @@ function useFleetGraph() {
   const listByHost = new Map(hosts.map((host, index) => [host.environmentId, lists[index]]));
   const inputs = environments.map((environment, index): FleetEnvironmentInput => {
     const list = listByHost.get(environment.environmentId);
+    const session = sessions[index];
     const connected = environment.connection.phase === "connected";
     const active = connected ? Option.getOrNull(prepared[index] ?? Option.none()) : null;
     const offersLinks = offersLinkedEnvironments(environment.serverConfig);
@@ -331,7 +350,17 @@ function useFleetGraph() {
       hasLinkAddress: (machineById.get(environment.environmentId)?.urls.length ?? 0) > 0,
       outgoing:
         list === undefined
-          ? { state: connected && !offersLinks ? "off" : "unknown" }
+          ? !connected
+            ? { state: "unknown" }
+            : !offersLinks
+              ? { state: "off" }
+              : !session || session._tag === "Initial"
+                ? { state: "loading" }
+                : session._tag === "Failure"
+                  ? { state: "error", message: formatEnvironmentQueryError(session.cause, m) }
+                  : !session.value.authenticated
+                    ? { state: "error", message: gt`Reconnect to check this device’s permissions.` }
+                    : { state: "unknown" }
           : list._tag === "Success"
             ? { state: "loaded", links: list.value.links }
             : list._tag === "Failure"
@@ -1203,7 +1232,7 @@ function environmentStatusText(
     case "off":
       return gt`Linked environments is off`;
     case "unknown":
-      return gt`Links not readable from here`;
+      return gt`Connected · Link access restricted`;
     case "loaded":
       return gt`${plural(
         { count: linkCount },

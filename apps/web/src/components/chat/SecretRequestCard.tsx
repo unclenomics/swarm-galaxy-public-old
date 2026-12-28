@@ -124,7 +124,7 @@ function HostLink(props: { readonly href: string; readonly host: string }) {
   );
 }
 
-function useSecretRequestSources(environmentId: EnvironmentId) {
+export function useSecretRequestSources(environmentId: EnvironmentId) {
   const configAtom = serverEnvironment.configValueAtom(environmentId);
   const supportsReferences = useAtomValue(
     configAtom,

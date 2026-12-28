@@ -1,4 +1,5 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import { AuthAdministrativeClientScopes } from "@t3tools/contracts/auth";
 import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { expect, it } from "@effect/vitest";
@@ -11,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
@@ -115,6 +117,61 @@ const serveApart = (descriptor: ExecutionEnvironmentDescriptor) =>
   Layer.build(Layer.fresh(NodeHttpServer.layerTest)).pipe(
     Effect.flatMap((server) => serveB(descriptor).pipe(Effect.provideContext(server))),
   );
+
+it.effect("desktop waits for the receiver before exchanging a peer code for a session", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* servePeer(
+        box,
+        McpHttpServer.toolkitRegistration(ProbeToolkit, probeHandlers),
+        Layer.empty,
+        "desktop",
+      );
+      const a = yield* makeA(laptop);
+      const request = Effect.gen(function* () {
+        const pairing = yield* b.auth.issuePairingCredential({
+          access: "auto",
+          purpose: "peer-link",
+        });
+        const prompt = yield* b.grantChanges.pipe(
+          Stream.filter(
+            (change) =>
+              change.type === "pairingLinkUpserted" && !!change.pairingLink.peerLinkRequest,
+          ),
+          Stream.runHead,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        const attempt = yield* a.links
+          .link({ url: b.url, pairingCode: pairing.credential, access: "auto" })
+          .pipe(Effect.result, Effect.forkChild);
+        const event = yield* Fiber.join(prompt);
+        if (event._tag !== "Some" || event.value.type !== "pairingLinkUpserted")
+          throw new Error("No request");
+        const { id, peerLinkRequest } = event.value.pairingLink;
+        expect(peerLinkRequest).toEqual({ name: "Laptop", access: "auto" });
+        expect(yield* linkedSessions(b)).toEqual([]);
+        return { id, attempt };
+      });
+      const first = yield* request;
+      expect(yield* b.auth.revokePairingLink(first.id)).toBe(true);
+      expect(yield* Fiber.join(first.attempt)).toMatchObject({
+        failure: { reason: "pairing_rejected" },
+      });
+      const second = yield* request;
+      expect(yield* b.auth.approveConnectDevice(second.id, AuthAdministrativeClientScopes)).toBe(
+        true,
+      );
+      expect(yield* Fiber.join(second.attempt)).toMatchObject({
+        success: { environmentId: box.environmentId },
+      });
+      expect(yield* a.links.list).toMatchObject([
+        { environmentId: box.environmentId, status: "reachable" },
+      ]);
+      expect(yield* probe(a)).toEqual({ caller: "T3 Code · Laptop", modes: "auto/default" });
+      expect(yield* b.auth.listPairingLinks()).toEqual([]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
 
 it.effect("links with a pairing code, and the peer holds its agents to the limits they carry", () =>
   Effect.scoped(

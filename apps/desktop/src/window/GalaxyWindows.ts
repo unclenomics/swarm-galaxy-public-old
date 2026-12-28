@@ -63,17 +63,41 @@ export function rememberGalaxyWindow(
   };
 }
 
+/** Shrinks and moves a window the least needed to show all of it. */
+export function fitGalaxyWindow(bounds: Rectangle, area: Rectangle): Rectangle {
+  const width = Math.min(bounds.width, area.width);
+  const height = Math.min(bounds.height, area.height);
+  return {
+    x: Math.max(area.x, Math.min(area.x + area.width - width, bounds.x)),
+    y: Math.max(area.y, Math.min(area.y + area.height - height, bounds.y)),
+    width,
+    height,
+  };
+}
+
 export function locateGalaxyWindow(
   view: View,
   screens: readonly Monitor[],
   placements: readonly GalaxyPlacement[],
 ) {
-  const saved = placements.find((p) => p.view === view && p.displays === key(screens));
+  const arranged = placements.filter((p) => p.displays === key(screens));
+  const saved = arranged.find((p) => p.view === view);
   const preferred = screens.find((d) => d.id === saved?.displayId);
   const index = order.indexOf(view);
-  const target = preferred ?? screens[index % screens.length];
+  // Open a new window on a monitor the user has not already given to another one.
+  const usual = screens[index % screens.length];
+  const taken = (d: Monitor | undefined) => arranged.some((p) => p.displayId === d?.id);
+  const target = preferred ?? (taken(usual) ? (screens.find((d) => !taken(d)) ?? usual) : usual);
   if (!target) return undefined;
   const a = target.workArea;
+  if (view === "chat" && screens.length === 1 && !saved) {
+    // Sharing the only monitor: a full-height column on the right leaves the board in view.
+    const width = Math.min(a.width, Math.max(400, Math.min(560, Math.round(a.width * 0.4))));
+    return {
+      bounds: { x: a.x + a.width - width, y: a.y, width, height: a.height },
+      maximized: false,
+    };
+  }
   // Keep a displaced window's title bar accessible, even with just one screen left.
   const inset = index >= screens.length ? 40 * index : 0;
   const width = Math.min(
@@ -121,6 +145,16 @@ export function watchGalaxyWindows(
     pending.get(view)?.();
     pending.delete(view);
   }
+  const isPlaced = (view: View) =>
+    placements.some((p) => p.view === view && p.displays === key(screens));
+  function fitMain() {
+    // A smaller or more scaled monitor would leave the message box below the screen.
+    if (main.isDestroyed() || main.isMinimized() || main.isFullScreen() || main.isMaximized())
+      return;
+    const bounds = main.getBounds();
+    const fitted = fitGalaxyWindow(bounds, screen.getDisplayMatching(bounds).workArea);
+    if (JSON.stringify(fitted) !== JSON.stringify(bounds)) main.setBounds(fitted);
+  }
   function place(view: View, win: BrowserWindow) {
     cancel(view);
     if (win.isDestroyed()) return;
@@ -131,6 +165,11 @@ export function watchGalaxyWindows(
     deferred.delete(view);
     const target = locateGalaxyWindow(view, screens, placements);
     if (!target) return;
+    if (view === "galaxy" && screens.length === 1 && !isPlaced(view)) {
+      // The only monitor's main window stays as the user sized it.
+      fitMain();
+      return;
+    }
     if (win.isMaximized()) win.unmaximize();
     win.setBounds(target.bounds);
     if (target.maximized) win.maximize();
@@ -199,6 +238,7 @@ export function watchGalaxyWindows(
       const previousCount = screens.length;
       screens = next;
       for (const [view, win] of windows) place(view, win);
+      if (!windows.has("galaxy")) fitMain();
       if (previousCount !== screens.length) notify();
     });
   };

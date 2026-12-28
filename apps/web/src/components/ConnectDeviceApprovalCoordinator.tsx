@@ -5,7 +5,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
+import { AuthAccessWriteScope, type AuthPairingLink } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   mergeUnseenConnectDevices,
@@ -28,6 +28,16 @@ import { environmentPresentations } from "../state/presentation";
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentsWithScope } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
+import { accessConfig, useApprovalArmed } from "./auth/ConnectAgentSurface";
+import {
+  AlertDialog,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "./ui/alert-dialog";
+import { Button } from "./ui/button";
 import { describeConnectDeviceClient } from "./settings/ConnectionsSettings.logic";
 import { toastManager } from "./ui/toast";
 import { stackedThreadToast } from "./ui/toastHelpers";
@@ -90,7 +100,102 @@ export function ConnectDeviceApprovalCoordinator() {
         ) : null,
       )}
       <NewConnectDeviceToast hosts={hosts} />
+      <IncomingPeerRequests hosts={hosts} />
     </>
+  );
+}
+
+function IncomingPeerRequests({ hosts }: { readonly hosts: ReadonlyArray<ManagedHost> }) {
+  const access = useAtomValue(
+    accessChangesAtom(environmentIdsKey(hosts.map((host) => host.environmentId))),
+  );
+  for (const [index, host] of hosts.entries()) {
+    const snapshot = AsyncResult.getOrElse(access[index]!, () => null);
+    if (snapshot?.type !== "snapshot") continue;
+    for (const link of snapshot.payload.pairingLinks) {
+      if (link.peerLinkRequest) {
+        return (
+          <IncomingPeerRequest
+            key={`${host.environmentId}:${link.id}`}
+            host={host}
+            id={link.id}
+            request={link.peerLinkRequest}
+          />
+        );
+      }
+    }
+  }
+  return null;
+}
+
+function IncomingPeerRequest({
+  host,
+  id,
+  request,
+}: {
+  readonly host: ManagedHost;
+  readonly id: string;
+  readonly request: NonNullable<AuthPairingLink["peerLinkRequest"]>;
+}) {
+  const m = useMessages();
+  const approve = useAtomCommand(authEnvironment.approveConnectDevice, { reportFailure: false });
+  const decline = useAtomCommand(authEnvironment.revokePairingLink, { reportFailure: false });
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const armed = useApprovalArmed(true);
+  const level = accessConfig[request.access];
+  const decide = async (accept: boolean) => {
+    if (busy || (accept && !armed)) return;
+    setBusy(true);
+    const environmentId = host.environmentId;
+    const result = accept
+      ? await approve({ environmentId, input: { pairingLinkId: id } })
+      : await decline({ environmentId, input: { id } });
+    if (
+      result._tag === "Failure" ||
+      !("approved" in result.value ? result.value.approved : result.value.revoked)
+    ) {
+      setFailure(
+        m(msg("This request may have ended, or you may not have permission to approve it.")),
+      );
+      setBusy(false);
+      return;
+    }
+    toastManager.add({
+      type: "info",
+      title: accept ? m(msg("Pairing approved")) : m(msg("Pairing declined")),
+    });
+  };
+  return (
+    <AlertDialog open>
+      <AlertDialogPopup>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            <bdi className="break-all">{request.name}</bdi> {m(msg("wants to pair"))}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {m(
+              msg`This name is unverified. Approve only if you started pairing with ${{ computer: host.label }}.`,
+            )}
+            <strong className="mt-3 block text-foreground">{m(level.label)}</strong>
+            <span className="block">{m(level.description)}</span>
+            {failure ? (
+              <span className="mt-2 block" role="alert">
+                {failure}
+              </span>
+            ) : null}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <Button variant="outline" disabled={busy} onClick={() => void decide(false)}>
+            {m(msg("Decline"))}
+          </Button>
+          <Button disabled={busy || !armed} onClick={() => void decide(true)}>
+            {m(msg("Approve"))}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogPopup>
+    </AlertDialog>
   );
 }
 

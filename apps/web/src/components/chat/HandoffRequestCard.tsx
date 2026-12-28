@@ -123,11 +123,11 @@ function PendingHandoffRequest(props: {
     inFlight.current = true;
     setSubmitting(true);
     setError(null);
-    const result = await send().finally(() => {
-      inFlight.current = false;
-      setSubmitting(false);
-    });
-    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    const result = await send();
+    if (result._tag === "Success") return; // Keep locked until the event arrives.
+    inFlight.current = false;
+    setSubmitting(false);
+    if (isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
     setError(failure instanceof Error ? failure.message : gt`The thread could not be moved.`);
   };

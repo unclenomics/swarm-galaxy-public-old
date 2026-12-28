@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import { defineConfig, mergeConfig } from "vite-plus";
 
 import baseConfig from "../../vite.config.ts";
+import { renameServerSource, renameSource } from "../../scripts/lib/galaxy-brand.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version.ts";
 import rootPackageJson from "../../package.json" with { type: "json" };
@@ -27,7 +28,10 @@ const serverAssets = Object.fromEntries(
     .sort()
     .map((file) => [
       file.replaceAll("\\", "/"),
-      NodeFS.readFileSync(NodePath.join(sourceDir, file), "utf8"),
+      renameServerSource(
+        NodeFS.readFileSync(NodePath.join(sourceDir, file), "utf8"),
+        NodePath.join(sourceDir, file),
+      ),
     ]),
 );
 
@@ -103,6 +107,16 @@ export default mergeConfig(
     },
     pack: {
       plugins: [
+        {
+          name: "swarm-galaxy:server-copy",
+          transform: {
+            filter: { id: /\.[cm]?[jt]s$/, code: /T3/ },
+            handler(code, id) {
+              const renamed = renameServerSource(code, id);
+              return renamed === code ? null : { code: renamed, map: null };
+            },
+          },
+        },
         {
           // Every server module reads its version from this manifest import.
           name: "t3code:build-version",
@@ -196,9 +210,11 @@ export default mergeConfig(
       define: {
         __T3CODE_SERVER_ASSETS__: JSON.stringify(serverAssets),
         __T3CODE_PI_MCP_EXTENSION__: JSON.stringify(
-          NodeFS.readFileSync(
-            new URL("../../packages/provider-pi/src/server/mcpExtension.ts", import.meta.url),
-            "utf8",
+          renameSource(
+            NodeFS.readFileSync(
+              new URL("../../packages/provider-pi/src/server/mcpExtension.ts", import.meta.url),
+              "utf8",
+            ),
           ),
         ),
         __T3CODE_BUILD_CHANNEL__: JSON.stringify(cliBuildChannel),

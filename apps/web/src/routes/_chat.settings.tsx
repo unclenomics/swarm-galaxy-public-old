@@ -189,7 +189,7 @@ function SettingsContentLayout() {
               >
                 <ArrowLeftIcon className="size-3.5" />
                 <OrbitIcon className="size-3.5" />
-                <span>{gt`Back to Galaxy`}</span>
+                <span>{gt`Back to GRAVITY ENGINE`}</span>
               </Button>
               <AppRouteModalClose />
             </div>

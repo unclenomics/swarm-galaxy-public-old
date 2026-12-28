@@ -102,11 +102,11 @@ function PendingFeedbackRequest(props: {
         answer: reply,
         includeConversation,
       },
-    }).finally(() => {
-      inFlight.current = false;
-      setSubmitting(false);
     });
-    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    if (result._tag === "Success") return; // Keep locked until the event arrives.
+    inFlight.current = false;
+    setSubmitting(false);
+    if (isAtomCommandInterrupted(result)) return;
     Function.pipe(
       squashAtomCommandFailure(result),
       (failure) => feedbackRequestFailureMessage(failure, m),

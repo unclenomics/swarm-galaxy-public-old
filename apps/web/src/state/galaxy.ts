@@ -13,7 +13,7 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentSession } from "./session";
 
 /** The product's name for the board view; it stays English in every language. */
-export const GALAXY_VIEW_NAME = "Galaxy";
+export const GALAXY_VIEW_NAME = "GRAVITY ENGINE";
 
 // A frame cannot send authorization headers. The device hub's recipe (the cookie, or a media
 // ticket in the address) opens any page the server serves.

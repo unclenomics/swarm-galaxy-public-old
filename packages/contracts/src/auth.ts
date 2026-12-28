@@ -376,6 +376,10 @@ export const AuthPairingLink = Schema.Struct({
   expiresAt: Schema.DateTimeUtc,
   /** Set while a T3 Connect device waits for approval. Older servers never send it. */
   connectDeviceRequest: Schema.optionalKey(AuthConnectDeviceRequest),
+  /** A one-time link requested by another environment. Its name is self-reported. */
+  peerLinkRequest: Schema.optionalKey(
+    Schema.Struct({ name: TrimmedNonEmptyString, access: AuthMcpClientAccess }),
+  ),
 });
 export type AuthPairingLink = typeof AuthPairingLink.Type;
 
