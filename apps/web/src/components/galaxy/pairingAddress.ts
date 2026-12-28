@@ -8,6 +8,16 @@ import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import * as Schema from "effect/Schema";
 import type { EnvironmentPresentation } from "../../state/environments";
 
+/** An RFC 1918 address. URL parsing has already normalised every numeric host to four octets. */
+const isLanAddress = (host: string) =>
+  /^(?:10\.\d+|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d+\.\d+$/u.test(host);
+
+/** Whether a code sent to this origin crosses the network unencrypted. */
+export const sendsInClear = (origin: string) => {
+  const { protocol, hostname } = new URL(origin);
+  return protocol === "http:" && !isTailnetHost(hostname);
+};
+
 /** Accept only a server origin. Never turn a pairing URL, credentials or a pasted code into a request. */
 export function pairingOrigin(raw: string): string | null {
   const value = raw.trim();
@@ -24,8 +34,18 @@ export function pairingOrigin(raw: string): string | null {
     url.hostname.startsWith("[::ffff:")
   )
     return null;
-  if (url.protocol !== "https:" && !isTailnetHost(url.hostname)) return null;
+  // The linking server applies the same rule in PeerLinks.ts.
+  if (sendsInClear(url.origin) && !isLanAddress(url.hostname)) return null;
   return url.origin;
+}
+
+/** The addresses a link can use. The first is the one offered, so a LAN address leads only when
+ * nothing encrypted is known. */
+export function pairingOrigins(addresses: readonly (string | null)[]): string[] {
+  const origins = [
+    ...new Set(addresses.flatMap((address) => (address && pairingOrigin(address)) || [])),
+  ];
+  return [...origins.filter((url) => !sendsInClear(url)), ...origins.filter(sendsInClear)];
 }
 
 export function activeAddresses(
@@ -41,7 +61,7 @@ export function activeAddresses(
   const hostname = tunnel?.tunnelHostname;
   const relay =
     live && hostname && tunnel.reachability?.status !== "unreachable"
-      ? pairingOrigin("https://" + hostname)
+      ? "https://" + hostname
       : null;
   const available = live
     ? advertised.filter((e) => e.status === "available").map((e) => e.httpBaseUrl)
@@ -49,16 +69,7 @@ export function activeAddresses(
   const localPort = [...direct, ...available]
     .map((address) => URL.parse(address)?.port)
     .find(Boolean);
-  return {
-    localPort,
-    urls: [
-      ...new Set(
-        [relay, ...direct.map(pairingOrigin), ...available.map(pairingOrigin)].filter(
-          (url): url is string => !!url,
-        ),
-      ),
-    ],
-  };
+  return { localPort, urls: pairingOrigins([relay, ...direct, ...available]) };
 }
 
 export function stalePort(url: string, current: readonly string[]) {

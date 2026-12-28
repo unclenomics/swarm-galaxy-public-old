@@ -32,6 +32,8 @@ import {
   identifyWorker,
   pairingError,
   pairingOrigin,
+  pairingOrigins,
+  sendsInClear,
   stalePort,
   type PairTarget,
 } from "./pairingAddress";
@@ -63,6 +65,14 @@ function Access({
       </select>
       <small>{m(accessConfig[value].description)}</small>
     </label>
+  );
+}
+
+function ClearAddressNote() {
+  return (
+    <small>
+      This address is not encrypted. Use it only on a network you trust, or use Tailscale instead.
+    </small>
   );
 }
 
@@ -424,10 +434,14 @@ function Receive({
         On the other device, open Chat → Pair → Send work. Use this address and the same access.
       </p>
       {address ? (
-        <output>{address}</output>
+        <>
+          <output>{address}</output>
+          {sendsInClear(address) && <ClearAddressNote />}
+        </>
       ) : (
         <p role="alert">
-          No secure address yet. Check Connect or Tailscale in Sharing &amp; access.
+          No address other devices can use yet. Check network access, Connect or Tailscale in
+          Sharing &amp; access.
         </p>
       )}
       {!ready && (
@@ -534,7 +548,7 @@ function Send({
       : null,
   );
   const live = activeAddresses(env, cloud.data, local.data?.advertisedEndpoints);
-  const preferred = live.urls[0] ?? device?.urls.map(pairingOrigin).find(Boolean) ?? "";
+  const preferred = live.urls[0] ?? pairingOrigins(device?.urls ?? [])[0] ?? "";
   const address = typed ?? preferred;
   const url = pairingOrigin(address);
   const replacement = url ? stalePort(url, live.urls) : null;
@@ -839,8 +853,11 @@ function Send({
           </p>
         ) : address && !url ? (
           <p role="alert">
-            Use only an HTTPS or Tailscale address. Leave out codes, paths and sign-in links.
+            Use an HTTPS address, a Tailscale name (.ts.net) or an IP address on your local network.
+            Leave out codes, paths and sign-in links.
           </p>
+        ) : url && sendsInClear(url) ? (
+          <ClearAddressNote />
         ) : null}
         {preferred && address !== preferred && (
           <button type="button" onClick={() => changeAddress(null)}>
