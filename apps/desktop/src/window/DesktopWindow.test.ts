@@ -948,10 +948,12 @@ describe("DesktopWindow", () => {
           assert.equal(fakeWindow.hide.mock.calls.length, available ? 1 : 0);
           assert.equal(fakeWindow.close.mock.calls.length, available ? 0 : 1);
 
-          // Electron emits close again for the window.close() above; that one must go through.
+          // Electron emits close again for the window.close() above. That one asks before quitting
+          // instead of hiding the window.
           const preventDefault = vi.fn();
           close({ preventDefault });
-          assert.equal(preventDefault.mock.calls.length, available ? 1 : 0);
+          assert.equal(preventDefault.mock.calls.length, 1);
+          assert.equal(fakeWindow.hide.mock.calls.length, available ? 2 : 0);
         }).pipe(Effect.provide(layer));
       }),
   );
