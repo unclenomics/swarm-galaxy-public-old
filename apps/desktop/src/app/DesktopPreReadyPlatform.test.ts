@@ -243,7 +243,7 @@ describe("DesktopPreReadyPlatform", () => {
 
           assert.deepInclude(appendSwitchMock.mock.calls, [
             "disable-features",
-            "CustomFeature,FontDataServiceLinux,WebAssemblyTrapHandler,BackForwardCache,MediaRouter,OptimizationHints,Translate",
+            "CustomFeature,WebRtcAllowInputVolumeAdjustment,FontDataServiceLinux,WebAssemblyTrapHandler,BackForwardCache,MediaRouter,OptimizationHints,Translate",
           ]);
           assert.deepInclude(appendSwitchMock.mock.calls, ["js-flags", "--max-old-space-size=256"]);
           assert.deepInclude(appendSwitchMock.mock.calls, ["num-raster-threads", "2"]);
@@ -279,7 +279,7 @@ describe("DesktopPreReadyPlatform", () => {
 
           assert.deepInclude(appendSwitchMock.mock.calls, [
             "disable-features",
-            "FontDataServiceLinux,WebAssemblyTrapHandler",
+            "WebRtcAllowInputVolumeAdjustment,FontDataServiceLinux,WebAssemblyTrapHandler",
           ]);
           assert.deepInclude(appendSwitchMock.mock.calls, ["enable-speech-dispatcher"]);
           const switchNames = appendSwitchMock.mock.calls.map(([name]) => name);
@@ -316,4 +316,25 @@ describe("DesktopPreReadyPlatform", () => {
       ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
     },
   );
+
+  it.effect("ignores a relative XDG_DATA_HOME for the Linux desktop entry", () => {
+    vi.stubEnv("VITE_DEV_SERVER_URL", "");
+    getSwitchValueMock.mockReturnValue("");
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        yield* Layer.build(
+          DesktopPreReadyPlatform.layer.pipe(
+            Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
+            Layer.provide(Layer.succeed(HostProcess.HomeDirectory, "/home/alice")),
+            Layer.provide(DesktopConfig.layerTest({ XDG_DATA_HOME: "data" })),
+          ),
+        );
+        const entryPath = writeFileSyncMock.mock.calls.find(([path]) =>
+          path.endsWith(".desktop"),
+        )?.[0];
+        assert.equal(entryPath, "/home/alice/.local/share/applications/com.t3tools.T3Code.desktop");
+      }),
+    ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
+  });
 });
