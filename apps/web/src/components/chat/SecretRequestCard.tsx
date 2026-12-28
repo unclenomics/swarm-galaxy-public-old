@@ -273,6 +273,10 @@ function PendingSecretRequestForm(props: {
   // Enter and click can both submit before a render.
   const inFlight = useRef(false);
   const inputs = secretRequestInputs(item, messages);
+  // The server closes the form a moment later. What is typed until then could not be saved.
+  const expired =
+    requestSecondsLeft(item.expiresAt, toServerClock(props.environmentId, useNowSecond())) === 0;
+  const closed = submitting || expired;
   const inputId = (index: number) => `${formId}-${index}`;
   const describedBy = error !== null ? `${privacyId} ${errorId}` : privacyId;
   const canSave =
@@ -282,7 +286,7 @@ function PendingSecretRequestForm(props: {
 
   const formRef = useRef<HTMLFormElement>(null);
   const fill = useEffectEvent((value: string) => {
-    if (inFlight.current || source !== null) return false;
+    if (inFlight.current || expired || source !== null) return false;
     const index = inputs.findIndex(
       (input) => input.secret && !secretRequestValue(values, input.key).trim(),
     );
@@ -359,7 +363,7 @@ function PendingSecretRequestForm(props: {
       label={multiple ? input.label : undefined}
       prefix={prefix}
       value={secretRequestValue(values, input.key)}
-      disabled={submitting}
+      disabled={closed}
       invalid={error !== null}
       describedBy={describedBy}
       onChange={(value) => setValues((current) => ({ ...current, [input.key]: value }))}
@@ -453,7 +457,7 @@ function PendingSecretRequestForm(props: {
               value={source?.id ?? null}
               sources={sources}
               label={item.label}
-              disabled={submitting}
+              disabled={closed}
               onValueChange={(next) => {
                 setSourceId(next);
                 setError(null);
@@ -476,7 +480,7 @@ function PendingSecretRequestForm(props: {
                     spellCheck={false}
                     placeholder={source.referencePlaceholder}
                     value={reference}
-                    disabled={submitting}
+                    disabled={closed}
                     aria-invalid={error !== null || undefined}
                     aria-describedby={describedBy}
                     onChange={(event) => {
@@ -490,7 +494,7 @@ function PendingSecretRequestForm(props: {
           )}
           {/* One group, so a narrow pane wraps both buttons together. */}
           <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-1">
-            <Button type="submit" disabled={submitting || !canSave}>
+            <Button type="submit" disabled={closed || !canSave}>
               <T>Save securely</T>
             </Button>
             <Button
@@ -565,6 +569,8 @@ export function SecretRequestField(props: {
         data-1p-ignore
         data-lpignore="true"
         data-bwignore
+        // Shown as text it is still private, so it offers no microphone.
+        data-private={input.secret ? "" : undefined}
         // Edge adds its own reveal button to password inputs; this field has its own toggle.
         className="[&_input::-ms-reveal]:hidden"
         placeholder={input.placeholder}

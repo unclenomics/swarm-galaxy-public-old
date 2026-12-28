@@ -3,6 +3,7 @@ import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { dismissContextMenu } from "../contextMenuFallback";
 import { useRightPanelStore } from "../rightPanelStore";
 import { threadPopoutWindow } from "../threadPopoutStore";
+import { privateTypingWasCutOff, watchPrivateTyping } from "./privateTyping";
 import { isInSideChatPane } from "./sideChatPane";
 import {
   isElementOfAnyWindow,
@@ -339,7 +340,6 @@ export function createWorkspaceFocusController(doc: Document) {
     const dialog = lost.closest<HTMLElement>(DIALOG_SELECTOR);
     const area = workspaceArea(lost);
     const areaName = area?.dataset.workspaceArea;
-    const recoveryArea = areaName === "conversation" ? "composer" : areaName;
     // A side chat reuses the main chat's area names and control labels, so focus stays in its chat.
     const pane = lost.closest("[data-side-chat-pane]");
     const inSameChat = (element: Element) => element.closest("[data-side-chat-pane]") === pane;
@@ -355,6 +355,9 @@ export function createWorkspaceFocusController(doc: Document) {
         deferredRecovery = attempt;
         return;
       }
+      // The rest of a password must not reach the message box, or a button beside the lost field.
+      const wasPrivate = privateTypingWasCutOff(doc);
+      const recoveryArea = areaName === "conversation" && !wasPrivate ? "composer" : areaName;
       if (
         doc.activeElement !== doc.body ||
         !doc.hasFocus() ||
@@ -368,6 +371,7 @@ export function createWorkspaceFocusController(doc: Document) {
       }
       const remounted = Array.from(doc.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
         (element) =>
+          !wasPrivate &&
           inSameChat(element) &&
           element.tagName === lost.tagName &&
           ((lost.id && element.id === lost.id) ||
@@ -378,7 +382,7 @@ export function createWorkspaceFocusController(doc: Document) {
       const distance = (element: HTMLElement) =>
         Math.abs(element.getBoundingClientRect().top - lostTop);
       const neighbour =
-        !lost.isConnected && list?.isConnected && recoveryArea === areaName
+        !wasPrivate && !lost.isConnected && list?.isConnected && recoveryArea === areaName
           ? Array.from(list.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
               .filter(
                 (element) =>
@@ -402,12 +406,12 @@ export function createWorkspaceFocusController(doc: Document) {
       else if (
         !recoveryArea ||
         !(paneArea
-          ? focusArea(paneArea, true, true, true)
-          : focus(recoveryArea, true, undefined, true))
+          ? focusArea(paneArea, !wasPrivate, true, true)
+          : focus(recoveryArea, !wasPrivate, undefined, true))
       ) {
         if (dialog && isWorkspaceElementVisible(dialog)) dialog.focus({ preventScroll: true });
         // A dialog without a tabindex cannot take focus.
-        if (doc.activeElement !== dialog) focus("content");
+        if (doc.activeElement !== dialog && !wasPrivate) focus("content");
       }
     };
     if (!busy) {
@@ -485,6 +489,7 @@ export function createWorkspaceFocusController(doc: Document) {
   };
   doc.addEventListener("pointerdown", onPointerDown, true);
   doc.addEventListener("keydown", onUserInput, true);
+  const stopPrivateTyping = watchPrivateTyping(doc);
 
   return {
     move: (direction: 1 | -1, fromArea?: string, closingPalette = false) => {
@@ -494,6 +499,7 @@ export function createWorkspaceFocusController(doc: Document) {
     focus,
     request,
     dispose: () => {
+      stopPrivateTyping();
       cancelBusyRecovery();
       cancelRequest();
       unmarkKeyboardArea();

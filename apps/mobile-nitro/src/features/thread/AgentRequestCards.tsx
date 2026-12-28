@@ -253,6 +253,10 @@ function PendingSecretRequest(props: {
   const m = useMessages();
   const { item } = props;
   const inputs = secretRequestInputs(item, m);
+  const nowMs = useSecondClock(item.expiresAt !== undefined);
+  // The server closes the form a moment later. What is typed until then could not be saved.
+  const expired =
+    requestSecondsLeft(item.expiresAt, toServerClock(props.environmentId, nowMs)) === 0;
   const multiple = item.fields !== undefined;
   const configAtom = serverEnvironment.configValueAtom(props.environmentId);
   const supportsReferences = useAtomValue(
@@ -314,7 +318,8 @@ function PendingSecretRequest(props: {
   // With no inline field to fill, a pasted key is confirmed in an alert, then answers the request.
   const fill = useEffectEvent((value: string, consume: () => void) => {
     const [input] = inputs;
-    if (inFlight.current || source !== null || multiple || input === undefined) return false;
+    if (inFlight.current || expired || source !== null || multiple || input === undefined)
+      return false;
     void guarded(async () => {
       const confirmed = await confirmAlert({
         title: alertTitle,
@@ -423,7 +428,7 @@ function PendingSecretRequest(props: {
         <RequestField
           key={source.id}
           placeholder={source.referencePlaceholder}
-          editable={!submitting}
+          editable={!submitting && !expired}
           onChange={(text) => {
             setReference(text);
             setError(null);
@@ -437,7 +442,7 @@ function PendingSecretRequest(props: {
           icon="lock"
           tone="primary"
           fullWidth
-          disabled={submitting}
+          disabled={submitting || expired}
           onPress={() => void enterValues()}
         />
       ) : (
@@ -445,7 +450,7 @@ function PendingSecretRequest(props: {
           label={m(msg("Save securely"))}
           tone="primary"
           fullWidth
-          disabled={submitting || reference.trim().length === 0}
+          disabled={submitting || expired || reference.trim().length === 0}
           onPress={() => void saveReference()}
         />
       )}

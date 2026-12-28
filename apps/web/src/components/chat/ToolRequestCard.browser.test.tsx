@@ -26,6 +26,7 @@ import {
   type FakeThread,
 } from "../../../test/fakeEnvironment";
 import { openApp } from "../../../test/openApp";
+import { startWorkspaceFocus } from "../../lib/workspaceFocus";
 
 // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- the socket is the only fake layer, and everything above it is the app's own
 vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async (original) => {
@@ -95,13 +96,13 @@ function waitingThread<T extends OrchestrationV2TurnItem["type"]>(
   };
 }
 
-const privateForm = (name: string) =>
+const privateForm = (name: string, minutes = 10) =>
   waitingThread<"secret_request">(name, {
     type: "secret_request",
     label: "PRACTICE_KEY",
     reason: "Needed to practise.",
     secretStatus: "pending",
-    expiresAt: minutesFromNow(10),
+    expiresAt: minutesFromNow(minutes),
     extendableUntil: minutesFromNow(60),
   });
 
@@ -419,4 +420,117 @@ it("sends at once when the user lets the private form close", async () => {
   await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
   expect(sentMessages()[0]).not.toMatchObject({ dispatchMode: { type: "queue_after_active" } });
   expect(sentMessages()[0]).toMatchObject({ messageId: expect.any(String) as MessageId });
+});
+
+const FIRST_HALF = "made-up-";
+const SECOND_HALF = "example";
+
+/** Types half of a key, lets `close` take the form away, and types on as if nothing happened. */
+async function typeAcrossClose(
+  thread: FakeThread,
+  field: ReturnType<typeof page.getByLabelText>,
+  close: () => void | Promise<void>,
+) {
+  await expect.element(field, opened).toBeVisible();
+  await userEvent.click(field);
+  await userEvent.keyboard(FIRST_HALF);
+  expect((field.element() as HTMLInputElement).value.length).toBe(FIRST_HALF.length);
+  await close();
+  await userEvent.keyboard(SECOND_HALF);
+  await userEvent.keyboard("{Enter}");
+  const message = composer(thread).element();
+  expect(message.contains(document.activeElement)).toBe(false);
+  // Someone who looks away for a while and types on is still not led to the message box.
+  const now = performance.now.bind(performance);
+  using _later = vi.spyOn(performance, "now").mockImplementation(() => now() + 5_000);
+  await userEvent.keyboard(SECOND_HALF);
+  expect(message.textContent.includes("exam")).toBe(false);
+  expect(message.contains(document.activeElement)).toBe(false);
+  expect(sentMessages()).toEqual([]);
+  // A click shows the user is back.
+  await userEvent.click(composer(thread));
+  await userEvent.keyboard("Hello");
+  await expect.element(composer(thread)).toHaveTextContent("Hello");
+  expect(message.textContent.includes("exam")).toBe(false);
+}
+
+const closed = (item: OrchestrationV2TurnItem, change: Record<string, unknown>) =>
+  pushThreadEvent({
+    id: EventId.make(`closed-${item.id}`),
+    type: "turn-item.updated",
+    threadId: item.threadId,
+    occurredAt: DateTime.nowUnsafe(),
+    payload: { ...item, status: "completed", completedAt: DateTime.nowUnsafe(), ...change },
+  } as never);
+
+it("keeps the rest of a key out of the message box when its form closes under it", async () => {
+  await page.viewport(1000, 900);
+  const { thread, item } = privateForm("private-cut-off");
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await using stack = new AsyncDisposableStack();
+  stack.defer(startWorkspaceFocus(app.router));
+  const field = page.getByLabelText("PRACTICE_KEY", { exact: true });
+  await typeAcrossClose(thread, field, async () => {
+    closed(item, { secretStatus: "cancelled" });
+    await vi.waitFor(() => expect(field.query()).toBeNull());
+  });
+});
+
+it("keeps the rest of a key out of the message box when its time is over", async () => {
+  await page.viewport(1000, 900);
+  const { thread } = privateForm("private-time-over", 0.12);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await using stack = new AsyncDisposableStack();
+  stack.defer(startWorkspaceFocus(app.router));
+  const field = page.getByLabelText("PRACTICE_KEY", { exact: true });
+  await typeAcrossClose(thread, field, () =>
+    vi.waitFor(() => expect((field.element() as HTMLInputElement).disabled).toBe(true), {
+      timeout: 15_000,
+    }),
+  );
+  await expect.element(page.getByRole("button", { name: "Save securely" })).toBeDisabled();
+});
+
+it("keeps the rest of a tool's key out of the message box when its form closes", async () => {
+  await page.viewport(1000, 900);
+  const { thread, item } = toolForm("tool-cut-off", true);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await using stack = new AsyncDisposableStack();
+  stack.defer(startWorkspaceFocus(app.router));
+  const field = page.getByLabelText("Key", { exact: true });
+  await typeAcrossClose(thread, field, async () => {
+    const [request] = thread.runtimeRequests!;
+    pushThreadEvent({
+      id: EventId.make("tool-cut-off-resolved"),
+      type: "runtime-request.updated",
+      threadId: thread.id,
+      occurredAt: DateTime.nowUnsafe(),
+      payload: { ...request, status: "cancelled", resolvedAt: DateTime.nowUnsafe() },
+    } as never);
+    closed(item, {});
+    await vi.waitFor(() => expect(field.query()).toBeNull());
+  });
+});
+
+it("leads typing back to the message box after a key is saved", async () => {
+  await page.viewport(1000, 900);
+  const { thread, item } = privateForm("private-saved");
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  using _answer = answerRpc(WS_METHODS.secretsAnswerRequest, () =>
+    Effect.sync(() => closed(item, { secretStatus: "saved" })),
+  );
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await using stack = new AsyncDisposableStack();
+  stack.defer(startWorkspaceFocus(app.router));
+  const field = page.getByLabelText("PRACTICE_KEY", { exact: true });
+  await expect.element(field, opened).toBeVisible();
+  await userEvent.click(field);
+  await userEvent.keyboard(FIRST_HALF);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(field.query()).toBeNull());
+  await userEvent.keyboard("Thanks");
+  await expect.element(composer(thread)).toHaveTextContent("Thanks");
 });

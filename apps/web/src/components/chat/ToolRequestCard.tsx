@@ -167,7 +167,8 @@ export function ToolFormCard(props: {
   // The agent moved on: a plain answer still reaches it as a message, a secret must not.
   const late = request.responseCapability === "message";
   const disabled = sending || lost || !canOperate;
-  const canSend = !disabled && !(late && form.secret);
+  const fieldsOff = disabled || (late && form.secret);
+  const canSend = !fieldsOff;
 
   const checked = questions.map((question) => ({
     question,
@@ -282,7 +283,7 @@ export function ToolFormCard(props: {
             hint={question.question === tool?.message ? null : question.question}
             value={values[question.id]}
             problem={showProblems && result.answer === null ? result.problem : null}
-            disabled={disabled}
+            disabled={fieldsOff}
             onChange={(value) => setValues((current) => ({ ...current, [question.id]: value }))}
           />
         );

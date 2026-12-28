@@ -862,3 +862,27 @@ it.effect("keeps a form open longer up to its limit, and not once it is answered
     },
   ),
 );
+
+it.effect("takes no value once the form's time is over, and still lets it be declined", () =>
+  withService(
+    ({ service, dispatched }) =>
+      Effect.gen(function* () {
+        const input = { threadId, turnItemId };
+        yield* TestClock.setTime(Date.parse("2026-01-01T00:10:00.000Z"));
+        const late = yield* Effect.flip(
+          service.answer({ ...input, answer: { type: "save", secret: "made-up" } }),
+        );
+        assert.equal(late.reason, "extend_limit");
+        assert.lengthOf(dispatched, 0);
+        assert.isTrue(Option.isNone(yield* service.savedRef(input)));
+        yield* service.answer({ ...input, answer: { type: "decline" } });
+        assert.lengthOf(dispatched, 1);
+      }),
+    {
+      deadline: {
+        expiresAt: "2026-01-01T00:10:00.000Z",
+        extendableUntil: "2026-01-01T00:25:00.000Z",
+      },
+    },
+  ),
+);

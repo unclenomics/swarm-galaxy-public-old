@@ -380,6 +380,14 @@ const make = Effect.gen(function* () {
     });
     if (input.answer.type === "question") return yield* answerQuestion(input, input.answer.answers);
     const { projectId, item, record } = yield* loadSecretRequest(input);
+    // Past its time the form is closed, though the wait that says so may not have ended yet.
+    if (
+      input.answer.type !== "decline" &&
+      item.expiresAt !== undefined &&
+      Date.parse(item.expiresAt) <= (yield* Clock.currentTimeMillis)
+    ) {
+      return yield* new SecretRequestError({ reason: "extend_limit" });
+    }
     // Overwrite before recording under answerLock so retries replace stale values from failed attempts.
     const values =
       input.answer.type === "decline"

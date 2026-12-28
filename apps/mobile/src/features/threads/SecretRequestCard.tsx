@@ -165,6 +165,10 @@ function PendingSecretRequestForm(props: {
     reportDefect: false,
   });
   const inputs = secretRequestInputs(item, m);
+  const nowMs = useVisibleSecondClock(item.expiresAt !== undefined);
+  // The server closes the form a moment later. What is typed until then could not be saved.
+  const expired =
+    requestSecondsLeft(item.expiresAt, toServerClock(props.environmentId, nowMs)) === 0;
   const multiple = item.fields !== undefined;
   const configAtom = serverEnvironment.configValueAtom(props.environmentId);
   const supportsReferences = useAtomValue(
@@ -193,7 +197,7 @@ function PendingSecretRequestForm(props: {
   const inFlight = useRef(false);
   const inputRefs = useRef<Array<SecretTextInputHandle | null>>([]);
   const fill = useEffectEvent((value: string) => {
-    if (inFlight.current || source !== null) return false;
+    if (inFlight.current || expired || source !== null) return false;
     const input = inputs.find(
       (candidate) => candidate.secret && !secretRequestValue(values, candidate.key).trim(),
     );
@@ -331,7 +335,7 @@ function PendingSecretRequestForm(props: {
               placeholder={input.placeholder}
               value={secretRequestValue(values, input.key)}
               onChangeText={(value) => setValues((current) => ({ ...current, [input.key]: value }))}
-              editable={!submitting}
+              editable={!submitting && !expired}
               returnKeyType={last ? "done" : "next"}
               onSubmitEditing={(value) =>
                 last
@@ -364,7 +368,7 @@ function PendingSecretRequestForm(props: {
             setReference(next);
             setError(null);
           }}
-          editable={!submitting}
+          editable={!submitting && !expired}
           autoCorrect={false}
           autoCapitalize="none"
           autoComplete="off"
@@ -388,7 +392,7 @@ function PendingSecretRequestForm(props: {
         label={gt`Save securely`}
         tone="primary"
         fullWidth
-        disabled={submitting || !canSave}
+        disabled={submitting || expired || !canSave}
         onPress={() => save(values)}
       />
       <View className="flex-row items-center justify-between gap-2">

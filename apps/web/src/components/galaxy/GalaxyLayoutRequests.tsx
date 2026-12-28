@@ -87,14 +87,14 @@ export function GalaxyLayoutRequests({
       chatWindow: { ...view.chatWindow, [monitors]: displays.chat !== undefined },
     });
   // Without it, the windows only open where they would at first.
-  const copyPlaces = async (...copies: ReadonlyArray<ReturnType<typeof keepPlaces>>) => {
-    await window.desktopBridge?.copyGalaxyPlacements?.(copies.flat()).catch(() => undefined);
+  const copyPlaces = async (copies: ReturnType<typeof keepPlaces>) => {
+    await window.desktopBridge?.copyGalaxyPlacements?.(copies).catch(() => undefined);
   };
 
   const open = async (layout: SavedLayout) => {
     const before = take(LAYOUT_BEFORE, "");
     const planned = arrangeLayout(layout, useGalaxyPaneStore.getState());
-    await copyPlaces(keepPlaces(before), placesFrom(layout.id, planned.windowIds));
+    await copyPlaces([...keepPlaces(before), ...placesFrom(layout.id, planned.windowIds)]);
     galaxyLayouts.setBefore(before.layout);
     galaxyPanes.replace(
       foldWindows(

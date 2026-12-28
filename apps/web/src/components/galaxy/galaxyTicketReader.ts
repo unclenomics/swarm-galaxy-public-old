@@ -147,8 +147,8 @@ export function useTicketReader(environmentId: EnvironmentId) {
   const [reader, setReader] = useState<GalaxyTicketReader | null>(null);
   if (reader === null && address.status === "ready") {
     setReader(
-      createTicketReader(new URL(address.url, window.location.href).href, (...args) =>
-        fetch(...args),
+      createTicketReader(new URL(address.url, window.location.href).href, (input, init) =>
+        fetch(input, init),
       ),
     );
   }
