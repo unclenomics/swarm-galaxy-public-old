@@ -444,6 +444,8 @@ export function GalaxyChatDock({
             onClick={onOpenUsage}
             aria-haspopup="dialog"
             data-galaxy-header-usage=""
+            // Only where the rest of the bar leaves room. The board has the same button.
+            className={beside ? "@max-[26rem]:hidden!" : "@max-3xl:hidden!"}
           >
             <GaugeIcon className="size-3.5" aria-hidden="true" />
           </BarButton>
