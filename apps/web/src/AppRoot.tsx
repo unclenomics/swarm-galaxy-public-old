@@ -98,17 +98,13 @@ export function AppRoot({ router }: { readonly router: AppRouter }) {
       <AppAtomRegistryProvider>
         <AppNotifications router={router} />
         {closeMainWindow ? (
-          <div data-galaxy-main-caption="" className="flex h-full min-h-0 flex-col">
-            <div className="drag-region flex h-(--galaxy-caption-height) shrink-0 items-center justify-end border-b border-border bg-background pr-2">
+          <div data-galaxy-main-caption="">
+            <div className="drag-region flex items-center justify-end rounded-b-lg border border-t-0 border-border bg-background px-1">
               <GalaxyWindowCloseButton onClose={() => void closeMainWindow()} />
             </div>
-            <div className="min-h-0 flex-1 overflow-hidden">
-              <RouterProvider router={router} />
-            </div>
           </div>
-        ) : (
-          <RouterProvider router={router} />
-        )}
+        ) : null}
+        <RouterProvider router={router} />
         <ElectronBrowserHost />
         <QuitHoldOverlay />
         {isElectron && !isMacPlatform(navigator.platform) ? <FullscreenExitHint /> : null}
