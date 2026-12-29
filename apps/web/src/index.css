@@ -2164,6 +2164,13 @@ code {
 
 /* Chat markdown rendering */
 
+/* The browser reset gives sub and sup no line height, so a long run of small text
+   (agents write notes about their edits in <sub>) piles its wrapped lines on top
+   of each other. */
+.chat-markdown :is(sub, sup) {
+  line-height: 1.5;
+}
+
 .chat-markdown > :first-child {
   margin-top: 0;
 }
