@@ -1,9 +1,9 @@
 # Native Gravity Engine Architecture & Typed API Contract
 
 - **Status:** Architecture Specification (GE-099)
-- **Integration Branch:** `native-ge` in `unclenomics/swarm-galaxy` (branched from `main` at `ef92e425e5`)
+- **Integration Branch:** `dev` in `unclenomics/swarm-galaxy`. The earlier `native-ge` branch is retired; carry anything still wanted from it to `dev`.
 - **Scope:** Replaces `galaxy_server.py` + `galaxy_core.py` + `ge_bundle.py` HTML stitching, the `GalaxyBoardProxy` `/galaxy` iframe, the `-R 8766` / `-L 3774` SSH tunnels in `deck_lane.py`, and the `DesktopCustomFrontend` + `ge_watch.sh` disk-override deployment flow across **PC1 Desktop**, **PC2 Laptop**, and **PC3 Steam Deck**.
-- **Migration Track:** GE-100 through GE-106 (incremental cutover on `native-ge`; `main` and daily GE operations stay uninterrupted until full parity).
+- **Migration Track:** GE-100 through GE-106 (incremental cutover on `dev`; daily GE operations stay uninterrupted until full parity).
 
 ---
 
@@ -1016,11 +1016,11 @@ Worker chats running on PC3 Steam Deck (or PC2 Laptop) need to read tickets (`sh
 
 ### 7.1 Integration & Testing Discipline
 
-- **Branch:** All GE-099..GE-106 work lands incrementally on `native-ge` in `unclenomics/swarm-galaxy`. **Do NOT merge `native-ge` to `main` or replace daily GE** until GE-100..GE-105 pass end-to-end verification on PC1, PC2, and PC3.
+- **Branch:** All GE-099..GE-106 work lands incrementally on `dev` in `unclenomics/swarm-galaxy`, behind the fallback toggle below. **Do NOT replace daily GE** until GE-100..GE-105 pass end-to-end verification on PC1, PC2, and PC3.
 - **Coexistence Guardrail:** During GE-100..GE-105, `GalaxyBoardProxy` remains available behind a fallback config/toggle (`SWARM_GALAXY_LEGACY_IFRAME=1`), `todo.db` stays WAL-compatible with Python CLIs, and `galaxy_server.py` on PC1 remains untouched on `main` for daily production operations.
 - **Mandatory Per-Ticket Verification Gate:** Every ticket GE-100..GE-106 must pass:
   1. Targeted unit + integration tests (`vp test run ...`) and `vp run check:changed`.
-  2. Real Linux build check on `native-ge` (in PC1/PC2 WSL Debian with Node `v26.15.1` + `pnpm 12.26.0`, or native Linux on Steam Deck `/home/deck/worktrees/swarm-galaxy/slot-sd1`).
+  2. Real Linux build check on `dev` (in PC1/PC2 WSL Debian with Node `v26.15.1` + `pnpm 12.26.0`, or native Linux on Steam Deck `/home/deck/worktrees/swarm-galaxy/slot-sd1`).
   3. Zero regressions to `apps/server/src/provider/agentContextBudget.json` (or explicit approval if MCP tools add budget).
 
 ### 7.2 Ticket-by-Ticket Checklist
@@ -1075,7 +1075,7 @@ Worker chats running on PC3 Steam Deck (or PC2 Laptop) need to read tickets (`sh
 
 #### GE-106 · Retire Legacy Proxy, `ge_bundle.py`, `ge_watch.sh`, `customFrontend`, and `-R 8766` Tunnel
 
-- [ ] **Prerequisites:** GE-100..GE-105 merged on `native-ge`, soak-tested across PC1 Desktop, PC2 Laptop, and PC3 Steam Deck, and promoted to `main`.
+- [ ] **Prerequisites:** GE-100..GE-105 merged on `dev` and soak-tested across PC1 Desktop, PC2 Laptop, and PC3 Steam Deck.
 - [ ] Delete from `unclenomics/swarm-galaxy`:
   - `apps/server/src/galaxy/GalaxyBoardProxy.ts`, `GalaxyBoardProxy.test.ts`, `boardConfig.ts`, `boardRewrite.ts`, `boardRewrite.test.ts`, and `GALAXY_BOARD_ROUTE_PREFIX` proxy mount in `server.ts` + `packages/shared/src/devProxy.ts`.
   - Legacy `capabilities.galaxyBoard` (keeping `galaxyNativeBoard`), `apps/web/src/state/galaxy.ts` device-hub iframe URL resolver, and `apps/web/src/components/galaxy/galaxyShell.ts` `postMessage` iframe helpers.

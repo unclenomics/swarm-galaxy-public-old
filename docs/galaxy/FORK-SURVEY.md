@@ -42,14 +42,15 @@ The repository has two remotes: `origin` is this fork, `upstream` is `https://gi
 
 ```sh
 git fetch upstream
-git switch -c sync/upstream-YYYYMMDD origin/main
+git fetch origin dev
+git switch -c sync/upstream-YYYYMMDD origin/dev
 git merge upstream/main
 vp i
 vp run check:changed
 vp run --filter t3 build
 ```
 
-Then search `apps/web/dist` for `T3 Code`. Each remaining use should mean one of T3's own products; if one means this app, extend `galaxy-brand.ts`. Build a desktop package, open the Galaxy view, and open a pull request into `main`. Merge upstream in rather than rebasing the fork, so each conflict is settled once.
+Then search `apps/web/dist` for `T3 Code`. Each remaining use should mean one of T3's own products; if one means this app, extend `galaxy-brand.ts`. Build a desktop package, open the Galaxy view, and open a pull request into `dev`. Merge upstream in rather than rebasing the fork, so each conflict is settled once.
 
 Where conflicts are likely:
 
