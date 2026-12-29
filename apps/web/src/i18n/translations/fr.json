@@ -13584,5 +13584,22 @@
   "a3ba97233cdeb61c": ["Déconnecter tous les autres clients sur ", ["count"], " environnements ?"],
   "5effc6199cade99e": ["Les liens d’autres machines cessent de fonctionner : ", ["machines"], "."],
   "e7c7ac22e46f735b": "Retour au tableau",
-  "4a9ba03bc081f837": "Tableau"
+  "4a9ba03bc081f837": "Tableau",
+  "c33a404334ec0e26": ["Automatique (", ["computer"], ")"],
+  "0f9dd12ca6cb7d3e": "L’ordinateur dont le tableau Swarm Galaxy s’ouvre dans cette app.",
+  "9459e207bce3657e": "Tableau Swarm Galaxy",
+  "1716a29d1df7c006": "Ordinateurs liés",
+  "f8b2f7dfb5eda619": "Uniquement sur cet ordinateur",
+  "b48c03d5c6c84a62": "Partagez-le ou choisissez le fournisseur auquel il correspond sur vos autres ordinateurs.",
+  "2cde69952b904ae8": ["Partager ", ["provider"]],
+  "ff5b5ded874ab25b": "Non partagé",
+  "9da159b665a8b651": "Partager avec tous les ordinateurs",
+  "464fad73d8157417": ["Identique à ", ["provider"]],
+  "b0718c96f133d304": "Nécessite une mise à jour de Swarm Galaxy pour partager les fournisseurs",
+  "390c00600e261fc7": ["Recevra les derniers réglages dès que ", ["computer"], " sera de nouveau en ligne"],
+  "f3f3cd4607dcdf0b": "Désactivé sur tous les ordinateurs",
+  "a04963d8eb15db2e": ["Utiliser ", ["provider"], " sur ", ["computer"]],
+  "3d561d323f2b3367": "Le nom, la couleur, l’interrupteur et les modèles sont identiques sur tous les ordinateurs liés. Les connexions restent sur chacun d’eux.",
+  "99e619d55ba437dd": "tableau ordinateur environnement afficher ouvrir principal défaut changer",
+  "04d1749c54bc325d": [["computer"], " n’est pas connecté"]
 }

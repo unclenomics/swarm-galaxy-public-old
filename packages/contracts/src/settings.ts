@@ -63,6 +63,7 @@ import {
   ProviderInstanceId,
   ProviderDriverKind,
 } from "./providerInstance.ts";
+import { ProviderSharing, SetSharedProviderOff, ShareOwnProvider } from "./providerSharing.ts";
 import { PullRequestMergeMethod } from "./pullRequest.ts";
 import {
   CloudSpeechModelId,
@@ -1548,6 +1549,10 @@ export const ServerSettings = Schema.Struct({
   providerModelPreferences: Schema.NullOr(ProviderModelPreferences).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  /** Written by the server only: what linked machines share about their providers. */
+  providerSharing: ProviderSharing.pipe(
+    Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(ProviderSharing)({}))),
+  ),
   worktreeCleanup: WorktreeCleanup.pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   storageCleanup: StorageCleanupSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(StorageCleanupSettings)({}))),
@@ -2347,6 +2352,8 @@ export const ServerSettingsPatch = Schema.Struct({
   setProviderModelOrder: Schema.optionalKey(
     Schema.Struct({ provider: ProviderInstanceId, modelOrder: Schema.Array(TrimmedString) }),
   ),
+  setSharedProviderOff: Schema.optionalKey(SetSharedProviderOff),
+  shareOwnProvider: Schema.optionalKey(ShareOwnProvider),
   favorites: Schema.optionalKey(ModelFavorites),
   providerModelPreferences: Schema.optionalKey(ProviderModelPreferences),
   // Applied under the settings service's write lock, only while still unset.
@@ -2617,6 +2624,8 @@ export function requiredScopesForServerSettingsPatch(
       key === "textGenerators" ||
       key === "secretProviders" ||
       key === "autoUpdateProviders" ||
+      key === "setSharedProviderOff" ||
+      key === "shareOwnProvider" ||
       // A server is a command T3 runs for every agent, like a provider binary.
       key === "mcpServers"
     ) {

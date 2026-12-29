@@ -13265,5 +13265,22 @@
   "a3ba97233cdeb61c": ["Logga ut alla andra klienter på ", ["count"], " miljöer?"],
   "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."],
   "e7c7ac22e46f735b": "Tillbaka till tavlan",
-  "4a9ba03bc081f837": "Tavla"
+  "4a9ba03bc081f837": "Tavla",
+  "c33a404334ec0e26": ["Automatiskt (", ["computer"], ")"],
+  "0f9dd12ca6cb7d3e": "Datorn vars Swarm Galaxy-tavla öppnas i den här appen.",
+  "9459e207bce3657e": "Swarm Galaxy-tavla",
+  "1716a29d1df7c006": "Länkade datorer",
+  "f8b2f7dfb5eda619": "Endast på den här datorn",
+  "b48c03d5c6c84a62": "Dela den, eller välj leverantören som den redan är på dina andra datorer.",
+  "2cde69952b904ae8": ["Dela ", ["provider"]],
+  "ff5b5ded874ab25b": "Delas inte",
+  "9da159b665a8b651": "Dela med alla datorer",
+  "464fad73d8157417": ["Samma som ", ["provider"]],
+  "b0718c96f133d304": "Behöver en Swarm Galaxy-uppdatering för att dela leverantörer",
+  "390c00600e261fc7": ["Får de senaste inställningarna när ", ["computer"], " är online igen"],
+  "f3f3cd4607dcdf0b": "Av på alla datorer",
+  "a04963d8eb15db2e": ["Använd ", ["provider"], " på ", ["computer"]],
+  "3d561d323f2b3367": "Namn, färg, av/på-reglage och modeller är desamma på alla länkade datorer. Inloggningar stannar kvar på varje dator.",
+  "99e619d55ba437dd": "tavla dator miljö visa öppna huvud standard byt",
+  "04d1749c54bc325d": [["computer"], " är inte ansluten"]
 }

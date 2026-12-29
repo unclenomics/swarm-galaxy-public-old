@@ -111,6 +111,17 @@ Link two T3 Code machines so agents on one can launch, message, delegate to, and
 - **Delegation**: Agents can target a linked machine with `delegate_task`, or ask you to link an unlinked machine via an in-thread approval card.
 - **Plain HTTP on a LAN**: A link can use a machine's plain `http://` IP address in a private range (`10.x`, `172.16–31.x`, `192.168.x`) when it is the only kind of address offered. If you also offer an HTTPS, Tailscale, or T3 Connect address, as picking a machine from the list does when it has one, the link uses only that and never falls back to plain HTTP. Forget an existing encrypted link before switching to plain HTTP. Plain HTTP to any other address or hostname is refused, except loopback and Tailscale addresses. If the server sends its requests through a proxy, add the exact LAN address to `NO_PROXY` (ranges like `192.168.0.0/16` don't work). Otherwise the link's credentials pass through the proxy unencrypted.
 
+### Set up a provider once for every machine
+
+Machines joined by a **Full access** link share their provider list: each provider's name, color, on/off switch, hidden models, model order and hand-added models. Change any of them on any machine and the others follow within about 20 seconds; a machine that is off catches up when it returns, and the latest change wins. Sign-ins, API keys, variables, paths and favorites stay on each machine, so sign in to a new provider once per machine.
+
+- **Settings → Providers → Linked computers** shows each machine and whether it is up to date. Turn a machine off there to keep the provider off on that machine only.
+- The machine the link starts from supplies the first list. A provider that is already on the other machine is matched by ID, then by kind and name. One that matches nothing says **Only on this computer** until you share it or choose **Same as** the shared one.
+- Removing a provider removes it from that machine only. Agents added from the ACP registry are not shared.
+- Both machines need a version with this feature. An older one shows **Needs a Swarm Galaxy update to share providers**.
+
+The Swarm Galaxy board also opens from the machine that keeps the others in step. To open another machine's board, choose it in **Settings → Environments → Swarm Galaxy board**.
+
 ### Read a linked machine's threads
 
 Open a delegated task or thread link on a linked machine to follow it live (read-only) in the right panel without pairing your client directly. Click **Connect to interact** to pair and take action (one-click if the link has Full access and you can manage access). Files, images, and HTML renders stay on the remote machine until you connect directly.

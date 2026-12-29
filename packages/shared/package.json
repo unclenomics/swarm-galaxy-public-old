@@ -167,6 +167,7 @@
     "./diffCutLines": "./src/diffCutLines.ts",
     "./gitPatchPath": "./src/gitPatchPath.ts",
     "./providerAuthReturnUrl": "./src/providerAuthReturnUrl.ts",
+    "./providerSharing": "./src/providerSharing.ts",
     "./vendorCliInstall": "./src/vendorCliInstall.ts",
     "./codexAuthCallback": "./src/codexAuthCallback.ts",
     "./codexAuthHandoff": "./src/codexAuthHandoff.ts",

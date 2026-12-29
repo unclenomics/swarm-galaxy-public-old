@@ -14350,5 +14350,22 @@
   "a3ba97233cdeb61c": ["Wylogować wszystkich pozostałych klientów w środowiskach (", ["count"], ")?"],
   "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."],
   "e7c7ac22e46f735b": "Wróć do tablicy",
-  "4a9ba03bc081f837": "Tablica"
+  "4a9ba03bc081f837": "Tablica",
+  "c33a404334ec0e26": ["Automatycznie (", ["computer"], ")"],
+  "0f9dd12ca6cb7d3e": "Komputer, którego tablica Swarm Galaxy otwiera się w tej aplikacji.",
+  "9459e207bce3657e": "Tablica Swarm Galaxy",
+  "1716a29d1df7c006": "Połączone komputery",
+  "f8b2f7dfb5eda619": "Tylko na tym komputerze",
+  "b48c03d5c6c84a62": "Udostępnij go lub wybierz dostawcę, którym już jest na innych komputerach.",
+  "2cde69952b904ae8": ["Udostępnij: ", ["provider"]],
+  "ff5b5ded874ab25b": "Nieudostępniany",
+  "9da159b665a8b651": "Udostępnij wszystkim komputerom",
+  "464fad73d8157417": ["Taki sam jak ", ["provider"]],
+  "b0718c96f133d304": "Wymaga aktualizacji Swarm Galaxy, aby udostępniać dostawców",
+  "390c00600e261fc7": ["Otrzyma najnowsze ustawienia, gdy ", ["computer"], " wróci do sieci"],
+  "f3f3cd4607dcdf0b": "Wyłączony na wszystkich komputerach",
+  "a04963d8eb15db2e": ["Używaj ", ["provider"], " na: ", ["computer"]],
+  "3d561d323f2b3367": "Nazwa, kolor, przełącznik i modele są takie same na wszystkich połączonych komputerach. Logowania pozostają na każdym z nich.",
+  "99e619d55ba437dd": "tablica komputer środowisko pokaż otwórz główny domyślny zmień",
+  "04d1749c54bc325d": [["computer"], " – brak połączenia"]
 }

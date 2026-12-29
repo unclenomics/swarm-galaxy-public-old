@@ -85,6 +85,7 @@ import {
   ProviderUpdateButton,
 } from "./ProviderInstanceParts";
 import { ProviderModelsSection } from "./ProviderModelsSection";
+import { SharedProviderSection } from "./SharedProviderSection";
 import type { SignInKeyChoice } from "./ProviderAuthenticationSection";
 import { ProviderSettingsForm } from "./ProviderSettingsForm";
 import type { ProviderMenuAction } from "./ProviderSetupSection";
@@ -736,6 +737,13 @@ export function ProviderInstanceDetail({
           }
         />
       </SettingsSection>
+
+      <SharedProviderSection
+        environmentId={environmentId}
+        instanceId={instanceId}
+        name={name}
+        canWrite={canWriteSettings && !readOnly}
+      />
 
       {provider?.driver === "acpRegistry" ? (
         <AcpSessionManagementSection

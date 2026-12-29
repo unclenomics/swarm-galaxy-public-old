@@ -48,6 +48,7 @@ import {
 import { useAccessEnvironment } from "./useAccessEnvironment";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { ManagedByOrganization } from "../ManagedPolicy";
+import { BoardEnvironmentSetting, useBoardChoices } from "./BoardEnvironmentSetting";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
 import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
@@ -314,6 +315,7 @@ function ConnectionsSettingsContent({
   const m = useMessages();
   const desktopBridge = window.desktopBridge;
   const { environments } = useEnvironments();
+  const boardChoices = useBoardChoices();
   const primaryEnvironment = usePrimaryEnvironment();
   const peerLinkHosts = usePeerLinkHosts();
   const removeEnvironment = useAtomCommand(environmentCatalog.remove, { reportFailure: false });
@@ -1629,8 +1631,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
 
   return (
     <SettingsPageContainer>
-      {desktopBridge ? (
+      {desktopBridge || boardChoices.length > 0 ? (
         <SettingsSection {...subsection("this-app")}>
+          <BoardEnvironmentSetting />
           <LocalEnvironmentSetting />
         </SettingsSection>
       ) : null}
