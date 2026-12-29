@@ -1,5 +1,6 @@
 import {
   postProcessEnvironmentTranscript,
+  createSpeechEndDetector,
   VoiceInputController,
   resolveVoiceInputState,
   voiceInputBlocksSubmission,
@@ -35,6 +36,7 @@ import {
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import {
   bindAudioGrant,
+  readVoiceAutoSend,
   readCleanupGrant,
   readRawAudioChoice,
   useRawAudioChoice,
@@ -64,6 +66,7 @@ export type VoiceRecordingContext = {
 };
 
 export type VoiceInputTarget = {
+  readonly autoSubmit?: ((text: string) => void) | undefined;
   readonly attachRecording?: VoiceRecordingHandler | null;
   readonly ownerKey: string;
   /** Names the draft in the indicator shown while its editor is off screen. */
@@ -127,6 +130,7 @@ function cleanupContext({ text, selection }: DraftInput): DraftInput {
 export class VoiceInputSession {
   readonly key: SessionKey;
   private readonly controller: VoiceInputController;
+  private speechEnded = createSpeechEndDetector();
   private target: VoiceInputTarget | null = null;
   private pendingSubmission: {
     readonly ownerKey: string;
@@ -201,6 +205,15 @@ export class VoiceInputSession {
       },
       getMicrophoneId: chooseRecordingMicrophone,
       onLevel: (level: number) => {
+        if (this.disposed || this.state.phase !== "recording") return;
+        // The PCM meter reports RMS with a 4x display gain.
+        if (
+          this.target?.autoSubmit &&
+          this.speechEnded(20 * Math.log10(level / 4), performance.now())
+        ) {
+          void this.stop();
+          return;
+        }
         this.levelHistory.copyWithin(0, 1);
         this.levelHistory[VOICE_LEVEL_HISTORY - 1] = level;
         for (const listener of this.levelListeners) listener();
@@ -367,10 +380,8 @@ export class VoiceInputSession {
     onSpeechStatus?: (status: EnvironmentSpeechStatus) => void,
   ): Promise<void> {
     if (this.disposed) return Promise.resolve();
-    const busyElsewhere =
-      voiceInputBlocksSubmission(this.controller.currentState) &&
-      this.target?.ownerKey !== target.ownerKey;
-    if (busyElsewhere) return Promise.resolve();
+    if (voiceInputBlocksSubmission(this.controller.currentState)) return Promise.resolve();
+    this.speechEnded = createSpeechEndDetector();
     this.pendingSubmission = null;
     this.target = target;
     this.onSpeechStatus = onSpeechStatus;
@@ -407,6 +418,15 @@ export class VoiceInputSession {
   }
 
   stop(): Promise<void> {
+    const target = this.target;
+    if (
+      this.state.phase === "recording" &&
+      target?.autoSubmit &&
+      !this.pendingSubmission &&
+      readVoiceAutoSend()
+    ) {
+      this.pendingSubmission = { ownerKey: target.ownerKey, submit: target.autoSubmit };
+    }
     return this.controller.stop();
   }
 

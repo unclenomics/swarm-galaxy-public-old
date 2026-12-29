@@ -1,4 +1,5 @@
 export {
+  createSpeechEndDetector,
   VoiceInputController,
   resolveVoiceInputState,
   MICROPHONE_PERMISSION_ERROR,

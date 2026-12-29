@@ -113,6 +113,7 @@ export type VoiceInputPersistentDraft = {
 };
 
 type HookInput = {
+  readonly autoSubmit?: ((text: string) => void) | undefined;
   /** Model support gates starting a recording. The same draft can still finish it after a switch. */
   readonly acceptsAudio?: boolean;
   readonly attachAudio?:
@@ -433,6 +434,15 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     const live = () => mountedRef.current && latestRef.current.input.ownerKey === owner;
     return {
       ownerKey: owner,
+      autoSubmit:
+        !rawAudio && latestRef.current.input.autoSubmit
+          ? (text) => {
+              const current = latestRef.current.input;
+              if (live() && !current.disabled && current.presented !== false) {
+                current.autoSubmit?.(text);
+              }
+            }
+          : undefined,
       attachRecording: rawAudio
         ? (uri, { signal }) => {
             // The recording has ended: what joins the draft while it is read goes behind it.

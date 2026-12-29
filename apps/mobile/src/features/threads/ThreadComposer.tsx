@@ -152,7 +152,7 @@ import {
   ComposerDictationLevelPill,
 } from "../voice-input/ComposerDictationControl";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
-import { rawAudioChoiceAtom } from "../voice-input/VoiceInputProvider";
+import { rawAudioChoiceAtom, voiceAutoSendAtom } from "../voice-input/VoiceInputProvider";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { attachVoiceRecording } from "../voice-input/rawAudio";
 import { hasEnvironmentVoiceCapture } from "../voice-input/voiceDestination";
@@ -554,7 +554,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     findSelectedModel(selectedProviderStatus ?? undefined, currentModelSelection.model)
       ?.supportsAudioInput === true;
   const composerLocked = props.interactionLocked === true || queuedEdit?.saving === true;
+  const autoSend = useAtomValue(voiceAutoSendAtom);
   const voiceInput = useVoiceInputController({
+    prepareAutoSend: () =>
+      autoSend && canTapSend && !nativePasteSubmit.isPending()
+        ? nativePasteSubmit.afterDictation()
+        : null,
     disabled: composerLocked,
     ownerKey: composerDraftKey,
     recordingHandler:

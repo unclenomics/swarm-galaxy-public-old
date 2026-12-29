@@ -81,6 +81,7 @@ import {
   chooseAudioDestination,
   chooseTranscriptCleanup,
   useCleanupGrant,
+  useVoiceAutoSend,
   useRawAudioChoice,
 } from "../../speech/voiceConsent";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
@@ -1441,6 +1442,7 @@ function TranscriptionTest(props: {
 
 export function VoiceSettingsPanel() {
   const subsection = useSettingsSubsection();
+  const [autoSend, setAutoSend] = useVoiceAutoSend();
   const [rawAudio, setRawAudio] = useRawAudioChoice();
   const messages = useMessages();
   const setting = useSearchableSetting();
@@ -1861,6 +1863,18 @@ export function VoiceSettingsPanel() {
               aria-label={gt`Clean up transcripts`}
               checked={cleanupEnabled}
               onCheckedChange={chooseTranscriptCleanup}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("voice-auto-send")}
+          devicePreference
+          description={gt`Chat dictation finishes after more than 4 seconds of silence. Send the draft when dictation finishes or you press Stop.`}
+          control={
+            <Switch
+              aria-label={gt`Auto-send dictation`}
+              checked={autoSend}
+              onCheckedChange={setAutoSend}
             />
           }
         />
