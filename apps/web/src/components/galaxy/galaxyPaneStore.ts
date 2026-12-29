@@ -28,6 +28,7 @@ import {
   closePane,
   closeWindow,
   EMPTY_PANES,
+  ensureScreenWindow,
   everyPane,
   foldWindows,
   type GalaxyChatWindow,
@@ -233,7 +234,9 @@ export const galaxyPanes = {
     });
   },
   closeWindow: (id: string) => setState((state) => closeWindow(state, id, lastClosedView())),
+  ensureScreenWindow: (id: string) => setState((state) => ensureScreenWindow(state, id)),
   foldWindows: (which: (entry: GalaxyChatWindow) => boolean) =>
     setState((state) => foldWindows(state, which)),
-  unfoldWindows: () => setState((state) => unfoldWindows(state)),
+  unfoldWindows: (which?: (entry: GalaxyChatWindow) => boolean) =>
+    setState((state) => unfoldWindows(state, which)),
 };

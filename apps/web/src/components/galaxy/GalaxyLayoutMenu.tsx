@@ -347,7 +347,7 @@ export function GalaxyLayoutMenu({
               <button
                 type="button"
                 // oxlint-disable-next-line shadcn/no-unknown-classes -- .ge-dock-btn selector is defined in ./galaxyTheme.css
-                className="ge-dock-btn shrink-0 @max-[25rem]:hidden!"
+                className="ge-dock-btn shrink-0 @max-[33rem]:hidden!"
                 aria-label={label}
                 data-galaxy-layouts=""
               />

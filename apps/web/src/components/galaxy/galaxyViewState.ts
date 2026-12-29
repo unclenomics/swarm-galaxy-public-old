@@ -2,6 +2,11 @@ import * as Schema from "effect/Schema";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 
+const GalaxyScreenState = Schema.Struct({
+  kind: Schema.Literals(["main", "chat"]),
+  chatId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+
 const GalaxyViewState = Schema.Struct({
   /** What an older version's board menu last showed. No longer read. */
   environmentId: Schema.NullOr(Schema.String),
@@ -23,6 +28,14 @@ const GalaxyViewState = Schema.Struct({
       more: Schema.optionalKey(Schema.Boolean),
     }),
   ),
+  /** Whether each screen (1, 2, 3) shows Main or Chat, and which chat group it holds. */
+  screens: Schema.optionalKey(
+    Schema.Struct({
+      "1": Schema.optionalKey(GalaxyScreenState),
+      "2": Schema.optionalKey(GalaxyScreenState),
+      "3": Schema.optionalKey(GalaxyScreenState),
+    }),
+  ),
 });
 
 export type GalaxyView = typeof GalaxyViewState.Type;
@@ -37,6 +50,9 @@ export function useGalaxyViewState() {
   const [state, setState] = useLocalStorage("swarm-galaxy:view", INITIAL, GalaxyViewState);
   return [
     state,
-    (change: Partial<GalaxyView>) => setState((current) => ({ ...current, ...change })),
+    (change: Partial<GalaxyView>) => {
+      setState((current) => ({ ...current, ...change }));
+      void window.desktopBridge?.flushLocalStorage?.().catch(() => undefined);
+    },
   ] as const;
 }

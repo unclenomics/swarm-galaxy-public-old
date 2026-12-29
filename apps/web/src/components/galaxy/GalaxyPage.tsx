@@ -20,18 +20,26 @@ import { Button } from "../ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { SidebarInset } from "../ui/sidebar";
 import { Spinner } from "../ui/spinner";
+import { GALAXY_HOME_PATH } from "../sidebar/mainAppLocation";
 import { GalaxyBoardDictation } from "./GalaxyBoardDictation";
 import { GalaxyChatDock } from "./GalaxyChatDock";
 import { GalaxyFpsCounter } from "./GalaxyFpsCounter";
 import { GalaxyLayoutRequests } from "./GalaxyLayoutRequests";
 import { GalaxyNeedsYou, NeedsYouButton, openNeedsYou } from "./GalaxyNeedsYou";
+import { GalaxyWindow, type GalaxyWindowView, useGalaxyWindows } from "./GalaxyWindows";
+import { useBoardEnvironment } from "./galaxyBoardEnvironment";
 import { receiveNeedsYouBoardMessage } from "./galaxyNeedsYouBoard";
+import { moveOldUnsentText } from "./galaxyOldChat";
+import { galaxyPanes, useGalaxyPaneStore } from "./galaxyPaneStore";
+import { groupOf, type GalaxyWindowId } from "./galaxyPaneWindows";
 import {
-  GalaxyWindow,
-  GalaxyWindowBar,
-  type GalaxyWindowView,
-  useGalaxyWindows,
-} from "./GalaxyWindows";
+  isScreenChatId,
+  resolveActiveScreens,
+  switchScreenKind,
+  type GalaxyScreenId,
+  type GalaxyScreenKind,
+  type ResolvedGalaxyScreen,
+} from "./galaxyScreens";
 import {
   applyGalaxyShellOpenMessage,
   isTrustedGalaxyFrameEvent,
@@ -40,14 +48,10 @@ import {
   parseGalaxyTicketNames,
   type GalaxyShellOpenMessage,
 } from "./galaxyShell";
-import { moveOldUnsentText } from "./galaxyOldChat";
-import { galaxyPanes, useGalaxyPaneStore } from "./galaxyPaneStore";
-import type { GalaxyWindowId } from "./galaxyPaneWindows";
 import { useSmallWindows } from "./galaxySmallWindows";
+import { parseGalaxyThemeMessage, setStoredGalaxyThemeId } from "./galaxyTheme";
 import { setTicketNames, useGalaxyTicketLinks, useTicketsOpenOnBoard } from "./galaxyTicketLinks";
-import { useBoardEnvironment } from "./galaxyBoardEnvironment";
 import { useGalaxyViewState } from "./galaxyViewState";
-import { GALAXY_HOME_PATH } from "../sidebar/mainAppLocation";
 import { useGalaxyPaneRoute } from "./useGalaxyPaneRoute";
 
 /** The board starts with its whole width below this; the chat opens on request. */
@@ -57,12 +61,16 @@ const OVERLAY_CHAT_BELOW_PX = 1100;
 
 function BoardUnavailableState({
   origin,
+  canSwitchToChat,
   onRetry,
   onOpenSettings,
+  onSwitchToChat,
 }: {
   readonly origin: string | null;
+  readonly canSwitchToChat: boolean;
   readonly onRetry: () => void;
   readonly onOpenSettings: () => void;
+  readonly onSwitchToChat: () => void;
 }) {
   const gt = useGT();
   return (
@@ -85,10 +93,34 @@ function BoardUnavailableState({
             <SettingsIcon />
             {gt`Settings`}
           </Button>
+          {canSwitchToChat ? (
+            <Button size="sm" variant="outline" onClick={onSwitchToChat}>
+              <MessagesSquareIcon />
+              {gt`Switch to Chat`}
+            </Button>
+          ) : null}
         </div>
       </EmptyContent>
     </Empty>
   );
+}
+
+function postToFrame(
+  iframe: HTMLIFrameElement | null,
+  message: Readonly<Record<string, unknown>>,
+): void {
+  if (!iframe?.contentWindow) return;
+  try {
+    const targetOrigin = resolvePostMessageOrigin(iframe.src, window.location.href);
+    if (targetOrigin === "*") {
+      const fallback = window.location.origin;
+      if (fallback && fallback !== "null") iframe.contentWindow.postMessage(message, fallback);
+      return;
+    }
+    iframe.contentWindow.postMessage(message, targetOrigin);
+  } catch {
+    // Ignore postMessage failures while the frame is unloading or cross-origin restricted.
+  }
 }
 
 function postThemeRequestToFrame(iframe: HTMLIFrameElement | null): void {
@@ -102,26 +134,19 @@ function postThemeRequestToFrame(iframe: HTMLIFrameElement | null): void {
 }
 
 function postShellVisibilityToFrame(iframe: HTMLIFrameElement | null, hidden: boolean): void {
-  if (!iframe?.contentWindow) return;
-  try {
-    const targetOrigin = resolvePostMessageOrigin(iframe.src, window.location.href);
-    if (targetOrigin === "*") return;
-    iframe.contentWindow.postMessage({ type: "sg-shell-visibility", hidden }, targetOrigin);
-  } catch {
-    // Ignore postMessage failures while the frame is unloading or cross-origin restricted.
-  }
+  postToFrame(iframe, { type: "sg-shell-visibility", hidden });
 }
 
 function announceShellSupport(frame: HTMLIFrameElement | null) {
-  if (!frame?.contentWindow) return;
-  const origin = resolvePostMessageOrigin(frame.src, window.location.href);
-  if (origin === "*") return;
-  frame.contentWindow.postMessage({ type: "sg-shell-new-chat-ready" }, origin);
-  frame.contentWindow.postMessage({ type: "sg-shell-usage-ready" }, origin);
+  postToFrame(frame, { type: "sg-shell-new-chat-ready" });
+  postToFrame(frame, { type: "sg-shell-usage-ready" });
 }
 
 function BoardFrame({
-  workspace,
+  screenId,
+  screenCount,
+  canSwitchToChat,
+  fullscreen,
   environmentId,
   chatOpen,
   paused,
@@ -129,27 +154,35 @@ function BoardFrame({
   onOpenSettings,
   onShellOpen,
   onTicketNames,
+  onSwitchToChat,
+  onToggleFullscreen,
   onShowBoard,
 }: {
+  readonly screenId: GalaxyScreenId;
+  readonly screenCount: number;
+  readonly canSwitchToChat: boolean;
+  readonly fullscreen: boolean;
   readonly environmentId: EnvironmentId;
-  readonly workspace?: "galaxy" | "backlog" | undefined;
   readonly chatOpen: boolean;
   readonly paused: boolean;
   readonly onRetry: () => void;
   readonly onOpenSettings: () => void;
   readonly onShellOpen: (message: GalaxyShellOpenMessage) => void;
   readonly onTicketNames: (names: ReadonlyMap<string, string>) => void;
+  readonly onSwitchToChat: () => void;
+  readonly onToggleFullscreen: () => void;
   /** Brings this board into view for a ticket. Left out for a board that opens none. */
   readonly onShowBoard?: () => void;
 }) {
-  const gt = useGT();
   const address = useGalaxyBoardAddress(environmentId);
   // The first address is kept: a later ticket for the same board would only reload it.
   const [source, setSource] = useState<string | null>(null);
   if (source === null && address.status === "ready") {
     if (window.desktopBridge?.onGalaxyDisplays) {
       const url = new URL(address.url, window.location.href);
-      url.searchParams.set("sgView", workspace ?? "single");
+      url.searchParams.set("sgView", screenCount > 1 ? "galaxy" : "single");
+      url.searchParams.set("sgWindow", screenId);
+      url.searchParams.set("sgControl", "1");
       setSource(url.href);
     } else {
       setSource(address.url);
@@ -165,6 +198,19 @@ function BoardFrame({
 
   const handleShellOpen = useEffectEvent(onShellOpen);
   const handleTicketNames = useEffectEvent(onTicketNames);
+  const handleSwitchToChat = useEffectEvent(onSwitchToChat);
+  const handleToggleFullscreen = useEffectEvent(onToggleFullscreen);
+  const postScreenState = useEffectEvent((frame: HTMLIFrameElement | null) => {
+    postToFrame(frame, {
+      type: "sg-screen-state",
+      kind: "main",
+      screenId,
+      screenCount,
+      canSwitchToChat,
+      fullscreen,
+      hostFullscreen: true,
+    });
+  });
   useTicketsOpenOnBoard({ frameRef: iframeRef, showBoard: onShowBoard });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window postMessage bridge for trusted Galaxy board shell actions and unreachable status; sg-theme-changed passes through to useGalaxyTheme
@@ -179,6 +225,25 @@ function BoardFrame({
       ) {
         announceShellSupport(frame);
         return;
+      }
+      if (event.data?.type === "sg-screen-ready") {
+        postScreenState(frame);
+        return;
+      }
+      if (event.data?.type === "sg-screen-switch" && event.data.kind === "chat") {
+        handleSwitchToChat();
+        return;
+      }
+      if (event.data?.type === "sg-screen-fullscreen") {
+        handleToggleFullscreen();
+        return;
+      }
+      if (host !== window) {
+        const themeMessage = parseGalaxyThemeMessage(event.data);
+        if (themeMessage !== null) {
+          setStoredGalaxyThemeId(themeMessage.id);
+          return;
+        }
       }
       const shellMessage = parseGalaxyShellOpenMessage(event.data);
       if (shellMessage !== null) {
@@ -199,6 +264,19 @@ function BoardFrame({
     return () => host.removeEventListener("message", onMessage);
   }, [host]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs screen mode and fullscreen state with the board's own top bar
+  useEffect(() => {
+    postToFrame(iframeRef.current, {
+      type: "sg-screen-state",
+      kind: "main",
+      screenId,
+      screenCount,
+      canSwitchToChat,
+      fullscreen,
+      hostFullscreen: true,
+    });
+  }, [screenId, screenCount, canSwitchToChat, fullscreen]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests the active board theme from the iframe when the chat dock opens so theme vars stay in sync
   useEffect(() => {
     if (!chatOpen) return;
@@ -214,8 +292,10 @@ function BoardFrame({
     return (
       <BoardUnavailableState
         origin={unreachable.origin}
+        canSwitchToChat={canSwitchToChat}
         onRetry={onRetry}
         onOpenSettings={onOpenSettings}
+        onSwitchToChat={onSwitchToChat}
       />
     );
   }
@@ -225,13 +305,15 @@ function BoardFrame({
       <iframe
         ref={iframeRef}
         src={source}
-        title={workspace === "backlog" ? gt`Backlog` : GALAXY_VIEW_NAME}
+        title={GALAXY_VIEW_NAME}
         data-galaxy-board-frame=""
+        data-galaxy-screen-id={screenId}
         className="size-full border-0"
         allow="clipboard-write; fullscreen; microphone; autoplay"
         onLoad={() => {
           postThemeRequestToFrame(iframeRef.current);
           announceShellSupport(iframeRef.current);
+          postScreenState(iframeRef.current);
           if (paused) {
             postShellVisibilityToFrame(iframeRef.current, true);
           }
@@ -272,7 +354,7 @@ function BoardFrame({
   );
 }
 
-/** The board, and the chats beside it, over it or in a window of their own. */
+/** The board and chats across one to three screens, each either Main or Chat. */
 export function GalaxyPage({
   target = null,
   paused = false,
@@ -300,6 +382,7 @@ export function GalaxyPage({
   const displays = useGalaxyWindows({
     enabled: environment !== null,
     chatWindow: view.chatWindow,
+    screens: view.screens,
     onChatWindow: (chatWindow) => updateView({ chatWindow }),
     onChatDocked: () => updateView({ chatOpen: true }),
     onChatsBack: (chatsShown) => {
@@ -308,13 +391,45 @@ export function GalaxyPage({
     },
   });
   useSmallWindows(displays.ready && displays.hasWindows);
+
+  const activeScreenIds: GalaxyScreenId[] = ["1"];
+  if (displays.chat) activeScreenIds.push("2");
+  if (displays.backlog) activeScreenIds.push("3");
+  const resolvedScreens = resolveActiveScreens(activeScreenIds, view.screens);
+  const screen1 = resolvedScreens.find((entry) => entry.id === "1")!;
+  const screen2 = resolvedScreens.find((entry) => entry.id === "2");
+  const screen3 = resolvedScreens.find((entry) => entry.id === "3");
+  const screenCount = resolvedScreens.length;
+
+  const chatScreens = resolvedScreens.filter((entry) => entry.kind === "chat");
+  const primaryChatScreen = chatScreens.find((entry) => entry.chatId === null);
+  const anyDedicatedChat = chatScreens.length > 0;
+  const showDockedChatOnScreen1 = screen1.kind === "main" && !anyDedicatedChat && dockOpen;
+
   const chatWindows = useGalaxyPaneStore((state) => state.windows);
-  const chatOpen = Boolean(displays.chat) || dockOpen;
-  const chatMode = displays.chat
+  const extraChatWindows = chatWindows.filter(({ id }) => !isScreenChatId(id));
+  const chatOpen = anyDedicatedChat || dockOpen;
+  const chatMode = anyDedicatedChat
     ? "window"
     : overlay || view.chatCovers === true
       ? "cover"
       : "beside";
+
+  const hostViewForChat = (windowId: GalaxyWindowId): GalaxyWindowView => {
+    const match = chatScreens.find((entry) => entry.chatId === windowId);
+    if (match) {
+      if (match.id === "1") return "galaxy";
+      if (match.id === "2") return "chat";
+      return "backlog";
+    }
+    if (windowId !== null && !isScreenChatId(windowId)) return `chat:${windowId}`;
+    return "galaxy";
+  };
+
+  const revealChatGroup = (windowId: GalaxyWindowId) => {
+    displays.revealHost(hostViewForChat(windowId));
+  };
+
   const chats = useGalaxyPaneRoute({
     target,
     paused,
@@ -322,20 +437,59 @@ export function GalaxyPage({
     setChatOpen: (open) => updateView({ chatOpen: open }),
     // Beside the board one chat fits, so the next one takes its place.
     linkPlace: chatMode === "beside" ? "here" : "beside",
-    reveal: displays.revealChats,
+    reveal: revealChatGroup,
     onSeveral: () => {
       if (chatMode === "beside") updateView({ chatCovers: true });
     },
   });
-  const selectView = (next: GalaxyWindowView) => {
-    void displays.select(next, () => chats.show());
-  };
+
   const [reloads, setReloads] = useState(0);
   const ticketNames = useGalaxyTicketLinks((state) => state.names);
+
+  const handleSwitchScreen = (screenId: GalaxyScreenId, nextKind: GalaxyScreenKind) => {
+    const paneState = useGalaxyPaneStore.getState();
+    const result = switchScreenKind(activeScreenIds, view.screens, screenId, nextKind, (wid) => {
+      if (groupOf(paneState, wid).panes.length > 0) return true;
+      return wid !== null && paneState.panes.some((pane) => pane.home === wid);
+    });
+    if (result === null) return;
+    if (result.foldChatId !== null) {
+      galaxyPanes.foldWindows((entry) => entry.id === result.foldChatId);
+    }
+    if (result.unfoldChatId !== undefined && result.unfoldChatId !== null) {
+      galaxyPanes.ensureScreenWindow(result.unfoldChatId);
+    }
+    if (result.activeChatId !== undefined) {
+      galaxyPanes.use(result.activeChatId);
+    }
+    updateView({ screens: result.screens });
+  };
+
+  const raiseAnyChatScreen = (): boolean => {
+    const inUse = useGalaxyPaneStore.getState().inUse;
+    const preferred =
+      chatScreens.find((entry) => entry.chatId === inUse) ?? primaryChatScreen ?? chatScreens[0];
+    if (!preferred) return false;
+    if (preferred.id === "1") {
+      void window.desktopBridge?.revealWindow();
+      return true;
+    }
+    return displays.raise(preferred.id === "2" ? "chat" : "backlog");
+  };
+
   const openNewChat = (windowId?: GalaxyWindowId) => {
     if (windowId !== undefined) galaxyPanes.use(windowId);
+    else if (chatScreens.length > 0) {
+      const current = useGalaxyPaneStore.getState().inUse;
+      const valid =
+        chatScreens.some((entry) => entry.chatId === current) ||
+        extraChatWindows.some((entry) => entry.id === current && !entry.folded);
+      if (!valid) galaxyPanes.use(chatScreens[0]!.chatId);
+    }
     const inUse = useGalaxyPaneStore.getState().inUse;
-    displays.raise(inUse === null ? "chat" : `chat:${inUse}`);
+    const hostView = hostViewForChat(inUse);
+    if (hostView === "galaxy") void window.desktopBridge?.revealWindow();
+    else displays.raise(hostView);
     void startNewThreadFromContext({
       activeDraftThread: newThread.activeDraftThread,
       activeThread: newThread.activeThread ?? undefined,
@@ -368,19 +522,24 @@ export function GalaxyPage({
     chats.hide();
   };
   const toggleChat = () => {
-    setChatOpen(displays.raise("chat") || !chatOpen);
+    setChatOpen(raiseAnyChatScreen() || !chatOpen);
   };
   const openThreadChat = (threadRef: ScopedThreadRef) => {
-    const { inUse } = useGalaxyPaneStore.getState();
+    const current = useGalaxyPaneStore.getState().inUse;
+    const targetGroup =
+      chatScreens.some((entry) => entry.chatId === current) ||
+      extraChatWindows.some((entry) => entry.id === current && !entry.folded)
+        ? current
+        : (chatScreens[0]?.chatId ?? null);
     chats
-      .of(inUse)
+      .of(targetGroup)
       .open(
         { kind: "server", threadRef },
-        inUse === null && chatMode === "beside" ? "here" : "beside",
+        targetGroup === null && chatMode === "beside" ? "here" : "beside",
       );
   };
   const handleShellOpen = (message: GalaxyShellOpenMessage) => {
-    if (message.target === "chat" && message.open !== false && displays.raise("chat")) {
+    if (message.target === "chat" && message.open !== false && raiseAnyChatScreen()) {
       setChatOpen(true);
       return;
     }
@@ -394,10 +553,10 @@ export function GalaxyPage({
     });
   };
 
-  const boardCovered = chatOpen && chatMode === "cover";
+  const boardCovered = showDockedChatOnScreen1 && chatMode === "cover";
   const showBoard = () => {
     if (displays.multiple) void window.desktopBridge?.revealWindow();
-    if (displays.chat) return;
+    if (anyDedicatedChat) return;
     if (overlay) chats.hide();
     else if (boardCovered) updateView({ chatCovers: false });
   };
@@ -409,7 +568,56 @@ export function GalaxyPage({
     : undefined;
   const moveChat = (paneId: string, to: GalaxyWindowId) =>
     chats.of(to).move(paneId, "beside", null);
-  const chat = chatOpen ? (
+
+  const renderScreenChat = (
+    screen: ResolvedGalaxyScreen,
+    viewKey: "galaxy" | "chat" | "backlog",
+  ) => (
+    <GalaxyChatDock
+      windowId={screen.chatId}
+      mode="window"
+      covered={paused}
+      actions={chats.of(screen.chatId)}
+      onShow={() => {
+        galaxyPanes.use(screen.chatId);
+        chats.goToActive();
+      }}
+      onNewWindow={openChatWindow}
+      onMove={moveChat}
+      canStayBeside={false}
+      ticketNames={ticketNames}
+      onNewChat={() => openNewChat(screen.chatId)}
+      onOpenUsage={openUsage}
+      onModeChange={() => undefined}
+      onClose={() => {
+        if (viewKey !== "galaxy") displays.close(viewKey);
+      }}
+      onPopOut={
+        screen.id === "2" && screen.chatId === null && screenCount <= 2
+          ? () => {
+              displays.dockChat();
+              chats.show();
+              void window.desktopBridge?.revealWindow();
+            }
+          : undefined
+      }
+      screenSwitch={
+        screenCount > 1 ? { onMain: () => handleSwitchScreen(screen.id, "main") } : undefined
+      }
+      fullscreen={displays.isFullscreen(viewKey)}
+      onToggleFullscreen={() => void displays.toggleFullscreen(viewKey)}
+      onCloseWindow={
+        viewKey !== "galaxy" && window.desktopBridge?.closeMainWindow
+          ? () => displays.close(viewKey)
+          : undefined
+      }
+      needsYouPlace={
+        screen.id === "1" ? "page" : screen.chatId === null ? "window" : `window:${screen.chatId}`
+      }
+    />
+  );
+
+  const dockedChat = showDockedChatOnScreen1 ? (
     <GalaxyChatDock
       windowId={null}
       mode={chatMode}
@@ -424,17 +632,55 @@ export function GalaxyPage({
       onOpenUsage={openUsage}
       onModeChange={(mode) => updateView({ chatCovers: mode === "cover" })}
       onClose={() => setChatOpen(false)}
-      onPopOut={
-        displays.chat
-          ? () => {
-              displays.dockChat();
-              chats.show();
-              void window.desktopBridge?.revealWindow();
-            }
-          : displays.popOutChat && (() => void displays.popOutChat?.())
+      onPopOut={displays.popOutChat && (() => void displays.popOutChat?.())}
+      fullscreen={displays.isFullscreen("galaxy")}
+      onToggleFullscreen={
+        displays.hasWindows ? () => void displays.toggleFullscreen("galaxy") : undefined
       }
     />
   ) : null;
+
+  const secondaryTitle = (screen: ResolvedGalaxyScreen) => {
+    if (screen.kind === "main") return GALAXY_VIEW_NAME;
+    const chatIndex = chatScreens.findIndex((entry) => entry.id === screen.id);
+    return chatIndex <= 0 ? gt`Chat` : gt`Chat ${{ number: chatIndex + 1 }}`;
+  };
+
+  const renderSecondaryScreen = (
+    screen: ResolvedGalaxyScreen | undefined,
+    pane: ReturnType<typeof useGalaxyWindows>["chat"],
+    viewKey: "chat" | "backlog",
+  ) => {
+    if (!screen || !pane) return null;
+    if (screen.kind === "chat") {
+      return (
+        <GalaxyWindow pane={pane} title={secondaryTitle(screen)}>
+          {renderScreenChat(screen, viewKey)}
+        </GalaxyWindow>
+      );
+    }
+    if (!environment) return null;
+    return (
+      <GalaxyWindow pane={pane} title={GALAXY_VIEW_NAME}>
+        <BoardFrame
+          key={`screen-${screen.id}:${environment.environmentId}:${reloads}`}
+          screenId={screen.id}
+          screenCount={screenCount}
+          canSwitchToChat={screen.canSwitchToChat}
+          fullscreen={displays.isFullscreen(viewKey)}
+          environmentId={environment.environmentId}
+          chatOpen={false}
+          paused={paused}
+          onRetry={reload}
+          onOpenSettings={openSettings}
+          onShellOpen={handleShellOpen}
+          onTicketNames={setTicketNames}
+          onSwitchToChat={() => handleSwitchScreen(screen.id, "chat")}
+          onToggleFullscreen={() => void displays.toggleFullscreen(viewKey)}
+        />
+      </GalaxyWindow>
+    );
+  };
 
   return (
     <SidebarInset
@@ -449,7 +695,6 @@ export function GalaxyPage({
         updateView={updateView}
         onArranged={() => chats.arrived()}
       />
-      {displays.multiple ? <GalaxyWindowBar view="galaxy" select={selectView} /> : null}
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background sm:flex-row">
         {/* Phone shell bar (<640px): the mobile SWARM CONTROL board has no Chat/Settings rail,
             so phones need direct toggles while desktop & Steam Deck stay headerless. */}
@@ -509,27 +754,17 @@ export function GalaxyPage({
             <SettingsIcon />
           </Button>
         </header>
-        {displays.chat ? (
-          <GalaxyWindow
-            pane={displays.chat}
-            view="chat"
-            select={selectView}
-            onClose={() => displays.close("chat")}
-          >
-            {chat}
-          </GalaxyWindow>
-        ) : (
-          chat
-        )}
-        {chatWindows.map(({ id }) => {
+        {dockedChat}
+        {renderSecondaryScreen(screen2, displays.chat, "chat")}
+        {renderSecondaryScreen(screen3, displays.backlog, "backlog")}
+        {extraChatWindows.map(({ id }, index) => {
           const pane = displays.otherChat(id);
+          const viewKey: `chat:${string}` = `chat:${id}`;
           return pane === undefined ? null : (
             <GalaxyWindow
               key={id}
               pane={pane}
-              view={`chat:${id}`}
-              select={selectView}
-              onClose={() => displays.close(`chat:${id}`)}
+              title={gt`Chat ${{ number: chatScreens.length + index + 1 }}`}
             >
               <GalaxyChatDock
                 windowId={id}
@@ -542,90 +777,88 @@ export function GalaxyPage({
                 onNewChat={() => openNewChat(id)}
                 onOpenUsage={openUsage}
                 onModeChange={() => undefined}
-                onClose={() => displays.close(`chat:${id}`)}
+                onClose={() => displays.close(viewKey)}
                 onPopOut={() => {
                   galaxyPanes.closeWindow(id);
                   chats.show();
-                  if (!displays.raise("chat")) void window.desktopBridge?.revealWindow();
+                  if (!raiseAnyChatScreen()) void window.desktopBridge?.revealWindow();
                 }}
                 onNewWindow={openChatWindow}
                 onMove={moveChat}
+                fullscreen={displays.isFullscreen(viewKey)}
+                onToggleFullscreen={() => void displays.toggleFullscreen(viewKey)}
+                onCloseWindow={
+                  window.desktopBridge?.closeMainWindow ? () => displays.close(viewKey) : undefined
+                }
               />
             </GalaxyWindow>
           );
         })}
-        {displays.backlog && environment ? (
-          <GalaxyWindow
-            pane={displays.backlog}
-            view="backlog"
-            select={selectView}
-            onClose={() => displays.close("backlog")}
-          >
-            <BoardFrame
-              key={`backlog:${environment.environmentId}:${reloads}`}
-              workspace="backlog"
-              environmentId={environment.environmentId}
-              chatOpen={false}
-              paused={paused}
-              onRetry={reload}
-              onOpenSettings={openSettings}
-              onShellOpen={handleShellOpen}
-              onTicketNames={setTicketNames}
-            />
-          </GalaxyWindow>
-        ) : null}
-        <div className="relative min-h-0 min-w-0 flex-1" inert={boardCovered}>
-          {environment === null || !displays.ready ? (
-            stillLoading || (environment !== null && !displays.ready) ? (
-              <div className="flex size-full items-center justify-center">
-                <Spinner />
-              </div>
+        {screen1.kind === "chat" ? (
+          <div className="relative min-h-0 min-w-0 flex-1">
+            {renderScreenChat(screen1, "galaxy")}
+          </div>
+        ) : (
+          <div className="relative min-h-0 min-w-0 flex-1" inert={boardCovered}>
+            {environment === null || !displays.ready ? (
+              stillLoading || (environment !== null && !displays.ready) ? (
+                <div className="flex size-full items-center justify-center">
+                  <Spinner />
+                </div>
+              ) : (
+                <Empty className="size-full">
+                  <EmptyHeader>
+                    <EmptyTitle>
+                      {missing !== null
+                        ? gt`${{ computer: missing.label }} is not connected`
+                        : connected.length === 0
+                          ? gt`No environment connected`
+                          : gt`No connected environment has a Swarm Galaxy board`}
+                    </EmptyTitle>
+                  </EmptyHeader>
+                  <EmptyContent>
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <Button size="sm" variant="default" onClick={() => window.location.reload()}>
+                        <RotateCwIcon />
+                        {gt`Retry`}
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={openSettings}>
+                        <SettingsIcon />
+                        {gt`Settings`}
+                      </Button>
+                    </div>
+                  </EmptyContent>
+                </Empty>
+              )
             ) : (
-              <Empty className="size-full">
-                <EmptyHeader>
-                  <EmptyTitle>
-                    {missing !== null
-                      ? gt`${{ computer: missing.label }} is not connected`
-                      : connected.length === 0
-                        ? gt`No environment connected`
-                        : gt`No connected environment has a Swarm Galaxy board`}
-                  </EmptyTitle>
-                </EmptyHeader>
-                <EmptyContent>
-                  <div className="flex flex-wrap items-center justify-center gap-2">
-                    <Button size="sm" variant="default" onClick={() => window.location.reload()}>
-                      <RotateCwIcon />
-                      {gt`Retry`}
-                    </Button>
-                    <Button size="sm" variant="outline" onClick={openSettings}>
-                      <SettingsIcon />
-                      {gt`Settings`}
-                    </Button>
-                  </div>
-                </EmptyContent>
-              </Empty>
-            )
-          ) : (
-            <BoardFrame
-              key={`${environment.environmentId}:${reloads}`}
-              workspace={displays.multiple ? "galaxy" : undefined}
-              environmentId={environment.environmentId}
-              chatOpen={chatOpen}
-              // The board stops drawing while nobody can see it.
-              paused={paused || boardCovered}
-              onRetry={reload}
-              onOpenSettings={openSettings}
-              onShellOpen={handleShellOpen}
-              onTicketNames={setTicketNames}
-              onShowBoard={showBoard}
-            />
-          )}
-        </div>
+              <BoardFrame
+                key={`screen-1:${environment.environmentId}:${reloads}`}
+                screenId="1"
+                screenCount={screenCount}
+                canSwitchToChat={screen1.canSwitchToChat}
+                fullscreen={displays.isFullscreen("galaxy")}
+                environmentId={environment.environmentId}
+                chatOpen={chatOpen}
+                // The board stops drawing while nobody can see it.
+                paused={paused || boardCovered}
+                onRetry={reload}
+                onOpenSettings={openSettings}
+                onShellOpen={handleShellOpen}
+                onTicketNames={setTicketNames}
+                onSwitchToChat={() => handleSwitchScreen("1", "chat")}
+                onToggleFullscreen={() => void displays.toggleFullscreen("galaxy")}
+                onShowBoard={showBoard}
+              />
+            )}
+          </div>
+        )}
         {/* On the side the chats leave free. */}
-        <GalaxyNeedsYou
-          side={chatOpen && !displays.chat ? "right" : "left"}
-          onOpenChat={openThreadChat}
-        />
+        {screen1.kind === "main" ? (
+          <GalaxyNeedsYou
+            side={showDockedChatOnScreen1 ? "right" : "left"}
+            onOpenChat={openThreadChat}
+          />
+        ) : null}
       </div>
     </SidebarInset>
   );

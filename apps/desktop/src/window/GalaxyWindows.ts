@@ -6,9 +6,9 @@ type View = GalaxyPlacement["view"];
 type Monitor = { readonly id: number; readonly workArea: Rectangle };
 const order: readonly View[] = ["galaxy", "chat", "backlog"];
 
-/** What a window of the workspace shows. */
+/** What a window of the workspace shows. Saved places stay keyed by these names. */
 export function galaxyView(name: string): GalaxyChatView | "backlog" | undefined {
-  if (name === "sg-workspace-backlog") return "backlog";
+  if (name === "sg-workspace-backlog" || name.startsWith("sg-workspace-backlog-")) return "backlog";
   if (name !== "sg-workspace-chat" && !name.startsWith("sg-workspace-chat-")) return undefined;
   const id = name.split("~")[1];
   return id === undefined ? "chat" : `chat:${id}`;
