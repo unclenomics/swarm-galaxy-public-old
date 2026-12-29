@@ -3,6 +3,7 @@ import { type CSSProperties, useSyncExternalStore } from "react";
 import { isTrustedGalaxyFrameEvent } from "./galaxyShell";
 
 export const GE_THEME_STORAGE_KEY = "galaxy.theme" as const;
+export const GE_THEME_SNAPSHOT_STORAGE_KEY = "galaxy.theme.snapshot" as const;
 
 export const GE_THEME_KEYS = [
   "void",
@@ -71,47 +72,47 @@ const RAW_THEMES: ReadonlyArray<RawThemeTuple> = [
   [
     "siberia",
     "Siberia",
-    "0d1114 161c21 26313a dfe6e8 85939b 8fb4c4 b4503c c9a27a 6f7f8a 4f6675 2f4a5a 3f4a52 7f9d93  8fb4c4 4f6675 dfe6e8 758893 c9a27a a38566 b9c9c6",
+    "060d19 0f1c2d 1d3347 f0fbff a8c3d9 67e3ff ff7169 62cdff ffaf78 9a8dff 2c4a85 466789 54efb2  67e3ff ffb576 b49aff 54efb2 f0fbff f68cd4 7096ff",
   ],
   [
     "rust",
     "Rust Belt",
-    "120e0c 1e1714 33261f ead9c4 9d8672 c8743a b23a2a c0582b 8a5a3c 6b5a52 7a3f23 514239 93884f  c8743a ead9c4 d69c71 847369 9e8d80 cbb8a3 b7a696",
+    "100e10 1e1819 342628 fff0d7 cfaf99 ff9c52 ff6168 ff7833 37cbb0 65b8df 843a20 38696c 9be275  ff9c52 46ccce ffda69 b59aff 9be275 f58ec4 fff0d7",
   ],
   [
     "olive",
     "Olive Drab",
-    "0f110c 191c13 2b301f e2dfc4 8f9276 b7a443 b2492f b9822f 77794a 596355 565c2e 454a36 8ea35a  b7a443 e2dfc4 747c6b b8b69f 989784 958738 d1c790",
+    "0b100d 151f18 283527 f7f5d7 bdc29f e5d764 ff7660 e4c742 f5994c 50c7bf 435c2a 51694d 82e4a0  e5d764 63c6ea ffa559 82e4a0 e6a5eb f7f5d7 87a1ff",
   ],
   [
     "concrete",
     "Bunker Concrete",
-    "111111 1c1c1b 323230 e6e3da 918f87 c9c2ad b8432f b08a5e 7d7a72 62666a 55534d 474744 8d9484  c9c2ad 62666a 898476 bb9c77 e6e3da 979897 b1b1ad",
+    "0f1013 1a1c21 303339 f8f6ee bec1c7 ffab45 ff7068 7098ff ff9c4d 52d4e0 284e9e 616676 67e5ae  ffab45 69adff 67e5ae ec91d0 f8f6ee 5edaed b69cff",
   ],
   [
     "oxblood",
     "Oxblood",
-    "110c0c 1d1415 332224 ecdcc8 9e8581 c89a52 d0452f b4552e 80554c 66565f 6e2a28 4d393a 8b8c66  c89a52 66565f ecdcc8 9e8581 c5bca1 826d6a 9e9c7a",
+    "12090f 23121d 3d1e2d fff0df d8adba ffc461 ff6356 ff5982 e9a75c 8c8ef1 852443 73546e a9e88e  ffc461 54d4cf f58ec6 b198ff a9e88e fff0df 72acff",
   ],
   [
     "desert",
     "Desert Test Site",
-    "14110c 201c14 373022 f0e3c2 a3957a dda23f b8462c d07f35 a88a5c 7a7b6a 8a6a2f 5a5140 96985c  dda23f 7a7b6a f0e3c2 a39a82 ccc599 d07f35 c5ae85",
+    "150e19 251926 412a30 fff0cd e3bd97 ffd16b ff7163 ffa642 ff7591 a18bff 175b6b 80564b 78e9af  ffd16b 5fd5f1 d79cff 78e9af fff0cd ff8fb8 7da3ff",
   ],
   [
     "deep",
     "Submarine",
-    "08100f 101c1b 1d302e d6e4d8 7e968d 5fae9b c2563f c58a48 6a7a6a 3f6b70 1f4d47 34494a 79a878  5fae9b d6e4d8 3f6b70 c58a48 cfc09e 688981 a6cec0",
+    "030e17 081e2a 103542 e1fbf6 9fc9ca 4ae9c4 ff7264 17d1c4 f6ad42 609aff 154d78 796041 b0e969  4ae9c4 ffb451 85a2ff e79aeb b0e969 e1fbf6 46c6ff",
   ],
   [
     "fallout",
     "Fallout",
-    "0d0f08 161a0d 282f16 e4eab8 8d9566 c6c93a c4502a c99a2a 7f7a3c 55684a 5a5e12 3f4327 9fbd3f  c6c93a 8d9566 e4eab8 c99a2a abb68c c8d888 c1c897",
+    "0a100e 151f19 28362a f2fbd8 becb99 c5fa42 ff745b a5ee23 c77ffc 3bd4cf 4d5b16 526379 5fe3a3  c5fa42 54c9ed ffa94c c39aff 5fe3a3 f2fbd8 ff97ce",
   ],
   [
     "night",
     "Night Shift",
-    "070707 0f0e0c 1e1b16 cbb58a 7d6f55 c58a2c 9c3426 8f5a22 5f5240 45454a 4a3614 2c2a25 7a7040  c58a2c 605b57 cbb58a 8a7a5e a49270 9f7025 c9a464",
+    "06050c 100f20 222039 fff0db c2b0cf ffb048 ff647a a46dff ff9b47 4abaff 483780 665684 59e0b2  ffb048 4abaff e989d4 59e0b2 fff0db aa87ff ffdd65",
   ],
 ];
 
@@ -174,6 +175,51 @@ export function getStoredGalaxyThemeId(): GalaxyThemeId {
   }
 }
 
+function parseGalaxyThemeColors(raw: unknown): GalaxyThemeColors | null {
+  if (!raw || typeof raw !== "object") return null;
+  const colorRecord = raw as Record<string, unknown>;
+  const colors = {} as Record<GalaxyThemeKey, string>;
+  for (const key of GE_THEME_KEYS) {
+    const value = colorRecord[key];
+    if (typeof value !== "string" || !HEX_COLOR_RE.test(value)) {
+      return null;
+    }
+    colors[key] = value;
+  }
+  return Object.freeze(colors);
+}
+
+function readStoredGalaxyThemeSnapshot(expectedId: GalaxyThemeId): GalaxyTheme | null {
+  const storage = getStorage();
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(GE_THEME_SNAPSHOT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== "object" || parsed.id !== expectedId) return null;
+    const colors = parseGalaxyThemeColors(parsed.colors);
+    if (colors === null) return null;
+    const base = getGalaxyThemeById(expectedId);
+    const name =
+      typeof parsed.name === "string" && parsed.name.trim().length > 0
+        ? parsed.name.trim()
+        : base.name;
+    return Object.freeze({ id: expectedId, name, colors });
+  } catch {
+    return null;
+  }
+}
+
+function readStoredGalaxyTheme(idOverride?: string | null): GalaxyTheme {
+  const id =
+    idOverride !== undefined
+      ? isGalaxyThemeId(idOverride)
+        ? idOverride
+        : DEFAULT_THEME.id
+      : getStoredGalaxyThemeId();
+  return readStoredGalaxyThemeSnapshot(id) ?? getGalaxyThemeById(id);
+}
+
 export function setStoredGalaxyThemeId(id: GalaxyThemeId): void {
   publishGalaxyTheme(getGalaxyThemeById(id));
 }
@@ -184,6 +230,10 @@ export function publishGalaxyTheme(resolved: GalaxyTheme): void {
   if (storage) {
     try {
       storage.setItem(GE_THEME_STORAGE_KEY, resolved.id);
+      storage.setItem(
+        GE_THEME_SNAPSHOT_STORAGE_KEY,
+        JSON.stringify({ id: resolved.id, name: resolved.name, colors: resolved.colors }),
+      );
     } catch {
       // Ignore storage quota or disabled-storage errors.
     }
@@ -199,18 +249,8 @@ export function parseGalaxyThemeMessage(data: unknown): GalaxyThemeMessage | nul
   if (record.type !== "sg-theme-changed") return null;
   if (!isGalaxyThemeId(record.id)) return null;
 
-  const rawColors = record.colors;
-  if (!rawColors || typeof rawColors !== "object") return null;
-  const colorRecord = rawColors as Record<string, unknown>;
-  const colors = {} as Record<GalaxyThemeKey, string>;
-
-  for (const key of GE_THEME_KEYS) {
-    const value = colorRecord[key];
-    if (typeof value !== "string" || !HEX_COLOR_RE.test(value)) {
-      return null;
-    }
-    colors[key] = value;
-  }
+  const colors = parseGalaxyThemeColors(record.colors);
+  if (colors === null) return null;
 
   const fallbackName = getGalaxyThemeById(record.id).name;
   const name =
@@ -222,7 +262,7 @@ export function parseGalaxyThemeMessage(data: unknown): GalaxyThemeMessage | nul
     type: "sg-theme-changed",
     id: record.id,
     name,
-    colors: Object.freeze(colors),
+    colors,
   };
 }
 
@@ -286,8 +326,16 @@ export function isTrustedGalaxyThemeEvent(
 }
 
 function handleStorage(event: StorageEvent) {
-  if (event.key !== null && event.key !== GE_THEME_STORAGE_KEY) return;
-  currentTheme = getGalaxyThemeById(event.newValue);
+  if (
+    event.key !== null &&
+    event.key !== GE_THEME_STORAGE_KEY &&
+    event.key !== GE_THEME_SNAPSHOT_STORAGE_KEY
+  ) {
+    return;
+  }
+  currentTheme = readStoredGalaxyTheme(
+    event.key === GE_THEME_STORAGE_KEY ? event.newValue : undefined,
+  );
   for (const listener of themeChangeListeners) listener();
 }
 
@@ -301,7 +349,10 @@ function subscribeTheme(listener: () => void) {
 }
 
 function readTheme(): GalaxyTheme {
-  return currentTheme ?? getGalaxyThemeById(getStoredGalaxyThemeId());
+  if (currentTheme === undefined) {
+    currentTheme = readStoredGalaxyTheme();
+  }
+  return currentTheme;
 }
 
 export function useGalaxyTheme(): GalaxyTheme {

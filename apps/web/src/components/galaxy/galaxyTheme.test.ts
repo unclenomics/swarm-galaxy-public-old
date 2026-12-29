@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import {
   buildGalaxyThemeStyle,
   GE_THEME_KEYS,
+  GE_THEME_SNAPSHOT_STORAGE_KEY,
   GE_THEME_STORAGE_KEY,
   GE_THEMES,
   getGalaxyThemeById,
@@ -10,6 +11,7 @@ import {
   isTrustedGalaxyThemeEvent,
   isTrustedGalaxyThemeOrigin,
   parseGalaxyThemeMessage,
+  publishGalaxyTheme,
   setStoredGalaxyThemeId,
   type GalaxyThemeId,
 } from "./galaxyTheme";
@@ -107,13 +109,14 @@ describe("GE_THEMES catalog", () => {
 
     const siberia = getGalaxyThemeById("siberia");
     expect(siberia.name).toBe("Siberia");
-    expect(siberia.colors.hull).toBe("#161c21");
-    expect(siberia.colors.room3).toBe("#7f9d93");
+    expect(siberia.colors.hull).toBe("#0f1c2d");
+    expect(siberia.colors.accent).toBe("#67e3ff");
+    expect(siberia.colors.room3).toBe("#54efb2");
 
     const night = getGalaxyThemeById("night");
     expect(night.name).toBe("Night Shift");
-    expect(night.colors.void).toBe("#070707");
-    expect(night.colors.chart7).toBe("#c9a464");
+    expect(night.colors.void).toBe("#06050c");
+    expect(night.colors.chart7).toBe("#ffdd65");
   });
 
   it("falls back to Reactor for unknown or missing theme IDs", () => {
@@ -264,7 +267,22 @@ describe("localStorage persistence and SSR safety", () => {
 
     setStoredGalaxyThemeId("desert");
     expect(storage.getItem(GE_THEME_STORAGE_KEY)).toBe("desert");
+    expect(JSON.parse(storage.getItem(GE_THEME_SNAPSHOT_STORAGE_KEY) ?? "null")).toEqual({
+      id: "desert",
+      name: "Desert Test Site",
+      colors: getGalaxyThemeById("desert").colors,
+    });
     expect(getStoredGalaxyThemeId()).toBe("desert");
+
+    const customSiberia = {
+      ...getGalaxyThemeById("siberia"),
+      colors: { ...getGalaxyThemeById("siberia").colors, accent: "#123456" },
+    };
+    publishGalaxyTheme(customSiberia);
+    expect(storage.getItem(GE_THEME_STORAGE_KEY)).toBe("siberia");
+    expect(
+      JSON.parse(storage.getItem(GE_THEME_SNAPSHOT_STORAGE_KEY) ?? "null")?.colors?.accent,
+    ).toBe("#123456");
 
     storage.setItem(GE_THEME_STORAGE_KEY, "corrupted-value");
     expect(getStoredGalaxyThemeId()).toBe("reactor");

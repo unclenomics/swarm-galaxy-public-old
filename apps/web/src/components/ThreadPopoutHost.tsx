@@ -38,6 +38,8 @@ import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { registerOpenFavoriteEditorCommand } from "./chat/OpenInPickerShortcut";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
 import { QuitHoldOverlay } from "./QuitHoldOverlay";
+import { buildGalaxyThemeStyle, useGalaxyTheme } from "./galaxy/galaxyTheme";
+import "./galaxy/galaxyTheme.css";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
@@ -149,20 +151,29 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   useEffect(() => startPopoutWindow(popout.window), [popout.window]);
   const panelAnimations = usePanelAnimationSettings();
   const broadcasting = useBroadcastMode(popout.window);
+  const theme = useGalaxyTheme();
+  const themeStyle = buildGalaxyThemeStyle(theme);
+  const [popups, setPopups] = useState<HTMLElement | null>(null);
   const composerRef = useRef<ChatComposerHandle | null>(null);
 
   if (gone) return null;
   return createPortal(
     <div
-      className="flex h-dvh min-h-0 flex-col bg-background text-foreground"
+      data-ge-theme={theme.id}
+      className="ge-theme-root dark flex h-dvh min-h-0 flex-col bg-background text-foreground"
       data-panel-animations={panelAnimations.active ? "true" : "false"}
-      style={{ "--panel-animation-duration": `${panelAnimations.durationMs}ms` } as CSSProperties}
+      style={
+        {
+          ...themeStyle,
+          "--panel-animation-duration": `${panelAnimations.durationMs}ms`,
+        } as CSSProperties
+      }
     >
       {/* React moves a title to the head of the document it is drawn in: the native window's name. */}
       <title>{broadcasting ? APP_DISPLAY_NAME : shell?.title}</title>
       <RouterContextProvider router={popoutRouter}>
         <OwnerWindowContext value={popout.window}>
-          <PortalContainerContext value={popout.popups}>
+          <PortalContainerContext value={popups ?? popout.popups}>
             <ConfirmDialogHost />
             <SharedTooltipProvider>
               <ComposerHandleContext value={composerRef}>
@@ -177,6 +188,10 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
         </OwnerWindowContext>
       </RouterContextProvider>
       <QuitHoldOverlay />
+      {createPortal(
+        <div ref={setPopups} className="ge-theme-root dark" style={themeStyle} />,
+        popout.popups,
+      )}
     </div>,
     popout.chat,
   );
