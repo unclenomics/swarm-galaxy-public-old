@@ -426,9 +426,15 @@
     color 120ms ease;
 }
 
-/* A narrow chat keeps its header for the conversation's name; the link icon stays. */
+/* A narrow chat keeps its header for the conversation's name; the link icon stays until 480px. */
 @container (width < 32rem) {
   .ge-dock-btn.ge-pair-open > span {
+    display: none;
+  }
+}
+
+@container (width < 30rem) {
+  [data-galaxy-chat-dock="window"] .ge-dock-btn.ge-pair-open {
     display: none;
   }
 }

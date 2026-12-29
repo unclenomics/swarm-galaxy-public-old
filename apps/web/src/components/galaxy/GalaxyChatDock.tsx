@@ -9,6 +9,8 @@ import {
   GaugeIcon,
   ListIcon,
   Maximize2Icon,
+  MaximizeIcon,
+  MinimizeIcon,
   MonitorIcon,
   PanelLeftIcon,
   PlusIcon,
@@ -148,7 +150,7 @@ function LayoutPicker({
           >
             <span
               aria-hidden="true"
-              className="grid h-3 w-4 gap-px @max-3xl:hidden"
+              className="grid h-3 w-4 gap-px @max-4xl:hidden"
               style={{ gridTemplateColumns: `repeat(${columns}, 1fr)` }}
             >
               {Array.from({ length: count }, (_, index) => (
@@ -187,8 +189,8 @@ function WaitingChats({
           />
         }
       >
-        <span className="@max-4xl:hidden">{label}</span>
-        <span className="tabular-nums @4xl:hidden">{`+${panes.length}`}</span>
+        <span className="@max-5xl:hidden">{label}</span>
+        <span className="tabular-nums @5xl:hidden">{`+${panes.length}`}</span>
       </MenuTrigger>
       <MenuPopup align="start">
         {panes.map((pane) => (
@@ -226,6 +228,11 @@ export function GalaxyChatDock({
   onPopOut,
   onNewWindow,
   onMove,
+  screenSwitch,
+  fullscreen,
+  onToggleFullscreen,
+  onCloseWindow,
+  needsYouPlace: needsYouPlaceOverride,
 }: {
   readonly windowId: GalaxyWindowId;
   readonly mode: GalaxyChatMode;
@@ -246,6 +253,14 @@ export function GalaxyChatDock({
   /** Opens another Chat window, with a chat if one is given. Left out where there can be none. */
   readonly onNewWindow?: ((paneId?: string) => void) | undefined;
   readonly onMove: (paneId: string, to: GalaxyWindowId) => void;
+  /** Switches this screen between Main and Chat from its own top bar. */
+  readonly screenSwitch?: { readonly onMain: () => void } | undefined;
+  readonly fullscreen?: boolean | undefined;
+  /** Toggles full screen on this screen only. */
+  readonly onToggleFullscreen?: (() => void) | undefined;
+  /** Closes this secondary window (Windows/Linux frameless windows). */
+  readonly onCloseWindow?: (() => void) | undefined;
+  readonly needsYouPlace?: "page" | "window" | `window:${string}` | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -257,7 +272,8 @@ export function GalaxyChatDock({
   const threads = sortThreads(filterSearchableThreads(useVisibleThreadShells(true)), sortOrder);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const needsYouPlace =
-    mode !== "window" ? "page" : windowId === null ? "window" : (`window:${windowId}` as const);
+    needsYouPlaceOverride ??
+    (mode !== "window" ? "page" : windowId === null ? "window" : (`window:${windowId}` as const));
   const panes = useGalaxyPaneGroup(windowId, (group) => group.panes);
   const layout = useGalaxyPaneGroup(windowId, (group) => group.layout);
   const activeId = useGalaxyPaneGroup(windowId, (group) => group.activeId);
@@ -371,7 +387,7 @@ export function GalaxyChatDock({
       <PortalContainerContext value={popups ?? undefined}>
         <WorkspacePageHeader
           // Next to the board, the window's own buttons are over the board.
-          electron={mode === "cover"}
+          electron={mode === "cover" || mode === "window"}
           data-galaxy-chat-bar=""
           className={cn(
             "h-10! min-h-10! gap-1.5 border-b border-(--line-strong) bg-(--bg-deck) @max-md:gap-0.5 @max-md:pr-1!",
@@ -397,9 +413,37 @@ export function GalaxyChatDock({
               </button>
             }
           />
-          <span className="shrink-0 px-1 font-(family-name:--ge-font-display) text-lg font-bold tracking-wide text-(--ink-primary) uppercase @max-4xl:hidden">
-            {gt({ context: "the part of the app with the chats" })`Chat`}
-          </span>
+          {screenSwitch ? (
+            <div
+              role="group"
+              aria-label={gt`Screen mode`}
+              data-galaxy-screen-switch=""
+              className="flex shrink-0 items-center rounded-xs border border-(--line-default)"
+            >
+              <BarButton
+                label={gt`Switch this screen to Main`}
+                active={false}
+                onClick={screenSwitch.onMain}
+                data-galaxy-screen-kind="main"
+                className="border-0 px-1.5"
+              >
+                {gt`Main`}
+              </BarButton>
+              <BarButton
+                label={gt({ context: "the part of the app with the chats" })`Chat`}
+                active={true}
+                onClick={() => undefined}
+                data-galaxy-screen-kind="chat"
+                className="border-0 px-1.5"
+              >
+                {gt({ context: "the part of the app with the chats" })`Chat`}
+              </BarButton>
+            </div>
+          ) : (
+            <span className="shrink-0 px-1 font-(family-name:--ge-font-display) text-lg font-bold tracking-wide text-(--ink-primary) uppercase @max-4xl:hidden">
+              {gt({ context: "the part of the app with the chats" })`Chat`}
+            </span>
+          )}
           {beside ? null : <LayoutPicker layout={layout} onPick={pickLayout} />}
           <GalaxyLayoutMenu
             windowId={windowId}
@@ -421,10 +465,10 @@ export function GalaxyChatDock({
             onClick={() => openCommandPalette()}
             // The narrowest chat has no room for it, and a window of its own also has the layouts in
             // this bar. Its key and the list still find chats.
-            className={beside ? "@max-[25rem]:hidden!" : "@max-[31rem]:hidden!"}
+            className={beside ? "@max-[25rem]:hidden!" : "@max-2xl:hidden!"}
           >
             <SearchIcon className="size-3.5" aria-hidden="true" />
-            <span className="@max-5xl:hidden">{gt({
+            <span className="@max-6xl:hidden">{gt({
               context: "button that opens search",
             })`Find`}</span>
           </BarButton>
@@ -445,7 +489,7 @@ export function GalaxyChatDock({
             aria-haspopup="dialog"
             data-galaxy-header-usage=""
             // Only where the rest of the bar leaves room. The board has the same button.
-            className={beside ? "@max-[26rem]:hidden!" : "@max-3xl:hidden!"}
+            className={beside ? "@max-[26rem]:hidden!" : "@max-4xl:hidden!"}
           >
             <GaugeIcon className="size-3.5" aria-hidden="true" />
           </BarButton>
@@ -454,12 +498,32 @@ export function GalaxyChatDock({
               label={mode === "window" ? gt`Back to the main window` : gt`Open in its own window`}
               onClick={onPopOut}
               data-galaxy-dock-float=""
+              {...(mode === "window" ? { className: "@max-[30rem]:hidden!" } : {})}
             >
               {mode === "window" ? (
                 <ArrowLeftToLineIcon className="size-3.5" aria-hidden="true" />
               ) : (
                 <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
               )}
+            </BarButton>
+          ) : null}
+          {!beside && onToggleFullscreen ? (
+            <BarButton
+              label={fullscreen ? gt`Exit full screen` : gt`Enter full screen`}
+              active={fullscreen === true}
+              onClick={onToggleFullscreen}
+              data-galaxy-screen-fullscreen=""
+            >
+              {fullscreen ? (
+                <MinimizeIcon className="size-3.5" aria-hidden="true" />
+              ) : (
+                <MaximizeIcon className="size-3.5" aria-hidden="true" />
+              )}
+            </BarButton>
+          ) : null}
+          {mode === "window" && onCloseWindow ? (
+            <BarButton label={gt`Close window`} onClick={onCloseWindow} data-galaxy-window-close="">
+              <XIcon className="size-3.5" aria-hidden="true" />
             </BarButton>
           ) : null}
           {beside ? (

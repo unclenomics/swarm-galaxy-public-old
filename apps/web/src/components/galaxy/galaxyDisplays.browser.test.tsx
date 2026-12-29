@@ -14,6 +14,7 @@ import {
 } from "../../../test/fakeEnvironment";
 import { openApp } from "../../../test/openApp";
 import { useComposerDraftStore } from "../../composerDraftStore";
+import { readStoredPanes } from "./galaxyPaneStorage";
 import { useGalaxyPaneStore } from "./galaxyPaneStore";
 
 vi.mock("~/environments/primary/auth", { spy: true });
@@ -39,29 +40,48 @@ const forest = threadWithHistory("forest", 1);
 const HARBOR = { environmentId: ENVIRONMENT_ID, threadId: harbor.id };
 
 /** The Galaxy page in a desktop window whose monitors the test plugs and unplugs. */
-async function openGalaxy(monitors: number, width: number, height: number) {
-  localStorage.clear();
-  useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
-  useGalaxyPaneStore.setState({
-    panes: [{ id: "harbor", target: { kind: "server", threadRef: HARBOR } }],
-    layout: 1,
-    activeId: "harbor",
-    fullId: null,
-    used: ["harbor"],
-    closed: [],
-  });
-  localStorage.setItem(
-    "swarm-galaxy:view",
-    JSON.stringify({ environmentId: null, chatOpen: true, chatThreadKey: null }),
-  );
-  // What the small chat of the last version had saved.
-  localStorage.setItem(
-    "swarm-galaxy:chat-drafts:v1",
-    JSON.stringify({ state: { text: { "environment-render:harbor": "Half a" } }, version: 0 }),
-  );
+async function openGalaxy(
+  monitors: number,
+  width: number,
+  height: number,
+  options?: { readonly preserveStorage?: boolean },
+) {
+  if (!options?.preserveStorage) {
+    localStorage.clear();
+    useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
+    useGalaxyPaneStore.setState({
+      panes: [{ id: "harbor", target: { kind: "server", threadRef: HARBOR } }],
+      layout: 1,
+      activeId: "harbor",
+      fullId: null,
+      used: ["harbor"],
+      closed: [],
+      windows: [],
+      inUse: null,
+    });
+    localStorage.setItem(
+      "swarm-galaxy:view",
+      JSON.stringify({ environmentId: null, chatOpen: true, chatThreadKey: null }),
+    );
+    // What the small chat of the last version had saved.
+    localStorage.setItem(
+      "swarm-galaxy:chat-drafts:v1",
+      JSON.stringify({ state: { text: { "environment-render:harbor": "Half a" } }, version: 0 }),
+    );
+  } else {
+    useGalaxyPaneStore.setState(
+      readStoredPanes(localStorage.getItem("swarm-galaxy:panes:v1")),
+      true,
+    );
+  }
   await using stack = new AsyncDisposableStack();
   let count = monitors;
   const listeners = new Set<(count: number) => void>();
+  const fullscreenByWindow = new Map<string | undefined, boolean>();
+  const fullscreenListeners = new Set<{
+    readonly frameName: string | undefined;
+    readonly listener: (fullscreen: boolean) => void;
+  }>();
   const windows: Window[] = [];
   const realOpen = window.open.bind(window);
   const open = vi.spyOn(window, "open").mockImplementation((url, name, features) => {
@@ -79,6 +99,22 @@ async function openGalaxy(monitors: number, width: number, height: number) {
     allowThreadPopout: async () => {},
     revealThreadPopout: async () => {},
     revealWindow: reveal,
+    getWindowFullscreenState: () => fullscreenByWindow.get(undefined) === true,
+    setWindowFullscreen: async (fullscreen: boolean, frameName?: string) => {
+      fullscreenByWindow.set(frameName, fullscreen);
+      for (const entry of fullscreenListeners) {
+        if (entry.frameName === frameName) entry.listener(fullscreen);
+      }
+      return fullscreen;
+    },
+    onWindowFullscreenStateChange: (
+      listener: (fullscreen: boolean) => void,
+      frameName?: string,
+    ) => {
+      const entry = { frameName, listener };
+      fullscreenListeners.add(entry);
+      return () => fullscreenListeners.delete(entry);
+    },
     getWindowZoomFactor: () => 1,
     getLocalEnvironmentEnabled: () => true,
     getLocalEnvironmentBearerToken: async () => "render",
@@ -114,11 +150,14 @@ async function openGalaxy(monitors: number, width: number, height: number) {
     windows.find(
       (child) => !child.closed && child.document.querySelector("[data-galaxy-chat-dock]"),
     );
+  const openWindows = () => windows.filter((child) => !child.closed);
   return {
     app,
     screen,
     reveal,
-    windows: () => windows.filter((child) => !child.closed).length,
+    openWindows,
+    fullscreenOf: (frameName?: string) => fullscreenByWindow.get(frameName) === true,
+    windows: () => openWindows().length,
     chatWindow,
     chatWindowOpens: async () => {
       await vi.waitFor(() => expect(chatWindow()).toBeDefined());
@@ -222,3 +261,123 @@ it.each([
     await until(() => expect(messageBox(document)!.textContent).toBe(""));
   },
 );
+
+const fromScreenBoard = (host: Window, data: object) => {
+  const frame = host.document.querySelector<HTMLIFrameElement>("iframe[data-galaxy-board-frame]")!;
+  host.dispatchEvent(
+    new MessageEvent("message", {
+      data,
+      source: frame.contentWindow,
+      origin: window.location.origin,
+    }),
+  );
+};
+
+it("runs three screens as Main or Chat with no extra top strip, per-screen full screen, and restart persistence", async () => {
+  let screen2Name = "";
+  let screen3Name = "";
+  {
+    const galaxy = await openGalaxy(3, 1280, 640);
+    await using _app = galaxy.app;
+    await until(() => expect(galaxy.windows()).toBe(2));
+    const [win2, win3] = galaxy.openWindows();
+    screen2Name = win2!.name;
+    screen3Name = win3!.name;
+    expect(screen2Name).toMatch(/^sg-workspace-chat-\d+$/);
+    expect(screen3Name).toMatch(/^sg-workspace-backlog-\d+$/);
+
+    // No extra top strip anywhere across all three screens.
+    for (const host of [window, win2!, win3!]) {
+      expect(host.document.querySelector("[data-galaxy-window]")).toBeNull();
+    }
+
+    // Default 3-screen layout: Screen 1 Main, Screen 2 Chat, Screen 3 Main.
+    await until(() => {
+      expect(document.querySelector("iframe[data-galaxy-board-frame]")).not.toBeNull();
+      expect(win2!.document.querySelector("[data-galaxy-chat-dock]")).not.toBeNull();
+      expect(win3!.document.querySelector("iframe[data-galaxy-board-frame]")).not.toBeNull();
+    });
+
+    // Switch Screen 3 (Main) to Chat from its own board top bar -> two Chat screens now.
+    fromScreenBoard(win3!, { type: "sg-screen-switch", kind: "chat" });
+    await until(() => {
+      expect(win3!.document.querySelector("[data-galaxy-chat-dock]")).not.toBeNull();
+      expect(win3!.document.querySelector("iframe[data-galaxy-board-frame]")).toBeNull();
+    });
+
+    // Screen 1 is now the last Main and cannot be switched away to Chat.
+    fromScreenBoard(window, { type: "sg-screen-switch", kind: "chat" });
+    expect(document.querySelector("iframe[data-galaxy-board-frame]")).not.toBeNull();
+    expect(document.querySelector("[data-galaxy-chat-dock]")).toBeNull();
+
+    // Two Chat screens each hold their own chats: Screen 2 keeps harbor, Screen 3 opens forest.
+    await until(() => expect(win2!.document.body.textContent).toContain("Answer 1 for harbor"));
+    const forestRow = await until(() => {
+      const btn = Array.from(
+        win3!.document.querySelectorAll<HTMLElement>(
+          "[data-galaxy-chat-threads] [role='button'], [data-galaxy-chat-threads] button",
+        ),
+      ).find((el) => el.textContent?.includes("Thread forest"));
+      expect(btn).toBeTruthy();
+      return btn!;
+    });
+    forestRow.click();
+    await until(() => expect(win3!.document.body.textContent).toContain("Answer 0 for forest"));
+    expect(win2!.document.body.textContent).not.toContain("Answer 0 for forest");
+
+    // Switch Screen 2 from Chat to Main using its own top bar button.
+    const toMainOn2 = win2!.document.querySelector<HTMLButtonElement>(
+      "[data-galaxy-screen-switch] [data-galaxy-screen-kind='main']",
+    )!;
+    expect(toMainOn2).not.toBeNull();
+    toMainOn2.click();
+    await until(() => {
+      expect(win2!.document.querySelector("iframe[data-galaxy-board-frame]")).not.toBeNull();
+      expect(win2!.document.querySelector("[data-galaxy-chat-dock]")).toBeNull();
+    });
+
+    // Now Screen 1 can switch to Chat (Screen 2 is Main), and Screen 2 becomes the last Main.
+    fromScreenBoard(window, { type: "sg-screen-switch", kind: "chat" });
+    await until(() => {
+      expect(document.querySelector("[data-galaxy-chat-dock]")).not.toBeNull();
+      expect(document.querySelector("iframe[data-galaxy-board-frame]")).toBeNull();
+    });
+    // Screen 2 is the last Main and refuses to switch to Chat.
+    fromScreenBoard(win2!, { type: "sg-screen-switch", kind: "chat" });
+    expect(win2!.document.querySelector("iframe[data-galaxy-board-frame]")).not.toBeNull();
+
+    // Full screen acts on each screen individually.
+    document.querySelector<HTMLButtonElement>("[data-galaxy-screen-fullscreen]")!.click();
+    await until(() => expect(galaxy.fullscreenOf(undefined)).toBe(true));
+    expect(galaxy.fullscreenOf(screen2Name)).toBe(false);
+    expect(galaxy.fullscreenOf(screen3Name)).toBe(false);
+
+    fromScreenBoard(win2!, { type: "sg-screen-fullscreen" });
+    await until(() => expect(galaxy.fullscreenOf(screen2Name)).toBe(true));
+    expect(galaxy.fullscreenOf(screen3Name)).toBe(false);
+
+    win3!.document.querySelector<HTMLButtonElement>("[data-galaxy-screen-fullscreen]")!.click();
+    await until(() => expect(galaxy.fullscreenOf(screen3Name)).toBe(true));
+
+    // Exit fullscreen on Screen 2 only; Screens 1 and 3 stay fullscreen.
+    fromScreenBoard(win2!, { type: "sg-screen-fullscreen" });
+    await until(() => expect(galaxy.fullscreenOf(screen2Name)).toBe(false));
+    expect(galaxy.fullscreenOf(undefined)).toBe(true);
+    expect(galaxy.fullscreenOf(screen3Name)).toBe(true);
+  }
+
+  // After a restart, the 3-screen Main/Chat layout and each Chat screen's own chats come back.
+  {
+    const restarted = await openGalaxy(3, 1280, 640, { preserveStorage: true });
+    await using _app = restarted.app;
+    await until(() => expect(restarted.windows()).toBe(2));
+    const [win2, win3] = restarted.openWindows();
+    await until(() => {
+      expect(document.querySelector("[data-galaxy-chat-dock]")).not.toBeNull();
+      expect(win2!.document.querySelector("iframe[data-galaxy-board-frame]")).not.toBeNull();
+      expect(win3!.document.querySelector("[data-galaxy-chat-dock]")).not.toBeNull();
+    });
+    await until(() => expect(document.body.textContent).toContain("Answer 1 for harbor"));
+    await until(() => expect(win3!.document.body.textContent).toContain("Answer 0 for forest"));
+  }
+});
