@@ -45,9 +45,11 @@ function useSubmission() {
 export function GalaxyNewTicket({
   environmentId,
   onCreated,
+  defaultOpen = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly onCreated: (id: string) => void;
+  readonly defaultOpen?: boolean;
 }) {
   const gt = useGT();
   const allowed = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -83,7 +85,7 @@ export function GalaxyNewTicket({
   }
 
   return (
-    <details className="rounded-xl border bg-card p-3 text-sm">
+    <details open={defaultOpen} className="rounded-xl border bg-card p-3 text-sm">
       <summary className="cursor-pointer font-medium">{gt`Create ticket`}</summary>
       <form className="mt-3 grid gap-3" onSubmit={save}>
         <fieldset disabled={busy} className="grid gap-2">
