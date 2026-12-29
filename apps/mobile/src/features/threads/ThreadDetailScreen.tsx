@@ -64,7 +64,6 @@ import {
   type NativeLayoutMetrics,
 } from "../../lib/reserved-regions";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
-import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type {
   EnvironmentId,
@@ -164,11 +163,7 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { collectProviderUsageLimits } from "@t3tools/shared/usageLimits";
 import type { ComposerEditorHandle } from "../../components/ComposerEditor";
 import type { StatusTone } from "../../components/StatusPill";
-import {
-  getComposerDraftSnapshot,
-  setFreshSessionPending,
-  insertComposerCitation,
-} from "../../state/use-composer-drafts";
+import { getComposerDraftSnapshot, setFreshSessionPending } from "../../state/use-composer-drafts";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import type { ComposerMediaSource } from "../../lib/composerImages";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
@@ -595,7 +590,7 @@ function ThreadDetailBody(
   const navigation = useNavigation();
   const openLinkedThread = useOpenLinkedThread();
   const openInspector = useOpenThreadInspector();
-  const { session: voiceInputSession, pendingSendOwnerKey } = useGlobalVoiceInput();
+  const { session: voiceInputSession } = useGlobalVoiceInput();
   const reportedModelSelection = useThreadReportedModelSelection(props.selectedThreadDetailRef);
   const deviceSupportEnabled =
     !props.draftMode && props.serverConfig?.settings.enableDeviceSupport === true;
@@ -1724,26 +1719,6 @@ function ThreadDetailBody(
     composerEditorRef.current?.blur();
   };
 
-  const canCiteInThread =
-    props.composerDraftKey !== null &&
-    !isProviderSubagent &&
-    !composerSlotHidden &&
-    !props.draftMode?.interactionLocked;
-  const canCiteAssistantText =
-    canCiteInThread && !props.isSavingQueuedEdit && pendingSendOwnerKey !== props.composerDraftKey;
-  const handleCiteAssistantText = useStableCallback((citation: AssistantCitation) => {
-    if (!canCiteAssistantText || props.composerDraftKey === null) return false;
-    if (!insertComposerCitation(props.composerDraftKey, citation)) {
-      Dialog.alert(
-        gt`Could not add quote`,
-        gt`This quote would make the message too long to send. Shorten the draft or select less text.`,
-      );
-      return false;
-    }
-    composerEditorRef.current?.focus();
-    return true;
-  });
-
   const handleUseArtifactTemplate = useStableCallback((template: CodexArtifactTemplate) => {
     const draftMessage =
       props.composerDraftKey === null ? "" : getComposerDraftSnapshot(props.composerDraftKey).text;
@@ -1901,8 +1876,6 @@ function ThreadDetailBody(
     onHeaderMaterialVisibilityChange: props.onHeaderMaterialVisibilityChange,
     onIsAtEndChange: setIsAtEnd,
     skills: selectedProviderSkills,
-    canCiteInThread,
-    onCiteAssistantText: canCiteAssistantText ? handleCiteAssistantText : undefined,
     onAttachPreviewFile:
       props.canOperateThread &&
       !isProviderSubagent &&

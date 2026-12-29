@@ -54,7 +54,6 @@ import {
   type RunId,
   type ThreadId,
   type TurnItemId,
-  MessageId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE } from "@t3tools/contracts/orchestrationV2";
@@ -530,7 +529,7 @@ export type ViewedImageRenderer = (
 
 export type RenderReasoning = (
   text: string,
-  options?: { readonly sourceId?: MessageId; readonly copyThought?: boolean },
+  options?: { readonly copyThought?: boolean },
 ) => ReactNode;
 
 interface ThreadWorkLogProps {
@@ -603,9 +602,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
         environmentId={props.environmentId}
         workspaceRoot={props.workspaceRoot}
         markdown={plan.markdown}
-        renderMarkdown={(text) =>
-          props.renderReasoning(text, { sourceId: MessageId.make(plan.id) })
-        }
+        renderMarkdown={(text) => props.renderReasoning(text)}
       />
     );
   }

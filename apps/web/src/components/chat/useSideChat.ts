@@ -43,14 +43,10 @@ export type SideChatMessage = Pick<
   readonly draftAttachments: ReadonlyArray<{ readonly id: string }>;
 };
 
-/** What a new side chat starts with: a message it sends, or a prompt left unsent in its composer. */
-type SideChatStart = { readonly message?: SideChatMessage; readonly draft?: string };
-
 /**
  * Starts side chats from `threadRef`, or offers none when it is null. `open` forks the thread,
  * sends `message` with `readSettings()` and shows the tab; it resolves false when the side chat did
- * not start. `openDraft` leaves `draft` unsent in the side chat's composer instead, and returns false
- * at once when another side chat is still starting, so the caller can keep what it would have sent.
+ * not start.
  */
 export function useSideChat(input: {
   readonly threadRef: ScopedThreadRef | null;
@@ -83,11 +79,10 @@ export function useSideChat(input: {
   };
   const start = async (
     threadRef: ScopedThreadRef,
-    content: SideChatStart,
+    message: SideChatMessage | undefined,
     openPanel: ReturnType<typeof startPanelOpen>,
     reuseUnconfirmed = true,
   ): Promise<boolean> => {
-    const { message, draft } = content;
     const { runtimeMode, modelSelection } = input.readSettings();
     const readShell = (targetThreadId: ThreadId) =>
       readThreadShell(scopeThreadRef(threadRef.environmentId, targetThreadId));
@@ -158,7 +153,7 @@ export function useSideChat(input: {
     }
     // A reused fork-only side chat not yet loaded at the retry may turn out to have its own run.
     if (reused !== null && sideChatHasStarted(sideChat)) {
-      return start(threadRef, content, openPanel, false);
+      return start(threadRef, message, openPanel, false);
     }
     // A recovered fork may belong to another client even if it still has no messages.
     const discard = () => {
@@ -212,26 +207,20 @@ export function useSideChat(input: {
     } else {
       const drafts = useComposerDraftStore.getState();
       if (modelSelection !== undefined) drafts.setModelSelection(targetRef, modelSelection);
-      if (draft !== undefined) drafts.setPrompt(targetRef, draft);
     }
     openPanel(() => useRightPanelStore.getState().openThread(threadRef, targetThreadId));
     return true;
   };
-  const begin = async (content: SideChatStart) => {
+  const begin = async (message?: SideChatMessage) => {
     const { threadRef } = input;
     if (!threadRef || pendingRef.current) return false;
     pendingRef.current = true;
-    return start(threadRef, content, startPanelOpen()).finally(() => {
+    return start(threadRef, message, startPanelOpen()).finally(() => {
       pendingRef.current = false;
     });
   };
   return {
     available: input.threadRef !== null,
-    open: useStableCallback((message?: SideChatMessage) => begin(message ? { message } : {})),
-    openDraft: useStableCallback((draft: string) => {
-      if (!input.threadRef || pendingRef.current) return false;
-      void begin({ draft });
-      return true;
-    }),
+    open: useStableCallback(begin),
   };
 }

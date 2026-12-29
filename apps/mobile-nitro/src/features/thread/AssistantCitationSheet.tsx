@@ -509,16 +509,6 @@ function passageCitation(
   };
 }
 
-export function citeSelection(
-  source: CitationSource,
-  onQuote: (citation: AssistantCitation) => void,
-) {
-  return (text: string, start: number, end: number) => {
-    const citation = passageCitation(source, text, selectedCitationPassage(text, start, end));
-    if (citation) onQuote(citation);
-  };
-}
-
 function QuoteAssistantMessageContent(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
