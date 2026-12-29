@@ -69,16 +69,22 @@ let clientSettingsPersistenceQueue: Promise<void> = Promise.resolve();
 let deferredClientSettingsPatchCount = 0;
 let unsubscribeOtherTabClientSettings: (() => void) | null = null;
 
-function emitClientSettingsChange() {
-  for (const listener of clientSettingsListeners) {
-    listener();
+/**
+ * Calls the listeners there are now. An atom that refreshes itself subscribes again while it is
+ * called, and a loop over the set itself would then reach the new listener too, without end.
+ */
+function notifyListeners(listeners: ReadonlySet<() => void>) {
+  for (const listener of Array.from(listeners)) {
+    if (listeners.has(listener)) listener();
   }
 }
 
+function emitClientSettingsChange() {
+  notifyListeners(clientSettingsListeners);
+}
+
 function emitClientSettingsHydrationChange() {
-  for (const listener of clientSettingsHydrationListeners) {
-    listener();
-  }
+  notifyListeners(clientSettingsHydrationListeners);
 }
 
 function getClientSettingsSnapshot(): ClientSettings {
