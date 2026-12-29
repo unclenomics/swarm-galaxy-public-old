@@ -29,6 +29,7 @@ import {
   watchWorktreeLayoutApproval,
 } from "../../worktreeLayoutApproval";
 import { readPromptQueue, subscribePromptQueue } from "../desktop/SshPasswordPromptDialog";
+import { leaveBoardFullScreen } from "./galaxyFullScreen";
 import { type WorkerQuestion, workerQuestionsAtom } from "./galaxyNeedsYouBoard";
 import { type NeedsYouChat, needsYouChats, type NeedsYouOrder } from "./needsYou.logic";
 
@@ -360,6 +361,7 @@ export function openNeedsYou(place: NeedsYouPlace = "page"): "here" | "elsewhere
     shown.bringForward();
     return "elsewhere";
   }
+  if (place === "page") leaveBoardFullScreen();
   list.setOpen(true, place);
   return "here";
 }

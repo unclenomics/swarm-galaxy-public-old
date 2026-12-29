@@ -25,6 +25,7 @@ import { GalaxyBoardDictation } from "./GalaxyBoardDictation";
 import { GalaxyChatDock } from "./GalaxyChatDock";
 import { GalaxyFpsCounter } from "./GalaxyFpsCounter";
 import { GalaxyLayoutRequests } from "./GalaxyLayoutRequests";
+import { boardFillsScreen, leaveBoardFullScreen } from "./galaxyFullScreen";
 import { GalaxyNeedsYou, NeedsYouButton, openNeedsYou } from "./GalaxyNeedsYou";
 import { GalaxyWindow, type GalaxyWindowView, useGalaxyWindows } from "./GalaxyWindows";
 import { useBoardEnvironment } from "./galaxyBoardEnvironment";
@@ -153,6 +154,7 @@ function BoardFrame({
   onRetry,
   onOpenSettings,
   onShellOpen,
+  onNeedsYou,
   onTicketNames,
   onSwitchToChat,
   onToggleFullscreen,
@@ -167,6 +169,7 @@ function BoardFrame({
   readonly paused: boolean;
   readonly onRetry: () => void;
   readonly onOpenSettings: () => void;
+  readonly onNeedsYou: () => void;
   readonly onShellOpen: (message: GalaxyShellOpenMessage) => void;
   readonly onTicketNames: (names: ReadonlyMap<string, string>) => void;
   readonly onSwitchToChat: () => void;
@@ -196,6 +199,7 @@ function BoardFrame({
     readonly origin: string | null;
   }>({ active: false, origin: null });
 
+  const handleNeedsYou = useEffectEvent(onNeedsYou);
   const handleShellOpen = useEffectEvent(onShellOpen);
   const handleTicketNames = useEffectEvent(onTicketNames);
   const handleSwitchToChat = useEffectEvent(onSwitchToChat);
@@ -218,7 +222,7 @@ function BoardFrame({
     const onMessage = (event: MessageEvent) => {
       const frame = iframeRef.current;
       if (!isTrustedGalaxyFrameEvent(event, frame, window.location.href)) return;
-      if (receiveNeedsYouBoardMessage(event.data, frame, () => openNeedsYou())) return;
+      if (receiveNeedsYouBoardMessage(event.data, frame, handleNeedsYou)) return;
       if (
         event.data?.type === "sg-shell-new-chat-support" ||
         event.data?.type === "sg-shell-usage-support"
@@ -427,6 +431,15 @@ export function GalaxyPage({
     return "galaxy";
   };
 
+  const mainBoardFull = () => screen1.kind === "main" && displays.mainFullscreenNow();
+  const uncoverMain = () => {
+    if (boardFillsScreen()) leaveBoardFullScreen();
+    else if (mainBoardFull()) void displays.toggleFullscreen("galaxy");
+  };
+  const handleNeedsYou = () => {
+    if (openNeedsYou() === "here" && mainBoardFull()) void displays.toggleFullscreen("galaxy");
+  };
+
   const revealChatGroup = (windowId: GalaxyWindowId) => {
     displays.revealHost(hostViewForChat(windowId));
   };
@@ -493,8 +506,10 @@ export function GalaxyPage({
     }
     const inUse = useGalaxyPaneStore.getState().inUse;
     const hostView = hostViewForChat(inUse);
-    if (hostView === "galaxy") void window.desktopBridge?.revealWindow();
-    else displays.raise(hostView);
+    if (hostView === "galaxy") {
+      uncoverMain();
+      void window.desktopBridge?.revealWindow();
+    } else displays.raise(hostView);
     void startNewThreadFromContext({
       activeDraftThread: newThread.activeDraftThread,
       activeThread: newThread.activeThread ?? undefined,
@@ -509,12 +524,14 @@ export function GalaxyPage({
     setReloads((count) => count + 1);
   };
   const openSettings = () => {
+    uncoverMain();
     if (displays.multiple) void window.desktopBridge?.revealWindow();
     void navigate({ to: "/settings" });
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves text saved by the chat this one replaced, once
   useEffect(moveOldUnsentText, []);
   const openUsage = () => {
+    uncoverMain();
     if (displays.multiple || displays.chat) void window.desktopBridge?.revealWindow();
     void navigate({ to: "/usage" });
   };
@@ -536,6 +553,7 @@ export function GalaxyPage({
       extraChatWindows.some((entry) => entry.id === current && !entry.folded)
         ? current
         : (chatScreens[0]?.chatId ?? null);
+    if (hostViewForChat(targetGroup) === "galaxy") uncoverMain();
     chats
       .of(targetGroup)
       .open(
@@ -548,8 +566,10 @@ export function GalaxyPage({
       setChatOpen(true);
       return;
     }
+    const covered = mainBoardFull() || boardFillsScreen();
+    if (message.target === "chat" && message.open !== false && covered) uncoverMain();
     applyGalaxyShellOpenMessage(message, {
-      chatOpen,
+      chatOpen: chatOpen && !covered,
       setChatOpen,
       openSettings,
       openUsage,
@@ -678,6 +698,7 @@ export function GalaxyPage({
           paused={paused}
           onRetry={reload}
           onOpenSettings={openSettings}
+          onNeedsYou={handleNeedsYou}
           onShellOpen={handleShellOpen}
           onTicketNames={setTicketNames}
           onSwitchToChat={() => handleSwitchScreen(screen.id, "chat")}
@@ -848,6 +869,7 @@ export function GalaxyPage({
                 paused={paused || boardCovered}
                 onRetry={reload}
                 onOpenSettings={openSettings}
+                onNeedsYou={handleNeedsYou}
                 onShellOpen={handleShellOpen}
                 onTicketNames={setTicketNames}
                 onSwitchToChat={() => handleSwitchScreen("1", "chat")}

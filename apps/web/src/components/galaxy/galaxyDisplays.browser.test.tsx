@@ -446,3 +446,75 @@ it("runs three screens as Main or Chat with no extra top strip, per-screen full 
     await until(() => expect(win3!.document.body.textContent).toContain("Answer 0 for forest"));
   }
 });
+
+function fillScreenWithBoard() {
+  let filling: Element | null = board();
+  Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => filling });
+  const exit = vi.spyOn(document, "exitFullscreen").mockImplementation(async () => {
+    filling = null;
+  });
+  return {
+    fills: () => filling !== null,
+    again: () => {
+      filling = board();
+    },
+    [Symbol.dispose]: () => {
+      exit.mockRestore();
+      Reflect.deleteProperty(document, "fullscreenElement");
+    },
+  };
+}
+
+it("shows what a full screen board opens in its own window", async () => {
+  const galaxy = await openGalaxy(1, 1280, 640);
+  await using _app = galaxy.app;
+  await until(() => expect(messageBox(document)?.textContent).toBe("Half a"));
+  using screen = fillScreenWithBoard();
+
+  // The chat is open behind the board. Its button shows it instead of closing it.
+  fromScreenBoard(window, { type: "sg-shell-open", target: "chat" });
+  await until(() => expect(screen.fills()).toBe(false));
+  expect(messageBox(document)?.textContent).toBe("Half a");
+
+  for (const message of [
+    { type: "sg-shell-open", target: "thread", ...HARBOR },
+    { type: "sg-shell-open", target: "thread", environmentId: ENVIRONMENT_ID, threadId: forest.id },
+    { type: "sg-needs-you-open" },
+    { type: "sg-shell-open", target: "new-chat" },
+    { type: "sg-shell-open", target: "usage" },
+    { type: "sg-shell-open", target: "settings" },
+  ]) {
+    screen.again();
+    fromScreenBoard(window, message);
+    await until(() => expect(screen.fills(), JSON.stringify(message)).toBe(false));
+  }
+});
+
+it("keeps the board full screen while the chats have a window of their own", async () => {
+  const galaxy = await openGalaxy(2, 1280, 640);
+  await using _app = galaxy.app;
+  const popped = await galaxy.chatWindowOpens();
+  await until(() => expect(messageBox(popped)?.textContent).toBe("Half a"));
+  using screen = fillScreenWithBoard();
+
+  fromScreenBoard(window, { type: "sg-shell-open", target: "chat" });
+  fromScreenBoard(window, {
+    type: "sg-shell-open",
+    target: "thread",
+    environmentId: ENVIRONMENT_ID,
+    threadId: forest.id,
+  });
+  await until(() => expect(popped.body.textContent).toContain("Answer 0 for forest"));
+  expect(screen.fills()).toBe(true);
+});
+
+it("uncovers a docked chat when the desktop window is full screen", async () => {
+  const galaxy = await openGalaxy(1, 1280, 640);
+  await using _app = galaxy.app;
+  await until(() => expect(messageBox(document)?.textContent).toBe("Half a"));
+  fromScreenBoard(window, { type: "sg-screen-fullscreen" });
+  await until(() => expect(galaxy.fullscreenOf()).toBe(true));
+  fromScreenBoard(window, { type: "sg-shell-open", target: "chat" });
+  await until(() => expect(galaxy.fullscreenOf()).toBe(false));
+  expect(messageBox(document)?.textContent).toBe("Half a");
+});

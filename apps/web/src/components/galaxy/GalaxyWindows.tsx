@@ -415,6 +415,8 @@ export function useGalaxyWindows({
     popOutChat: hasWindows
       ? () => controls.current?.popOutChat() ?? Promise.resolve(false)
       : undefined,
+    // A board command can arrive before React paints the last window event.
+    mainFullscreenNow: () => fullscreenRef.current.galaxy === true,
     isFullscreen: (view: GalaxyWindowView) => fullscreenByView[view] === true,
     toggleFullscreen,
     hasWindows,
