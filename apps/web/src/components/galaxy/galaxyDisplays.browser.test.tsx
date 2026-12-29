@@ -14,6 +14,7 @@ import {
 } from "../../../test/fakeEnvironment";
 import { openApp } from "../../../test/openApp";
 import { useComposerDraftStore } from "../../composerDraftStore";
+import { getGalaxyThemeById } from "./galaxyTheme";
 import { readStoredPanes } from "./galaxyPaneStorage";
 import { useGalaxyPaneStore } from "./galaxyPaneStore";
 
@@ -272,6 +273,52 @@ const fromScreenBoard = (host: Window, data: object) => {
     }),
   );
 };
+
+it("refreshes screen colors on Main to Chat and back, even for the same theme id", async () => {
+  const galaxy = await openGalaxy(3, 1280, 640);
+  await using _app = galaxy.app;
+  await until(() => expect(galaxy.windows()).toBe(2));
+  const [chat, main] = galaxy.openWindows();
+  const frame = () => main!.document.querySelector("iframe[data-galaxy-board-frame]");
+  const accent = (host: Window) =>
+    host.document
+      .querySelector<HTMLElement>("[data-galaxy-chat-dock]")
+      ?.style.getPropertyValue("--th-accent");
+  const theme = getGalaxyThemeById("olive");
+  const change = (host: Window, color: string) =>
+    fromScreenBoard(host, {
+      type: "sg-theme-changed",
+      ...theme,
+      colors: { ...theme.colors, accent: color },
+    });
+
+  await until(() => expect(frame()).not.toBeNull());
+  const remainingBoard = document.querySelector<HTMLIFrameElement>(
+    "iframe[data-galaxy-board-frame]",
+  )!;
+  const requested = vi.fn();
+  remainingBoard.contentWindow!.addEventListener("message", (event) => {
+    if (event.data?.type === "sg-theme-request") requested();
+  });
+  change(main!, "#123456");
+  fromScreenBoard(main!, { type: "sg-screen-switch", kind: "chat" });
+  await until(() => expect(accent(main!)).toBe("#123456"));
+  await until(() => expect(requested).toHaveBeenCalled());
+  change(window, "#654321");
+  await until(() => expect(accent(main!)).toBe("#654321"));
+  main!.document.querySelector<HTMLButtonElement>("[data-galaxy-screen-kind='main']")!.click();
+  await until(() => expect(frame()).not.toBeNull());
+  const returnedBoard = main!.document.querySelector<HTMLIFrameElement>(
+    "iframe[data-galaxy-board-frame]",
+  )!;
+  returnedBoard.contentWindow!.addEventListener("message", (event) => {
+    if (event.data?.type === "sg-theme-request") change(main!, "#abcdef");
+  });
+  returnedBoard.dispatchEvent(new Event("load"));
+  await until(() => expect(accent(chat!)).toBe("#abcdef"));
+  fromScreenBoard(main!, { type: "sg-screen-switch", kind: "chat" });
+  await until(() => expect(accent(main!)).toBe("#abcdef"));
+});
 
 it("runs three screens as Main or Chat with no extra top strip, per-screen full screen, and restart persistence", async () => {
   let screen2Name = "";
