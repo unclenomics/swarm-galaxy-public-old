@@ -83,6 +83,11 @@ export const localVoiceTranscriberAtom = makePermissionStatusAtom<
   },
 }).pipe(Atom.keepAlive);
 
+export const voiceAutoSendAtom = Atom.make((get) => {
+  const preferences = get(mobilePreferencesAtom);
+  return AsyncResult.isSuccess(preferences) && preferences.value.voiceAutoSend === true;
+});
+
 export const rawAudioChoiceAtom = Atom.make((get) => {
   const preferences = get(mobilePreferencesAtom);
   return AsyncResult.isSuccess(preferences) && preferences.value.dictationEnabled !== false
@@ -261,7 +266,7 @@ export function useGlobalVoiceInput() {
     audioLevels,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session,
-    stop: () => session.controller.stop(),
+    stop: () => session.stop(),
     cancel: useCallback(() => {
       if (snapshot.state.phase === "error" && session.getSnapshot().state !== snapshot.state)
         return;

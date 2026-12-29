@@ -719,6 +719,7 @@ function useGrantEnvironment() {
 export function VoiceScreen() {
   const m = useMessages();
   const dictationEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.dictationEnabled);
+  const voiceAutoSend = useAtomValue(preferencesAtom, (prefs) => prefs.voiceAutoSend);
   const rawAudioEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.rawAudioEnabled);
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
@@ -729,14 +730,22 @@ export function VoiceScreen() {
   const grantEnvironmentId = grantEnvironment?.entry.target.environmentId ?? null;
   const grantLabel = grantEnvironment?.entry.target.label ?? "";
 
-  async function saveToggle(key: "dictationEnabled" | "rawAudioEnabled", value: boolean) {
+  async function saveToggle(
+    key: "dictationEnabled" | "rawAudioEnabled" | "voiceAutoSend",
+    value: boolean,
+  ) {
     try {
       await savePreferences({ [key]: value });
     } catch {
       if (readPreferences()[key] !== value) return;
       const retry = await confirmAlert({
         title: m(msg("Could not save settings")),
-        message: key === "dictationEnabled" ? m(msg("Enable dictation")) : m(msg("Raw audio")),
+        message:
+          key === "voiceAutoSend"
+            ? m(msg("Auto-send dictation"))
+            : key === "dictationEnabled"
+              ? m(msg("Enable dictation"))
+              : m(msg("Raw audio")),
         confirmTitle: m(msg("Retry")),
       });
       if (retry && readPreferences()[key] === value) void saveToggle(key, value);
@@ -862,6 +871,17 @@ export function VoiceScreen() {
       ) : null}
 
       <GroupedSection>
+        <ToggleRow
+          title={m(msg("Auto-send dictation"))}
+          description={m(
+            msg(
+              "Chat dictation finishes after more than 4 seconds of silence. Send the draft when dictation finishes or you press Stop.",
+            ),
+          )}
+          value={voiceAutoSend}
+          disabled={!preferencesLoaded}
+          onChange={(value) => void saveToggle("voiceAutoSend", value)}
+        />
         <ToggleRow
           title={m(msg("Raw audio"))}
           description={m(

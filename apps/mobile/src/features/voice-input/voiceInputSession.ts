@@ -1,4 +1,5 @@
 import {
+  createSpeechEndDetector,
   VoiceInputController,
   voiceInputBlocksSubmission,
   type VoiceDraftSnapshot,
@@ -17,6 +18,7 @@ const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: n
 const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(VOICE_WAVEFORM_SAMPLE_COUNT).fill(0);
 
 export type VoiceInputTarget = {
+  readonly prepareAutoSend?: (() => (() => void) | null) | undefined;
   readonly ownerKey: string;
   readonly label?: string;
   /** Brings the draft being dictated into back on screen. */
@@ -120,6 +122,7 @@ export class VoiceInputSession {
   private readonly listeners = new Set<() => void>();
   private audioLevels = SILENT_LEVELS;
   private releaseKeepAwake: (() => void) | null = null;
+  private speechEnded = createSpeechEndDetector();
   private meteringInterval: ReturnType<typeof setInterval> | null = null;
   private silenceTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -260,6 +263,21 @@ export class VoiceInputSession {
     return true;
   }
 
+  stop(): Promise<void> {
+    const target = this.target;
+    if (
+      this.controller.currentState.phase === "recording" &&
+      target &&
+      !target.recordingHandler &&
+      !this.pendingSend &&
+      this.snapshot.focusedOwners.has(target.ownerKey)
+    ) {
+      const send = target.prepareAutoSend?.();
+      if (send) this.pendingSend = { ownerKey: target.ownerKey, send, committed: false };
+    }
+    return this.controller.stop();
+  }
+
   start(target: VoiceInputTarget): Promise<void> {
     const rawAudio = Boolean(target.recordingHandler);
     if (!this.dependencies.canStart(rawAudio)) return Promise.resolve();
@@ -325,6 +343,7 @@ export class VoiceInputSession {
   }
 
   private startRecordingActivity(): void {
+    this.speechEnded = createSpeechEndDetector();
     this.releaseKeepAwake = this.dependencies.keepAwake();
     this.sampleRecording();
     this.meteringInterval = setInterval(() => this.sampleRecording(), VOICE_METERING_INTERVAL_MS);
@@ -342,6 +361,14 @@ export class VoiceInputSession {
     const sample = this.dependencies.sampleRecording();
     if (!sample) return;
 
+    if (
+      this.target?.prepareAutoSend &&
+      !this.target.recordingHandler &&
+      this.speechEnded(sample.metering, sample.durationMillis)
+    ) {
+      void this.stop();
+      return;
+    }
     const level = normalizeVoiceInputDecibels(sample.metering);
     if (level !== 0 || this.audioLevels.some((sample) => sample !== 0)) {
       this.setAudioLevels([...this.audioLevels.slice(1), level]);

@@ -24,6 +24,14 @@ export type { AudioDestination };
 // Separate keys: a stale window saving ordinary preferences must not restore either grant.
 const CLEANUP_KEY = "t3code:voice-cleanup-grant:v1";
 const sameGrant = Schema.toEquivalence(Schema.NullOr(Grant));
+const AUTO_SEND_KEY = "t3code:voice-auto-send:v1";
+export function useVoiceAutoSend() {
+  return useLocalStorage(AUTO_SEND_KEY, false, Schema.Boolean);
+}
+export function readVoiceAutoSend() {
+  return readLocalStorageValue(AUTO_SEND_KEY, false, Schema.Boolean);
+}
+
 const RAW_AUDIO_KEY = "t3code:voice-raw-audio:v1";
 const RawAudioChoice = Schema.NullOr(Schema.Boolean);
 

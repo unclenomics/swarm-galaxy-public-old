@@ -9,6 +9,7 @@ import type { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "@t3tools/c
 import { useState } from "react";
 import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { expect, it, vi } from "vite-plus/test";
+import "../../index.css";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
@@ -609,6 +610,24 @@ it("loads relay models using the server tier", async () => {
     expect(region.element().firstElementChild?.textContent).toContain("CPU pickRecommended"),
   );
   expect(region.element().textContent).toContain("Speed: 1 s / 30 s");
+});
+
+it("persists auto-send only after opting in", async () => {
+  const key = "t3code:voice-auto-send:v1";
+  using cleanup = new DisposableStack();
+  cleanup.defer(() => localStorage.removeItem(key));
+  await using screen = await render(
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>,
+  );
+  const toggle = screen.getByRole("switch", { name: "Auto-send dictation" });
+  await expect.element(toggle).not.toBeChecked();
+  await userEvent.click(toggle);
+  await expect.element(toggle).toBeChecked();
+  expect(localStorage.getItem(key)).toBe("true");
+  await userEvent.click(toggle);
+  await expect.element(toggle).not.toBeChecked();
 });
 
 it("keeps punctuation in a saved dictionary term and its alias", async () => {

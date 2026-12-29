@@ -803,6 +803,12 @@ const SETTINGS_ROWS = [
     ],
   },
   {
+    id: "voice-auto-send",
+    title: msg("Auto-send dictation"),
+    to: "/settings/voice",
+    searchTerms: [msg("Send after silence or Stop")],
+  },
+  {
     id: "voice-raw-audio",
     title: msg("Raw audio"),
     to: "/settings/voice",
@@ -1997,6 +2003,7 @@ const SETTINGS_SUBSECTIONS = {
       "speech-language",
       "speech-dictionary",
       "speech-post-processing",
+      "voice-auto-send",
       "voice-raw-audio",
       "voice-microphone",
       "microphone-test",

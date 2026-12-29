@@ -353,6 +353,38 @@ describe("global voice input", () => {
     expect(session.controller.currentState.phase).toBe("idle");
   });
 
+  it("finishes the focused draft once after speech and more than four seconds of quiet", async () => {
+    vi.useFakeTimers();
+    const sample = { metering: -25, durationMillis: 0 };
+    const { session, recorder } = createSession({ sampleRecording: () => sample });
+    try {
+      let draft = "";
+      const send = vi.fn(() => draft);
+      session.setOwnerFocused("first", true);
+      await session.start({
+        ...createVoiceInputTarget(
+          "first",
+          () => draft,
+          (text) => (draft = text),
+          { start: 0, end: 0 },
+        ),
+        prepareAutoSend: () => send,
+      });
+      sample.metering = -60;
+      sample.durationMillis = 4000;
+      await vi.advanceTimersByTimeAsync(80);
+      expect(recorder.stop).not.toHaveBeenCalled();
+      sample.durationMillis = 4080;
+      await vi.advanceTimersByTimeAsync(160);
+      expect(recorder.stop).toHaveBeenCalledOnce();
+      expect(send).toHaveReturnedWith("spoken text");
+      expect(send).toHaveBeenCalledOnce();
+    } finally {
+      session.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it.each(["spoken", "silent", "cancelled", "left"] as const)(
     "sends a dictated draft only once the transcript lands (%s)",
     async (outcome) => {

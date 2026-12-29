@@ -367,6 +367,15 @@ export function SettingsVoiceRouteScreen() {
             />
           </SettingsSection>
         ) : null}
+        <SettingsSection>
+          <SettingsSwitchRow
+            label={gt`Auto-send dictation`}
+            subtitle={gt`Chat dictation finishes after more than 4 seconds of silence. Send the draft when dictation finishes or you press Stop.`}
+            value={AsyncResult.isSuccess(preferences) && preferences.value.voiceAutoSend === true}
+            disabled={!AsyncResult.isSuccess(preferences) || preferences.waiting}
+            onValueChange={(voiceAutoSend) => void savePreferences({ voiceAutoSend })}
+          />
+        </SettingsSection>
         {hasEnvironmentVoiceCapture ? (
           <SettingsSection>
             <SettingsSwitchRow

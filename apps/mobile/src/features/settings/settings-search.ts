@@ -110,6 +110,7 @@ const SETTINGS_SEARCH_TERMS = {
   SettingsVoice: [
     msg("Model memory"),
     msg("Unload now"),
+    msg("Auto-send dictation"),
     msg("Raw audio"),
     msg({ context: "settings search keyword" })`microphone`,
     msg({ context: "settings search keyword" })`dictation`,

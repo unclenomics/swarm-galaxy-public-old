@@ -18,6 +18,7 @@ import { createVoiceInputTarget, type VoiceInputTarget } from "./voiceInputSessi
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 
 export function useVoiceInputController(input: {
+  readonly prepareAutoSend?: VoiceInputTarget["prepareAutoSend"];
   readonly ownerKey: string | null;
   readonly label: string;
   readonly readDraftMessage: () => string | null;
@@ -83,6 +84,12 @@ export function useVoiceInputController(input: {
       ),
       readResetGeneration: captured.readResetGeneration,
       waitForDraft: captured.waitForDraft,
+      prepareAutoSend: captured.prepareAutoSend
+        ? () =>
+            ownsDraft() && !latestInput.current.disabled
+              ? (latestInput.current.prepareAutoSend?.() ?? null)
+              : null
+        : undefined,
       label: captured.label,
       recordingHandler: captured.recordingHandler ?? null,
       open: () => {

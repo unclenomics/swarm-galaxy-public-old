@@ -386,6 +386,15 @@ function transcriptionFailure(error: unknown): VoiceInputFailure {
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 
+export function createSpeechEndDetector() {
+  let lastSpeech: number | undefined;
+  return (decibels: number | undefined, elapsedMs: number) => {
+    if (decibels === undefined || Number.isNaN(decibels)) return false;
+    if (decibels >= -42) lastSpeech = elapsedMs;
+    return lastSpeech !== undefined && elapsedMs - lastSpeech > 4_000;
+  };
+}
+
 export class VoiceInputController {
   private readonly dependencies: VoiceInputControllerDependencies;
   private state: VoiceInputState = IDLE_STATE;

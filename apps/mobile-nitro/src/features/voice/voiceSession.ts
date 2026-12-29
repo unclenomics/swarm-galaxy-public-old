@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  createSpeechEndDetector,
   VoiceInputController,
   resolveVoiceInputState,
   VoiceTranscriptionError,
@@ -177,6 +178,7 @@ class GlobalVoiceSession {
   private target: VoiceInputTarget | null = null;
   private snapshot: VoiceInputSnapshot = EMPTY_SNAPSHOT;
   private readonly listeners = new Set<() => void>();
+  private speechEnded = createSpeechEndDetector();
   private meteringTimer: ReturnType<typeof setInterval> | null = null;
   private silenceTimer: ReturnType<typeof setTimeout> | null = null;
   private unsubscribeRoute: (() => void) | null = null;
@@ -219,6 +221,7 @@ class GlobalVoiceSession {
     if (!canStartVoice(rawAudio)) return Promise.resolve();
     const controller = this.ensureController();
     if (voiceInputBlocksSubmission(controller.currentState)) return Promise.resolve();
+    this.speechEnded = createSpeechEndDetector();
     this.target = target;
     this.setPendingSend(null);
     this.publish({ ...this.snapshot, rawAudio });
@@ -226,6 +229,16 @@ class GlobalVoiceSession {
   }
 
   stop(): void {
+    const target = this.target;
+    if (
+      this.controller?.currentState.phase === "recording" &&
+      target &&
+      !target.recordingHandler &&
+      this.snapshot.focusedOwners.has(target.ownerKey) &&
+      readPreferences().voiceAutoSend &&
+      this.queueSend(target.ownerKey)
+    )
+      return;
     void this.controller?.stop();
   }
 
@@ -414,6 +427,10 @@ class GlobalVoiceSession {
         error: null,
         url: this.recorder.uri,
       });
+      return;
+    }
+    if (!this.snapshot.rawAudio && this.speechEnded(sample.metering, sample.durationMillis)) {
+      this.stop();
       return;
     }
     const nextLevel = normalizeDecibels(sample.metering);

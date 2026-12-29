@@ -287,6 +287,7 @@ function setDestination(environmentId: string | null) {
 }
 
 function Probe(props: {
+  readonly autoSubmit?: (text: string) => void;
   readonly projectId?: string;
   readonly projectName?: string;
   readonly cleanup?: boolean;
@@ -300,6 +301,7 @@ function Probe(props: {
     projectId: props.projectId as ProjectId | undefined,
     projectName: props.projectName,
     cleanup: props.cleanup,
+    autoSubmit: props.autoSubmit,
     ownerKey: props.ownerKey ?? "draft",
     acceptsAudio: props.acceptsAudio === true,
     attachAudio: mocks.committed,
@@ -764,6 +766,75 @@ it("retries the saved dictation after switching to an audio model", async () => 
     localStorage.removeItem(key);
   }
 });
+
+it.each([false, true])(
+  "finishes only after over four quiet seconds after speech, auto-send %s",
+  async (enabled) => {
+    setup({ destination: "env-a" });
+    const key = "t3code:voice-auto-send:v1";
+    using cleanup = new DisposableStack();
+    cleanup.defer(() => localStorage.removeItem(key));
+    if (enabled) localStorage.setItem(key, "true");
+    const submit = vi.fn();
+    await using _screen = await render(<Probe autoSubmit={submit} />);
+    await act(() => mocks.voice.start());
+    using now = vi.spyOn(performance, "now");
+    const sample = (time: number, level: number) => {
+      now.mockReturnValue(time);
+      mocks.onLevel?.(level);
+    };
+    await act(async () => {
+      sample(6000, 0);
+      sample(6100, 0.5);
+      sample(10099, 0);
+      sample(10100, 0);
+      sample(10101, 0.3);
+      sample(14101, 0);
+    });
+    expect(mocks.voice.state.phase).toBe("recording");
+    await act(async () => {
+      sample(14102, 0);
+      sample(14103, 0);
+    });
+    now.mockRestore();
+    await vi.waitFor(() =>
+      expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("dictated", expect.anything()),
+    );
+    expect(mocks.transcribeCalls).toHaveLength(1);
+    if (enabled) expect(submit).toHaveBeenCalledExactlyOnceWith("dictated");
+    else expect(submit).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["stop", "cancel", "empty", "failed", "explicit", "switched"])(
+  "guards automatic sends on %s",
+  async (path) => {
+    setup({ destination: "env-a" });
+    const key = "t3code:voice-auto-send:v1";
+    using cleanup = new DisposableStack();
+    cleanup.defer(() => localStorage.removeItem(key));
+    localStorage.setItem(key, "true");
+    const submit = vi.fn();
+    const explicit = vi.fn();
+    if (path === "empty") mocks.transcripts = ["   "];
+    if (path === "failed") mocks.transcripts = [new Error("offline")];
+    mocks.draft = "Existing";
+    await using screen = await render(<Probe persistent autoSubmit={submit} />);
+    await act(() => mocks.voice.start());
+    if (path === "cancel") await act(() => mocks.voice.cancel());
+    else if (path === "explicit") {
+      await act(() => mocks.voice.submitAfterDictation(explicit));
+      await vi.waitFor(() => expect(explicit).toHaveBeenCalledExactlyOnceWith("Existing dictated"));
+    } else if (path === "switched") {
+      const { stop } = mocks.voice.bindRecording();
+      await screen.rerender(<Probe ownerKey="next" persistent autoSubmit={submit} />);
+      await act(() => stop());
+      expect(mocks.storedDraft).toBe("dictated");
+    } else await act(() => mocks.voice.stop());
+    if (path === "stop") expect(submit).toHaveBeenCalledExactlyOnceWith("Existing dictated");
+    else expect(submit).not.toHaveBeenCalled();
+  },
+);
 
 it("delivers a queued submission for a persistent draft after switching owners", async () => {
   setup({ destination: "env-a" });
