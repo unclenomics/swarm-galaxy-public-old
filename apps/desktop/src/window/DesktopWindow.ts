@@ -1066,10 +1066,7 @@ export const make = Effect.gen(function* () {
         );
       }
       // The page that draws the pop-out runs in this window, so it hears the pop-out's state here.
-      if (
-        environment.platform === "darwin" ||
-        (environment.platform === "win32" && galaxyView(frameName)?.startsWith("chat"))
-      ) {
+      if (environment.platform === "darwin" || galaxyView(frameName) !== undefined) {
         forwardWindowFullscreen(popout, window, frameName);
       }
       if (environment.platform === "win32") {
@@ -1082,8 +1079,24 @@ export const make = Effect.gen(function* () {
         returnToDisplayAfterRestore(popout, readPopoutState);
       }
       popout.webContents.setWindowOpenHandler(openWebLink);
-      // A focused pop-out must not let the quit shortcut skip its confirmation.
-      popout.webContents.on("before-input-event", quitShortcutHandler);
+      // A focused pop-out must not let the quit shortcut skip its confirmation, and F11 exits only its fullscreen.
+      popout.webContents.on("before-input-event", (event, input) => {
+        quitShortcutHandler(event, input);
+        if (popout.isDestroyed()) return;
+        if (
+          environment.platform !== "darwin" &&
+          input.type === "keyDown" &&
+          input.key === "F11" &&
+          !input.control &&
+          !input.meta &&
+          !input.shift &&
+          !input.alt &&
+          (input.isAutoRepeat || popout.isFullScreen())
+        ) {
+          event.preventDefault();
+          if (!input.isAutoRepeat) popout.setFullScreen(false);
+        }
+      });
       if (isWsl) WslImagePaste.trackWslImagePaste(popout.webContents);
       // The document must stay the empty one the app draws into.
       popout.webContents.on("will-navigate", (event, url) => {

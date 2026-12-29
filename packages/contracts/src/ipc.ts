@@ -1261,6 +1261,8 @@ export interface DesktopBridge {
   onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => () => void;
   onQuitShortcut: (listener: (event: QuitShortcutHintEvent) => void) => () => void;
   getWindowFullscreenState: () => boolean;
+  /** Sets OS fullscreen on the main window, or on one thread pop-out alone. */
+  setWindowFullscreen?: (fullscreen: boolean, threadPopoutName?: string) => Promise<boolean>;
   /** Hears the main window, or only the thread pop-out `threadPopoutName`. */
   onWindowFullscreenStateChange: (
     listener: (fullscreen: boolean) => void,

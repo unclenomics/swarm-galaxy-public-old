@@ -196,6 +196,37 @@ export const getWindowFullscreenState = DesktopIpc.makeSyncIpcMethod({
   }),
 });
 
+export const setWindowFullscreen = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.SET_WINDOW_FULLSCREEN_CHANNEL,
+  payload: Schema.Struct({
+    fullscreen: Schema.Boolean,
+    frameName: Schema.optionalKey(Schema.String),
+  }),
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.window.setWindowFullscreen")(function* (
+    { fullscreen, frameName },
+    event,
+  ) {
+    const electronWindow = yield* ElectronWindow.ElectronWindow;
+    const main = yield* electronWindow.main;
+    if (
+      event === undefined ||
+      Option.isNone(main) ||
+      main.value.isDestroyed() ||
+      main.value.webContents.id !== event.sender.id
+    ) {
+      return false;
+    }
+    const target =
+      frameName === undefined
+        ? main
+        : yield* (yield* DesktopWindow.DesktopWindow).threadPopout(frameName);
+    if (Option.isNone(target) || target.value.isDestroyed()) return false;
+    target.value.setFullScreen(fullscreen);
+    return target.value.isFullScreen();
+  }),
+});
+
 export const getLocalEnvironmentBootstraps = DesktopIpc.makeSyncIpcMethod({
   channel: IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL,
   result: Schema.Array(DesktopEnvironmentBootstrapSchema),

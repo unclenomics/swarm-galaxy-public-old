@@ -1,21 +1,23 @@
-import { useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
 
-import { resolvePostMessageOrigin } from "../../lib/gamepadNav";
-import { GalaxyFieldDictation } from "./GalaxyFieldDictation";
+import { useStableCallback } from "../../hooks/useStableCallback";
+
 import { OwnerWindowContext } from "../../lib/ownerWindow";
-import { GALAXY_VIEW_NAME } from "../../state/galaxy";
 import { preparePopoutDocument } from "../../threadPopoutStore";
-import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { PortalContainerContext } from "../ui/portal-container";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
-import { GalaxyWindowCloseButton } from "./GalaxyWindowCloseButton";
+import { GalaxyFieldDictation } from "./GalaxyFieldDictation";
 import { galaxyPanes, saveUnlessQuitting, useGalaxyPaneStore } from "./galaxyPaneStore";
-import { buildGalaxyThemeStyle, useGalaxyTheme } from "./galaxyTheme";
+import {
+  isScreenChatId,
+  resolveActiveScreens,
+  type GalaxyScreenId,
+  type SavedGalaxyScreens,
+} from "./galaxyScreens";
 import type { GalaxyView } from "./galaxyViewState";
 
-/** `chat` has the main chats. Every other Chat window has its own, under its id. */
+/** `chat` is Screen 2's saved placement, `backlog` is Screen 3's, and `chat:<id>` is an extra Chat window. */
 type OtherChat = `chat:${string}`;
 export type GalaxyWindowView = "galaxy" | "chat" | "backlog" | OtherChat;
 type Secondary = Exclude<GalaxyWindowView, "galaxy">;
@@ -32,39 +34,51 @@ const otherChat = (id: string): OtherChat => `chat:${id}`;
 const isOtherChat = (view: string): view is OtherChat => view.startsWith("chat:");
 
 let openedWindows = 0;
-// The desktop app finds a window's place on the monitors by what comes after the tilde.
+// The desktop app keeps saved monitor places keyed by `galaxy`, `chat`, `backlog`, or what comes after `~`.
 function nextWindowName(view: Secondary) {
-  if (view === "backlog") return "sg-workspace-backlog";
   openedWindows += 1;
+  if (view === "backlog") return `sg-workspace-backlog-${openedWindows}`;
   const name = `sg-workspace-chat-${openedWindows}`;
   return view === "chat" ? name : `${name}~${view.slice("chat:".length)}`;
-}
-
-function showTab(host: Window, tab: "galaxy" | "backlog") {
-  const frame = host.document.querySelector<HTMLIFrameElement>("iframe[data-galaxy-board-frame]");
-  if (!frame?.contentWindow) return;
-  const origin = resolvePostMessageOrigin(frame.src, window.location.href);
-  if (origin !== "*") frame.contentWindow.postMessage({ type: "sg-workspace-show", tab }, origin);
 }
 
 export function useGalaxyWindows({
   enabled,
   chatWindow,
+  screens,
   onChatWindow,
   onChatDocked,
   onChatsBack,
 }: {
   readonly enabled: boolean;
   readonly chatWindow: GalaxyView["chatWindow"];
+  readonly screens: SavedGalaxyScreens | undefined;
   /** The user took the main chats out into their own window, or put them back. */
   readonly onChatWindow: (chatWindow: NonNullable<GalaxyView["chatWindow"]>) => void;
-  /** Losing the second monitor put chats back beside the board. */
+  /** Losing a monitor put chats back into the main window. */
   readonly onChatDocked: () => void;
   /** A Chat window closed, and its chats are among the main ones now. */
   readonly onChatsBack: (chatsShown: boolean) => void;
 }) {
   const [count, setCount] = useState(() => (window.desktopBridge?.onGalaxyDisplays ? 0 : 1));
   const [panes, setPanes] = useState<Panes>({});
+  const initialGalaxyFullscreen =
+    window.desktopBridge?.getWindowFullscreenState?.() ??
+    (typeof document !== "undefined" && document.fullscreenElement !== null);
+  const [fullscreenByView, setFullscreenByView] = useState<
+    Partial<Record<GalaxyWindowView, boolean>>
+  >(() => ({ galaxy: initialGalaxyFullscreen }));
+  const fullscreenRef = useRef<Partial<Record<GalaxyWindowView, boolean>>>({
+    galaxy: initialGalaxyFullscreen,
+  });
+
+  const setViewFullscreen = useStableCallback((view: GalaxyWindowView, value: boolean) => {
+    fullscreenRef.current = { ...fullscreenRef.current, [view]: value };
+    setFullscreenByView((current) =>
+      current[view] === value ? current : { ...current, [view]: value },
+    );
+  });
+
   const controls = useRef<{
     ensure: (view: Secondary) => Promise<boolean>;
     raise: (view: Secondary) => boolean;
@@ -72,15 +86,36 @@ export function useGalaxyWindows({
     popOutChat: () => Promise<boolean>;
     dockChat: () => void;
     hasKeyboard: (view: GalaxyWindowView) => boolean;
+    toggleFullscreen: (view: GalaxyWindowView) => Promise<void>;
   } | null>(null);
   const handleChatDocked = useEffectEvent(onChatDocked);
   const handleChatsBack = useEffectEvent(onChatsBack);
-  const wantsChatWindow = useEffectEvent((monitors: number) =>
-    monitors < 2 ? chatWindow?.one === true : chatWindow?.more !== false,
+  const savedScreens = useEffectEvent(() => screens);
+  const wantsScreen2 = useEffectEvent((monitors: number) =>
+    monitors < 2
+      ? chatWindow?.one === true
+      : screens?.["2"]?.kind === "main" || chatWindow?.more !== false,
   );
   const rememberChatWindow = useEffectEvent((monitors: number, wanted: boolean) =>
     onChatWindow({ ...chatWindow, [monitors < 2 ? "one" : "more"]: wanted }),
   );
+
+  // Track main window fullscreen state (both native desktop fullscreen and browser HTML fullscreen).
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to main window fullscreen changes
+  useEffect(() => {
+    const syncHtml = () => {
+      if (window.desktopBridge?.setWindowFullscreen) return;
+      setViewFullscreen("galaxy", document.fullscreenElement !== null);
+    };
+    const offNative = window.desktopBridge?.onWindowFullscreenStateChange?.((fs) => {
+      setViewFullscreen("galaxy", fs);
+    });
+    document.addEventListener("fullscreenchange", syncHtml);
+    return () => {
+      offNative?.();
+      document.removeEventListener("fullscreenchange", syncHtml);
+    };
+  }, [setViewFullscreen]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bind the native display subscription and own each about:blank window for the lifetime of the board
   useEffect(() => {
@@ -108,13 +143,26 @@ export function useGalaxyWindows({
         const stop = preparePopoutDocument(child.document, name);
         const root = child.document.body.appendChild(document.createElement("div"));
         const popups = child.document.body.appendChild(document.createElement("div"));
+        const offNativeFs = bridge.onWindowFullscreenStateChange?.((fs) => {
+          setViewFullscreen(view, fs);
+        }, name);
+        const onChildFs = () => {
+          if (bridge.setWindowFullscreen) return;
+          setViewFullscreen(view, child.document.fullscreenElement !== null);
+        };
+        child.document.addEventListener("fullscreenchange", onChildFs);
         const dispose = () => {
           if (current[view]?.window !== child) return;
+          offNativeFs?.();
+          child.document.removeEventListener("fullscreenchange", onChildFs);
           stop();
           delete current[view];
           if (!active) return;
+          setViewFullscreen(view, false);
           setPanes({ ...current });
           if (isOtherChat(view)) chatsBack(view);
+          else if (view === "backlog") foldScreenChats("screen-3");
+          else if (view === "chat") foldScreenChats("screen-2");
         };
         current[view] = { name, window: child, root, popups, dispose };
         child.addEventListener("pagehide", dispose, { once: true });
@@ -125,7 +173,14 @@ export function useGalaxyWindows({
         throw error;
       }
     };
-    /** After a Chat window closed by itself. Its chats are not lost with it. */
+    const foldScreenChats = (screenChatGroupId: string) => {
+      const { windows } = useGalaxyPaneStore.getState();
+      if (!windows.some((entry) => entry.id === screenChatGroupId && !entry.folded)) return;
+      saveUnlessQuitting();
+      galaxyPanes.foldWindows((entry) => entry.id === screenChatGroupId);
+      handleChatsBack(current.chat !== undefined);
+    };
+    /** After an extra Chat window closed by itself. Its chats are not lost with it. */
     const chatsBack = (view: OtherChat) => {
       const id = view.slice("chat:".length);
       const { windows } = useGalaxyPaneStore.getState();
@@ -156,12 +211,12 @@ export function useGalaxyWindows({
       flushSync(() => pane?.dispose());
       pane?.window.close();
     };
-    /** Opens a window for every Chat window there should be, and closes the others. */
+    /** Opens a window for every extra Chat window (not owned by screens 1-3), and closes the others. */
     const matchWindows = () => {
       const wanted = new Set(
         useGalaxyPaneStore
           .getState()
-          .windows.filter((entry) => !entry.folded)
+          .windows.filter((entry) => !entry.folded && !isScreenChatId(entry.id))
           .map((entry) => otherChat(entry.id)),
       );
       for (const view of new Set([...viewsOf(), ...opening.keys()])) {
@@ -177,33 +232,91 @@ export function useGalaxyWindows({
         });
       }
     };
-    /** With one monitor, a separate Chat window would only cover the board. */
+    /** With one monitor, separate windows would only cover the board. */
     const foldForOneMonitor = () => {
       const { windows } = useGalaxyPaneStore.getState();
-      if (!windows.some((entry) => !entry.folded && !entry.onOneMonitor)) return false;
-      flushSync(() => galaxyPanes.foldWindows((entry) => !entry.onOneMonitor));
+      const shouldFold = (entry: (typeof windows)[number]) =>
+        !entry.folded && (isScreenChatId(entry.id) || !entry.onOneMonitor);
+      if (!windows.some(shouldFold)) return false;
+      flushSync(() => galaxyPanes.foldWindows(shouldFold));
       return true;
+    };
+    /** Unfolds non-screen windows and any screen chat group whose screen is currently Chat. */
+    const unfoldForMonitors = (nextMonitors: number) => {
+      const activeIds: GalaxyScreenId[] = ["1"];
+      if (nextMonitors >= 2 && wantsScreen2(nextMonitors)) activeIds.push("2");
+      if (nextMonitors >= 3) activeIds.push("3");
+      const activeScreenChats = new Set(
+        resolveActiveScreens(activeIds, savedScreens())
+          .filter((entry) => entry.kind === "chat" && entry.chatId !== null)
+          .map((entry) => entry.chatId as string),
+      );
+      galaxyPanes.unfoldWindows(
+        (entry) => !isScreenChatId(entry.id) || activeScreenChats.has(entry.id),
+      );
+      for (const id of activeScreenChats) {
+        if (isScreenChatId(id)) galaxyPanes.ensureScreenWindow(id);
+      }
     };
     const dock = () => {
       const inUse = [window, ...openPanes().map((pane) => pane.window)].some((host) =>
         host.document.hasFocus(),
       );
-      const hadChat = current.chat !== undefined || opening.has("chat");
-      if (hadChat) {
+      const hadExtra =
+        current.chat !== undefined ||
+        opening.has("chat") ||
+        current.backlog !== undefined ||
+        opening.has("backlog");
+      if (current.chat !== undefined || opening.has("chat")) {
         handleChatDocked();
         close("chat");
       }
+      if (current.backlog !== undefined || opening.has("backlog")) {
+        close("backlog");
+      }
       const folded = foldForOneMonitor();
-      if (folded && !hadChat) handleChatDocked();
+      if (folded && !hadExtra) handleChatDocked();
       // Another board window may have landed on top of the main one.
-      if (inUse && (hadChat || folded)) void bridge.revealWindow();
+      if (inUse && (hadExtra || folded)) void bridge.revealWindow();
+    };
+    const toggleFullscreen = async (view: GalaxyWindowView) => {
+      const currentFs = fullscreenRef.current[view] === true;
+      if (view === "galaxy") {
+        if (bridge.setWindowFullscreen) {
+          const result = await bridge.setWindowFullscreen(!currentFs);
+          setViewFullscreen("galaxy", result);
+          return;
+        }
+        if (document.fullscreenElement) {
+          await document.exitFullscreen().catch(() => undefined);
+          setViewFullscreen("galaxy", false);
+        } else {
+          await document.documentElement.requestFullscreen?.().catch(() => undefined);
+          setViewFullscreen("galaxy", document.fullscreenElement !== null);
+        }
+        return;
+      }
+      const pane = current[view];
+      if (!pane || pane.window.closed) return;
+      if (bridge.setWindowFullscreen) {
+        const result = await bridge.setWindowFullscreen(!currentFs, pane.name);
+        setViewFullscreen(view, result);
+        return;
+      }
+      const childDoc = pane.window.document;
+      if (childDoc.fullscreenElement) {
+        await childDoc.exitFullscreen().catch(() => undefined);
+        setViewFullscreen(view, false);
+      } else {
+        await childDoc.documentElement.requestFullscreen?.().catch(() => undefined);
+        setViewFullscreen(view, childDoc.fullscreenElement !== null);
+      }
     };
     controls.current = {
       ensure,
       raise: (view) => {
         const pane = current[view];
         if (!pane || pane.window.closed) return opening.has(view);
-        if (view === "backlog") showTab(pane.window, "backlog");
         void bridge.revealThreadPopout(pane.name);
         return true;
       },
@@ -219,6 +332,7 @@ export function useGalaxyWindows({
       },
       hasKeyboard: (view) =>
         (view === "galaxy" ? window : current[view]?.window)?.document.hasFocus() === true,
+      toggleFullscreen,
     };
     const stopMatching = useGalaxyPaneStore.subscribe((state, previous) => {
       if (state.windows === previous.windows || monitors === 0) return;
@@ -229,16 +343,18 @@ export function useGalaxyWindows({
       monitors = next;
       setCount(next);
       if (next < 2) {
-        // The desktop moves the Backlog window on screen, which keeps whatever is open in it.
         if (previous >= 2) dock();
         else if (previous === 0) {
-          galaxyPanes.foldWindows((entry) => !entry.onOneMonitor);
-          if (wantsChatWindow(next)) void ensure("chat");
+          galaxyPanes.foldWindows((entry) => isScreenChatId(entry.id) || !entry.onOneMonitor);
+          if (wantsScreen2(next)) void ensure("chat");
         }
       } else {
-        // The main chats first, so the others get the monitors they leave free.
-        if (previous < 2 && wantsChatWindow(next)) void ensure("chat");
-        galaxyPanes.unfoldWindows();
+        if (previous < 2 && wantsScreen2(next)) void ensure("chat");
+        if (previous >= 3 && next < 3) {
+          close("backlog");
+          galaxyPanes.foldWindows((entry) => entry.id === "screen-3");
+        }
+        unfoldForMonitors(next);
       }
       if (previous < 3 && next >= 3) void ensure("backlog");
       matchWindows();
@@ -254,119 +370,68 @@ export function useGalaxyWindows({
         pane.window.close();
       }
     };
-  }, [enabled]);
+  }, [enabled, setViewFullscreen]);
 
   const raise = (view: Secondary) => controls.current?.raise(view) ?? false;
-  const select = async (view: GalaxyWindowView, openDock: () => void) => {
-    if (view !== "galaxy") {
-      if (raise(view)) {
-        if (view === "chat") openDock();
-        return;
-      }
-      if (view === "backlog" && count >= 3 && (await controls.current?.ensure(view))) return;
-    }
-    void window.desktopBridge?.revealWindow();
-    if (view === "chat") openDock();
-    else if (view === "galaxy" || view === "backlog") showTab(window, view);
-  };
   const hasWindows = enabled && window.desktopBridge?.onGalaxyDisplays !== undefined;
+  const toggleFullscreen = async (view: GalaxyWindowView) => {
+    if (controls.current) {
+      await controls.current.toggleFullscreen(view);
+      return;
+    }
+    if (view !== "galaxy") return;
+    if (document.fullscreenElement) {
+      await document.exitFullscreen().catch(() => undefined);
+      setViewFullscreen("galaxy", false);
+    } else {
+      await document.documentElement.requestFullscreen?.().catch(() => undefined);
+      setViewFullscreen("galaxy", document.fullscreenElement !== null);
+    }
+  };
 
   return {
+    /** Screen 2 window (placement view `chat`). */
     chat: panes.chat,
+    /** Screen 3 window (placement view `backlog`). */
     backlog: panes.backlog,
-    /** The window of one of the other Chat windows. */
+    /** An extra user-opened Chat window. */
     otherChat: (id: string) => panes[otherChat(id)],
     raise,
-    /** Brings the window with these chats to the front, unless the user is in it already. */
-    revealChats: (windowId: string | null) => {
-      const view: Secondary = windowId === null ? "chat" : otherChat(windowId);
-      const host: GalaxyWindowView = windowId === null && !panes.chat ? "galaxy" : view;
+    /** Brings the window holding `host` to the front, unless it already has the keyboard. */
+    revealHost: (host: GalaxyWindowView) => {
       if (controls.current === null || controls.current.hasKeyboard(host)) return;
       if (host === "galaxy") {
-        // From another program, only a notification the user clicks brings this one forward.
         const inOther = (Object.keys(panes) as Secondary[]).some(
           (other) => controls.current?.hasKeyboard(other) === true,
         );
         if (inOther) void window.desktopBridge?.revealWindow();
         return;
       }
-      raise(view);
+      raise(host);
     },
-    select,
     /** Puts the main chats back into the main window. */
     dockChat: () => controls.current?.dockChat(),
     close: (view: Secondary) => controls.current?.close(view),
     popOutChat: hasWindows
       ? () => controls.current?.popOutChat() ?? Promise.resolve(false)
       : undefined,
+    isFullscreen: (view: GalaxyWindowView) => fullscreenByView[view] === true,
+    toggleFullscreen,
     hasWindows,
+    monitors: count,
     oneMonitor: count < 2,
     ready: count !== 0,
     multiple: count > 1 || Object.values(panes).some(Boolean),
   };
 }
 
-type SelectView = (view: GalaxyWindowView) => void;
-
-export function GalaxyWindowBar({
-  view,
-  select,
-  onClose,
-}: {
-  view: GalaxyWindowView;
-  select: SelectView;
-  onClose?: () => void;
-}) {
-  const theme = useGalaxyTheme();
-  const gt = useGT();
-  const windows = useGalaxyPaneStore((state) => state.windows);
-  const tabs: ReadonlyArray<{ readonly view: GalaxyWindowView; readonly label: string }> = [
-    { view: "galaxy", label: GALAXY_VIEW_NAME },
-    { view: "chat", label: gt`Chat` },
-    ...windows.flatMap((entry, index) =>
-      entry.folded ? [] : [{ view: otherChat(entry.id), label: gt`Chat ${{ number: index + 2 }}` }],
-    ),
-    { view: "backlog", label: gt`Backlog` },
-  ];
-  return (
-    <WorkspacePageHeader
-      electron
-      data-galaxy-window={view}
-      style={buildGalaxyThemeStyle(theme)}
-      className="ge-theme-root gap-1 border-b border-(--line-strong) bg-(--bg-deck) px-2"
-    >
-      {view !== "galaxy" ? <title>{tabs.find((tab) => tab.view === view)?.label}</title> : null}
-      {tabs.map((tab) => (
-        <button
-          key={tab.view}
-          type="button"
-          aria-current={tab.view === view ? "page" : undefined}
-          className="min-w-0 truncate rounded-xs border border-transparent px-2 py-1 font-(family-name:--ge-font-mono) text-xs font-bold text-(--ink-secondary) hover:bg-(--bg-surface) focus-visible:outline-2 focus-visible:outline-(--accent-65) aria-[current=page]:border-(--accent-50) aria-[current=page]:bg-(--accent-15) aria-[current=page]:text-(--accent-80)"
-          onClick={() => select(tab.view)}
-        >
-          {tab.label}
-        </button>
-      ))}
-      {onClose ? (
-        <div className="ml-auto">
-          <GalaxyWindowCloseButton onClose={onClose} />
-        </div>
-      ) : null}
-    </WorkspacePageHeader>
-  );
-}
-
 export function GalaxyWindow({
   pane,
-  view,
-  select,
-  onClose,
+  title,
   children,
 }: {
   pane: Pane;
-  view: Secondary;
-  select: SelectView;
-  onClose: () => void;
+  title: string;
   children: ReactNode;
 }) {
   return createPortal(
@@ -374,13 +439,9 @@ export function GalaxyWindow({
       <PortalContainerContext value={pane.popups}>
         <SharedTooltipProvider>
           <GalaxyFieldDictation />
-          <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background text-foreground">
-            <GalaxyWindowBar
-              view={view}
-              select={select}
-              {...(window.desktopBridge?.closeMainWindow ? { onClose } : {})}
-            />
-            <div className="relative min-h-0 min-w-0 flex-1">{children}</div>
+          <title>{title}</title>
+          <div className="relative flex h-dvh min-h-0 flex-col overflow-hidden bg-background text-foreground">
+            {children}
           </div>
         </SharedTooltipProvider>
       </PortalContainerContext>

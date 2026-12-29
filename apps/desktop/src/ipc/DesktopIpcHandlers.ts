@@ -55,6 +55,7 @@ import {
   getPrimaryPasteEnabled,
   closeMainWindow,
   getWindowFullscreenState,
+  setWindowFullscreen,
   openExternal,
   readMedia,
   takeWslImagePaste,
@@ -196,6 +197,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(revealThreadPopout);
   yield* ipc.handle(copyGalaxyPlacements);
   yield* ipc.handle(closeMainWindow);
+  yield* ipc.handle(setWindowFullscreen);
   yield* ipc.handle(syncHtmlFullscreen);
   yield* ipc.handle(probeRemoteEditors);
   yield* ipc.handle(getUpdateState);

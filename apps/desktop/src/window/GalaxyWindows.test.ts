@@ -177,6 +177,8 @@ describe("more than one Chat window", () => {
   it("tells the windows apart by their names, however often they were opened", () => {
     expect(galaxyView("sg-workspace-chat-12")).toBe("chat");
     expect(galaxyView("sg-workspace-chat-13~a1")).toBe("chat:a1");
+    expect(galaxyView("sg-workspace-backlog")).toBe("backlog");
+    expect(galaxyView("sg-workspace-backlog-4")).toBe("backlog");
     expect(galaxyView("t3-thread-popout:4:env:thread")).toBeUndefined();
     expect(placementView("t3-thread-popout:4:env:thread")).toBe("thread:env:thread");
     expect(placementView("t3-thread-popout:4")).toBeUndefined();

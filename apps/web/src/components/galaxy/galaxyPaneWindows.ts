@@ -330,11 +330,14 @@ export function foldWindows(
   return next;
 }
 
-/** Gives every folded window its chats back. One whose chats were all closed is gone. */
-export function unfoldWindows(state: GalaxyPaneState): GalaxyPaneState {
+/** Gives every matching folded window its chats back. One whose chats were all closed is gone. */
+export function unfoldWindows(
+  state: GalaxyPaneState,
+  which: (entry: GalaxyChatWindow) => boolean = () => true,
+): GalaxyPaneState {
   let next = state;
   for (const entry of state.windows) {
-    if (!entry.folded) continue;
+    if (!entry.folded || !which(entry)) continue;
     const back = next.panes.filter((pane) => pane.home === entry.id);
     const active = back.find((pane) => pane.id === next.activeId);
     const layout = next.layout;
@@ -362,4 +365,38 @@ export function unfoldWindows(state: GalaxyPaneState): GalaxyPaneState {
     };
   }
   return next;
+}
+
+/** Ensures a screen's own chat window group exists and is unfolded, keeping it even when empty. */
+export function ensureScreenWindow(state: GalaxyPaneState, id: string): GalaxyPaneState {
+  const existing = state.windows.find((entry) => entry.id === id);
+  if (existing && !existing.folded) return state;
+  if (!existing) {
+    return {
+      ...state,
+      windows: [...state.windows, { ...EMPTY_GROUP, id, folded: false, onOneMonitor: false }],
+    };
+  }
+  const back = state.panes.filter((pane) => pane.home === id);
+  const active = back.find((pane) => pane.id === state.activeId);
+  let next = state;
+  const layout = next.layout;
+  for (const pane of back) next = removePane(next, pane.id);
+  const ids = back.map((pane) => pane.id);
+  const restored: GalaxyChatWindow = {
+    ...existing,
+    folded: false,
+    panes: back.map(({ home: _home, ...pane }) => pane),
+    activeId: active?.id ?? ids.find((entryId) => entryId === existing.activeId) ?? ids[0] ?? null,
+    used: [
+      ...existing.used.filter((entryId) => ids.includes(entryId)),
+      ...ids.filter((entryId) => !existing.used.includes(entryId)),
+    ],
+  };
+  return {
+    ...next,
+    layout,
+    windows: next.windows.map((candidate) => (candidate.id === id ? restored : candidate)),
+    inUse: active !== undefined && next.inUse === null ? id : next.inUse,
+  };
 }
