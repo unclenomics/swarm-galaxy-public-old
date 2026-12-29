@@ -3,6 +3,7 @@ import { withDeviceHubQuery } from "@t3tools/client-runtime/state/deviceHubAcces
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   GalaxyControlRoom,
+  GalaxyMachineId,
   GalaxyOps,
   GalaxyTicket,
   GalaxyTickets,
@@ -11,17 +12,24 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT } from "gt-react";
 import {
   ActivityIcon,
+  BotIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
   ClapperboardIcon,
   ClipboardListIcon,
+  FuelIcon,
   Gamepad2Icon,
   LaptopIcon,
+  MessagesSquareIcon,
   MonitorIcon,
   OrbitIcon,
-  RadioIcon,
+  PlusIcon,
+  RotateCwIcon,
   RouteIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { formatBytes } from "../../lib/formatBytes";
 import { cn } from "../../lib/utils";
 import { galaxyAtoms, useGalaxyReviewAccess } from "../../state/galaxy";
@@ -29,6 +37,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Spinner } from "../ui/spinner";
 import { GalaxyNewTicket, GalaxyReviewActions, GalaxyTicketActions } from "./GalaxyTicketActions";
+import { GalaxyWellScene, type WellFocus } from "./GalaxyWellScene";
 
 const panels = [
   ["control", OrbitIcon],
@@ -44,6 +53,7 @@ type Operations = typeof GalaxyOps.Type;
 type Machine = ControlRoom["machines"][number];
 type Target = { readonly environmentId: EnvironmentId; readonly input: Record<string, never> };
 
+const COMPACT_DECK_MAX_PX = 1360;
 const surface = "min-w-0 rounded-xl border border-border bg-card text-card-foreground";
 const muted = "text-sm text-muted-foreground";
 
@@ -66,7 +76,7 @@ function Result<A, E>({
   return <Spinner aria-label={gt`Loading board`} className="m-4" />;
 }
 
-function useMachineNames() {
+function useMachineNames(): Record<GalaxyMachineId, string> {
   const gt = useGT();
   return {
     desktop: gt`PC 1 · Desktop`,
@@ -75,105 +85,464 @@ function useMachineNames() {
   };
 }
 
-function MachineCard({ machine }: { readonly machine: Machine }) {
+function CollapsibleSection({
+  id,
+  title,
+  summary,
+  icon,
+  defaultOpen,
+  children,
+}: {
+  readonly id: string;
+  readonly title: string;
+  readonly summary?: string;
+  readonly icon?: ReactNode;
+  readonly defaultOpen: boolean;
+  readonly children: ReactNode;
+}) {
+  const [openOverride, setOpenOverride] = useState<boolean | null>(null);
+  const open = openOverride ?? defaultOpen;
+  return (
+    <section className={surface} data-galaxy-collapsible={id}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpenOverride(!open)}
+        className="flex w-full items-center gap-2 px-4 py-3 text-left hover:bg-accent/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+      >
+        {open ? (
+          <ChevronDownIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+        ) : (
+          <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+        )}
+        {icon}
+        <h2 className="min-w-0 flex-1 truncate font-semibold">{title}</h2>
+        {summary ? (
+          <span className="shrink-0 font-mono text-xs text-muted-foreground">{summary}</span>
+        ) : null}
+      </button>
+      {open ? <div className="border-t border-border/70 p-4">{children}</div> : null}
+    </section>
+  );
+}
+
+interface FuelBarEntry {
+  readonly key: string;
+  readonly label: string;
+  readonly context: string;
+  readonly usedPercent: number;
+  readonly status: string;
+  readonly enabled: boolean;
+}
+
+function collectFuelBars(
+  room: ControlRoom,
+  names: Record<GalaxyMachineId, string>,
+): ReadonlyArray<FuelBarEntry> {
+  const bars: FuelBarEntry[] = [];
+  for (const machine of room.machines) {
+    for (const provider of machine.node?.providers ?? []) {
+      if (provider.windows.length > 0) {
+        for (const window of provider.windows) {
+          bars.push({
+            key: `${machine.id}:${provider.instanceId}:${window.id}`,
+            label: `${provider.instanceId} · ${window.label}`,
+            context: names[machine.id],
+            usedPercent: Math.max(0, Math.min(100, Math.round(window.usedPercent))),
+            status: provider.status,
+            enabled: provider.enabled,
+          });
+        }
+      } else {
+        bars.push({
+          key: `${machine.id}:${provider.instanceId}`,
+          label: provider.instanceId,
+          context: names[machine.id],
+          usedPercent: 0,
+          status: provider.unavailable ?? provider.status,
+          enabled: provider.enabled,
+        });
+      }
+    }
+  }
+  if (bars.length === 0 && room.routing.providers) {
+    for (const [id, provider] of Object.entries(room.routing.providers)) {
+      const used =
+        typeof provider.usagePct === "number"
+          ? provider.usagePct
+          : typeof provider.usageLeftPct === "number"
+            ? 100 - provider.usageLeftPct
+            : null;
+      if (used === null) continue;
+      bars.push({
+        key: `routing:${id}`,
+        label: provider.label ?? id,
+        context: provider.state ?? "routing",
+        usedPercent: Math.max(0, Math.min(100, Math.round(used))),
+        status: provider.state ?? "ok",
+        enabled: provider.state !== "disabled" && provider.state !== "off",
+      });
+    }
+  }
+  return bars;
+}
+
+function fuelBarTone(usedPercent: number, enabled: boolean): string {
+  if (!enabled) return "bg-muted-foreground/40";
+  if (usedPercent >= 90) return "bg-destructive";
+  if (usedPercent >= 70) return "bg-warning";
+  return "bg-primary";
+}
+
+function FuelQuotaBars({
+  bars,
+  compact,
+}: {
+  readonly bars: ReadonlyArray<FuelBarEntry>;
+  readonly compact: boolean;
+}) {
+  const gt = useGT();
+  const activeCount = bars.filter((bar) => bar.enabled).length;
+  return (
+    <CollapsibleSection
+      id="fuel"
+      title={gt`Fuel & Quotas`}
+      summary={
+        bars.length > 0 ? gt`${{ active: activeCount }}/${{ total: bars.length }}` : gt`No data`
+      }
+      icon={<FuelIcon aria-hidden="true" className="size-4 shrink-0 text-primary" />}
+      defaultOpen={!compact}
+    >
+      {bars.length > 0 ? (
+        <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-3">
+          {bars.map((bar) => {
+            const leftPercent = Math.max(0, 100 - bar.usedPercent);
+            return (
+              <li
+                key={bar.key}
+                className="min-w-0 rounded-lg border border-border/80 bg-background/50 p-3 text-xs"
+              >
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="truncate font-medium">{bar.label}</span>
+                  <span className="shrink-0 font-mono text-muted-foreground">
+                    {bar.enabled ? gt`${{ percent: leftPercent }}% left` : gt`Disabled`}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between gap-2 text-2xs text-muted-foreground">
+                  <span className="truncate">{bar.context}</span>
+                  <span className="shrink-0">{bar.status}</span>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-label={bar.label}
+                  aria-valuenow={bar.usedPercent}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted"
+                >
+                  <div
+                    className={cn(
+                      "h-full rounded-full transition-[width] duration-200",
+                      fuelBarTone(bar.usedPercent, bar.enabled),
+                    )}
+                    style={{ width: `${bar.usedPercent}%` }}
+                  />
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className={muted}>{gt`No provider quota windows reported yet`}</p>
+      )}
+    </CollapsibleSection>
+  );
+}
+
+function MachineCard({
+  machine,
+  focused,
+  onFocus,
+  onOpenThread,
+}: {
+  readonly machine: Machine;
+  readonly focused: boolean;
+  readonly onFocus: () => void;
+  readonly onOpenThread?: ((environmentId: EnvironmentId, threadId: string) => void) | undefined;
+}) {
   const gt = useGT();
   const names = useMachineNames();
   const Icon = { desktop: MonitorIcon, laptop: LaptopIcon, deck: Gamepad2Icon }[machine.id];
   const workers = new Map(machine.node?.workers.map((worker) => [worker.threadId, worker]));
   const modes = { unity: "Unity", headless: gt`Headless`, both: gt`Both`, off: gt`Off` };
+  const activeCount = machine.slots.filter((slot) => slot.leases.length > 0).length;
+  const enabledCount = machine.slots.filter((slot) => slot.mode !== "off").length;
+  const resources = machine.node?.resources;
+  const cpuPercent =
+    resources?.cpuUtilization != null ? Math.round(resources.cpuUtilization * 100) : null;
+  const providerWindows = (machine.node?.providers ?? []).flatMap((provider) =>
+    provider.windows.map((window) => ({
+      id: `${provider.instanceId}:${window.id}`,
+      label: provider.instanceId,
+      usedPercent: Math.max(0, Math.min(100, Math.round(window.usedPercent))),
+      enabled: provider.enabled,
+    })),
+  );
+
   return (
-    <section className={surface}>
-      <header className="flex flex-wrap items-center gap-2 border-b p-4">
-        <Icon aria-hidden="true" className="size-4 text-primary" />
-        <h2 className="flex-1 font-semibold">{names[machine.id]}</h2>
-        <span className={cn("text-xs", machine.online ? "text-primary" : "text-muted-foreground")}>
+    <section
+      data-galaxy-machine-card={machine.id}
+      className={cn(surface, focused && "border-primary/60 ring-1 ring-primary/40")}
+    >
+      <header className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
+        <button
+          type="button"
+          onClick={onFocus}
+          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+        >
+          <Icon aria-hidden="true" className="size-4 shrink-0 text-primary" />
+          <h2 className="truncate font-semibold">{names[machine.id]}</h2>
+        </button>
+        <span className="font-mono text-xs text-muted-foreground">
+          {activeCount}/{enabledCount}
+        </span>
+        <span
+          className={cn(
+            "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-2xs font-medium",
+            machine.online
+              ? "border-primary/30 bg-primary/10 text-primary"
+              : "border-border bg-muted/50 text-muted-foreground",
+          )}
+        >
+          <span
+            aria-hidden="true"
+            className={cn(
+              "size-1.5 rounded-full",
+              machine.online ? "bg-primary" : "bg-muted-foreground/50",
+            )}
+          />
           {machine.online ? gt`Online` : gt`Offline`}
         </span>
       </header>
-      <ul className="grid grid-cols-2 gap-2 p-3">
-        {machine.slots.map((slot) => (
-          <li
-            key={slot.id}
-            className="min-w-0 rounded-lg border border-border bg-background/50 p-2.5"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-x-2">
-              <span className="font-mono text-xs font-semibold">{slot.id}</span>
-              <span className="text-xs text-muted-foreground">{modes[slot.mode]}</span>
-            </div>
-            {slot.leases.length ? (
-              <ul className="mt-2 space-y-2">
-                {slot.leases.map((lease) => {
-                  const worker = workers.get(lease.thread_id);
-                  return (
-                    <li key={lease.thread_id} className="break-words text-xs">
-                      <div className="font-medium">{lease.task_id || lease.owner}</div>
-                      <div className="text-muted-foreground">
-                        {worker
-                          ? [worker.model, worker.status].filter(Boolean).join(" · ")
-                          : lease.owner}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : (
-              <p className="mt-2 text-xs text-muted-foreground">
-                {slot.mode === "off" ? gt`Disabled` : machine.online ? gt`Free` : gt`Unavailable`}
-              </p>
-            )}
-          </li>
-        ))}
+      {resources ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/60 bg-background/30 px-4 py-1.5 font-mono text-2xs text-muted-foreground">
+          <span>
+            {gt`CPU`}: {cpuPercent === null ? gt`N/A` : `${cpuPercent}%`}
+          </span>
+          <span>
+            {gt`RAM free`}: {formatBytes(resources.availableMemoryBytes)}
+          </span>
+          {resources.diskFreeBytes != null ? (
+            <span>
+              {gt`Disk`}: {formatBytes(resources.diskFreeBytes)}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+      <ul className="grid grid-cols-1 gap-2 p-3 sm:grid-cols-2">
+        {machine.slots.map((slot) => {
+          const occupied = slot.leases.length > 0;
+          const disabled = slot.mode === "off";
+          return (
+            <li
+              key={slot.id}
+              data-galaxy-slot={slot.id}
+              className={cn(
+                "min-w-0 rounded-lg border p-2.5",
+                occupied
+                  ? "border-primary/40 bg-primary/5"
+                  : disabled
+                    ? "border-border/60 bg-muted/20 opacity-70"
+                    : "border-border bg-background/50",
+              )}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-x-2">
+                <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold">
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "size-1.5 rounded-full",
+                      occupied
+                        ? "bg-primary"
+                        : disabled
+                          ? "bg-muted-foreground/40"
+                          : machine.online
+                            ? "bg-success"
+                            : "bg-muted-foreground/40",
+                    )}
+                  />
+                  {slot.id}
+                </span>
+                <span className="text-2xs text-muted-foreground">{modes[slot.mode]}</span>
+              </div>
+              {occupied ? (
+                <ul className="mt-2 space-y-2">
+                  {slot.leases.map((lease) => {
+                    const worker = workers.get(lease.thread_id);
+                    const envId = machine.node?.environmentId ?? null;
+                    return (
+                      <li key={lease.thread_id} className="break-words text-xs">
+                        <div className="flex items-start justify-between gap-1.5">
+                          <span className="min-w-0 flex-1 font-medium">
+                            {lease.task_id || lease.owner}
+                          </span>
+                          {envId && lease.thread_id && onOpenThread ? (
+                            <Button
+                              size="icon-xs"
+                              variant="ghost-muted"
+                              aria-label={gt`Open worker thread in chat`}
+                              onClick={() => onOpenThread(envId, lease.thread_id)}
+                            >
+                              <MessagesSquareIcon />
+                            </Button>
+                          ) : null}
+                        </div>
+                        <div className="text-2xs text-muted-foreground">
+                          {worker
+                            ? [worker.model, worker.status].filter(Boolean).join(" · ")
+                            : lease.owner}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="mt-2 text-xs text-muted-foreground">
+                  {disabled ? gt`Disabled` : machine.online ? gt`Free` : gt`Unavailable`}
+                </p>
+              )}
+            </li>
+          );
+        })}
       </ul>
+      {providerWindows.length > 0 ? (
+        <div className="border-t border-border/60 px-4 py-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-muted-foreground">
+            {providerWindows.slice(0, 3).map((item) => (
+              <span key={item.id} className="inline-flex items-center gap-1.5 font-mono">
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "size-1.5 rounded-full",
+                    fuelBarTone(item.usedPercent, item.enabled),
+                  )}
+                />
+                {item.label}: {Math.max(0, 100 - item.usedPercent)}%
+              </span>
+            ))}
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }
 
-function ControlPanel({ room }: { readonly room: ControlRoom }) {
+function ControlPanel({
+  room,
+  ops,
+  compact,
+  onNavigatePanel,
+  onOpenNewTicket,
+  onReload,
+  onOpenThread,
+}: {
+  readonly room: ControlRoom;
+  readonly ops: Operations | null;
+  readonly compact: boolean;
+  readonly onNavigatePanel: (panel: Panel) => void;
+  readonly onOpenNewTicket: () => void;
+  readonly onReload?: (() => void) | undefined;
+  readonly onOpenThread?: ((environmentId: EnvironmentId, threadId: string) => void) | undefined;
+}) {
   const gt = useGT();
+  const [focus, setFocus] = useState<WellFocus>("all");
+  const names = useMachineNames();
   const alien = room.machines.flatMap((machine) =>
     (machine.node?.workers ?? [])
       .filter((worker) => worker.source !== "t3")
       .map((worker) => ({ machine: machine.id, worker })),
   );
-  const names = useMachineNames();
+  const fuelBars = collectFuelBars(room, names);
+  const reviewCount = (ops?.pending.length ?? 0) + (ops?.blocks.length ?? 0);
+  const visibleMachines =
+    focus === "all" ? room.machines : room.machines.filter((machine) => machine.id === focus);
+
   return (
     <>
-      <header className="relative isolate overflow-hidden rounded-xl border border-primary/30 bg-card p-6 text-card-foreground">
-        <div
-          aria-hidden="true"
-          className="absolute -right-10 -top-32 -z-10 size-96 rounded-full border border-primary/20"
-        >
-          <div className="absolute inset-[13%] rounded-full border border-primary/25" />
-          <div className="absolute inset-[27%] rounded-full border border-primary/30" />
-          <div className="absolute inset-[41%] rounded-full bg-primary/20 blur-md" />
-        </div>
-        <div className="flex items-center gap-2 text-xs font-medium text-primary">
-          <RadioIcon aria-hidden="true" className="size-4" />
-          {gt`Live telemetry`}
-        </div>
-        <h2 className="mt-2 text-2xl font-semibold tracking-tight">{gt`Galaxy Well`}</h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          {gt`${{ online: room.machines.filter((machine) => machine.online).length }} of ${{ total: room.machines.length }} machines online`}
-        </p>
-      </header>
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-3">
-        {room.machines.map((machine) => (
-          <MachineCard key={machine.id} machine={machine} />
+      <div
+        role="toolbar"
+        aria-label={gt`Quick actions`}
+        data-galaxy-quick-actions=""
+        className="flex flex-wrap items-center gap-2"
+      >
+        <Button size="sm" variant="default" onClick={onOpenNewTicket}>
+          <PlusIcon />
+          {gt`New Ticket`}
+        </Button>
+        <Button size="sm" variant="outline" onClick={() => onNavigatePanel("review")}>
+          <ClapperboardIcon />
+          {reviewCount > 0 ? gt`Review (${{ count: reviewCount }})` : gt`Review`}
+        </Button>
+        <Button size="sm" variant="outline" onClick={() => onNavigatePanel("routing")}>
+          <RouteIcon />
+          {gt`Models & Routing`}
+        </Button>
+        <Button size="sm" variant="outline" onClick={() => onNavigatePanel("health")}>
+          <ActivityIcon />
+          {gt`Server Dash`}
+        </Button>
+        {onReload ? (
+          <Button size="sm" variant="ghost-muted" onClick={onReload}>
+            <RotateCwIcon />
+            {gt`Refresh`}
+          </Button>
+        ) : null}
+      </div>
+
+      <GalaxyWellScene
+        room={room}
+        ops={ops}
+        focus={focus}
+        onFocusChange={setFocus}
+        onOpenReview={() => onNavigatePanel("review")}
+        onOpenThread={onOpenThread}
+      />
+
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] gap-3">
+        {visibleMachines.map((machine) => (
+          <MachineCard
+            key={machine.id}
+            machine={machine}
+            focused={focus === machine.id}
+            onFocus={() => setFocus(focus === machine.id ? "all" : machine.id)}
+            onOpenThread={onOpenThread}
+          />
         ))}
       </div>
-      <section className={cn(surface, "p-4")}>
-        <h2 className="mb-2 font-semibold">{gt`Alien workers`}</h2>
+
+      <FuelQuotaBars bars={fuelBars} compact={compact} />
+
+      <CollapsibleSection
+        id="alien"
+        title={gt`Alien workers`}
+        summary={String(alien.length)}
+        icon={<BotIcon aria-hidden="true" className="size-4 shrink-0 text-primary" />}
+        defaultOpen={!compact || alien.length > 0}
+      >
         {alien.length ? (
           <ul className="divide-y divide-border">
             {alien.map(({ machine, worker }) => (
               <li
                 key={JSON.stringify([machine, worker.threadId])}
-                className="flex flex-wrap gap-x-3 py-2 text-sm"
+                className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm"
               >
-                <span className="min-w-0 flex-1 break-words">
+                <span className="min-w-0 flex-1 break-words font-medium">
                   {worker.title || worker.threadId}
                 </span>
-                <span className="text-muted-foreground">
+                <span className="rounded border border-border bg-background/60 px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
+                  {worker.source}
+                </span>
+                <span className="text-xs text-muted-foreground">
                   {names[machine]} · {worker.model} · {worker.status}
                 </span>
               </li>
@@ -182,7 +551,7 @@ function ControlPanel({ room }: { readonly room: ControlRoom }) {
         ) : (
           <p className={muted}>{gt`No external workers reporting`}</p>
         )}
-      </section>
+      </CollapsibleSection>
     </>
   );
 }
@@ -276,9 +645,11 @@ function TicketRow({
 function TicketsPanel({
   tickets,
   environmentId,
+  openNewTicket,
 }: {
   readonly tickets: TicketList;
   readonly environmentId: EnvironmentId;
+  readonly openNewTicket: boolean;
 }) {
   const gt = useGT();
   const [query, setQuery] = useState("");
@@ -328,7 +699,11 @@ function TicketsPanel({
           </Button>
         ))}
       </div>
-      <GalaxyNewTicket environmentId={environmentId} onCreated={setSelected} />
+      <GalaxyNewTicket
+        environmentId={environmentId}
+        onCreated={setSelected}
+        defaultOpen={openNewTicket}
+      />
       <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <section className={surface}>
           <div className="border-b p-3">
@@ -597,17 +972,57 @@ function HealthPanel({ room }: { readonly room: ControlRoom }) {
   );
 }
 
-function NativePanel({ panel, target }: { readonly panel: Panel; readonly target: Target }) {
-  if (panel === "tickets") return <TicketsView target={target} />;
+function NativePanel({
+  panel,
+  target,
+  compact,
+  openNewTicket,
+  onNavigatePanel,
+  onOpenNewTicket,
+  onReload,
+  onOpenThread,
+}: {
+  readonly panel: Panel;
+  readonly target: Target;
+  readonly compact: boolean;
+  readonly openNewTicket: boolean;
+  readonly onNavigatePanel: (panel: Panel) => void;
+  readonly onOpenNewTicket: () => void;
+  readonly onReload?: (() => void) | undefined;
+  readonly onOpenThread?: ((environmentId: EnvironmentId, threadId: string) => void) | undefined;
+}) {
+  if (panel === "tickets") return <TicketsView target={target} openNewTicket={openNewTicket} />;
   if (panel === "review") return <ReviewView target={target} />;
-  return <MachineView target={target} panel={panel} />;
+  return (
+    <MachineView
+      target={target}
+      panel={panel}
+      compact={compact}
+      onNavigatePanel={onNavigatePanel}
+      onOpenNewTicket={onOpenNewTicket}
+      onReload={onReload}
+      onOpenThread={onOpenThread}
+    />
+  );
 }
 
-function TicketsView({ target }: { readonly target: Target }) {
+function TicketsView({
+  target,
+  openNewTicket,
+}: {
+  readonly target: Target;
+  readonly openNewTicket: boolean;
+}) {
   const result = useAtomValue(galaxyAtoms.tickets(target));
   return (
     <Result result={result}>
-      {(tickets) => <TicketsPanel tickets={tickets} environmentId={target.environmentId} />}
+      {(tickets) => (
+        <TicketsPanel
+          tickets={tickets}
+          environmentId={target.environmentId}
+          openNewTicket={openNewTicket}
+        />
+      )}
     </Result>
   );
 }
@@ -624,17 +1039,39 @@ function ReviewView({ target }: { readonly target: Target }) {
 function MachineView({
   target,
   panel,
+  compact,
+  onNavigatePanel,
+  onOpenNewTicket,
+  onReload,
+  onOpenThread,
 }: {
   readonly target: Target;
   readonly panel: "control" | "routing" | "health";
+  readonly compact: boolean;
+  readonly onNavigatePanel: (panel: Panel) => void;
+  readonly onOpenNewTicket: () => void;
+  readonly onReload?: (() => void) | undefined;
+  readonly onOpenThread?: ((environmentId: EnvironmentId, threadId: string) => void) | undefined;
 }) {
   const result = useAtomValue(galaxyAtoms.controlRoom(target));
+  const opsResult = useAtomValue(galaxyAtoms.ops(target));
+  const ops = AsyncResult.isSuccess(opsResult) ? opsResult.value : null;
   return (
     <Result result={result}>
       {(room) => {
         if (panel === "routing") return <RoutingPanel room={room} />;
         if (panel === "health") return <HealthPanel room={room} />;
-        return <ControlPanel room={room} />;
+        return (
+          <ControlPanel
+            room={room}
+            ops={ops}
+            compact={compact}
+            onNavigatePanel={onNavigatePanel}
+            onOpenNewTicket={onOpenNewTicket}
+            onReload={onReload}
+            onOpenThread={onOpenThread}
+          />
+        );
       }}
     </Result>
   );
@@ -643,12 +1080,18 @@ function MachineView({
 export function GalaxyNativeBoard({
   environmentId,
   reloads,
+  onReload,
+  onOpenThread,
 }: {
   readonly environmentId: EnvironmentId;
   readonly reloads: number;
+  readonly onReload?: (() => void) | undefined;
+  readonly onOpenThread?: ((environmentId: EnvironmentId, threadId: string) => void) | undefined;
 }) {
   const gt = useGT();
+  const compact = useMediaQuery({ max: COMPACT_DECK_MAX_PX });
   const [panel, setPanel] = useState<Panel>("control");
+  const [openNewTicket, setOpenNewTicket] = useState(false);
   const labels = {
     control: gt`Control Room`,
     tickets: gt`To-Do`,
@@ -665,9 +1108,13 @@ export function GalaxyNativeBoard({
         {panels.map(([id, Icon]) => (
           <Button
             key={id}
+            size={compact ? "sm" : "default"}
             variant={panel === id ? "secondary" : "ghost"}
             aria-pressed={panel === id}
-            onClick={() => setPanel(id)}
+            onClick={() => {
+              setOpenNewTicket(false);
+              setPanel(id);
+            }}
           >
             <Icon aria-hidden="true" /> {labels[id]}
           </Button>
@@ -679,7 +1126,23 @@ export function GalaxyNativeBoard({
         className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto overscroll-contain"
       >
         <div className="mx-auto grid max-w-[95rem] gap-3 p-3 sm:p-4">
-          <NativePanel key={reloads} target={{ environmentId, input: {} }} panel={panel} />
+          <NativePanel
+            key={reloads}
+            target={{ environmentId, input: {} }}
+            panel={panel}
+            compact={compact}
+            openNewTicket={openNewTicket}
+            onNavigatePanel={(next) => {
+              setOpenNewTicket(false);
+              setPanel(next);
+            }}
+            onOpenNewTicket={() => {
+              setOpenNewTicket(true);
+              setPanel("tickets");
+            }}
+            onReload={onReload}
+            onOpenThread={onOpenThread}
+          />
         </div>
       </div>
     </div>

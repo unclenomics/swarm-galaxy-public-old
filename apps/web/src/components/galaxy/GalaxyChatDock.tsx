@@ -86,7 +86,7 @@ export function GalaxyChatDock({
     <aside
       aria-label={gt({ context: "sidebar with a chat thread" })`Chat`}
       className={cn(
-        "flex min-h-0 w-[26rem] max-w-full shrink-0 flex-col border-l border-border bg-background",
+        "flex min-h-0 w-[26rem] max-w-[min(26rem,92vw)] shrink-0 flex-col border-l border-border bg-background",
         overlay && "absolute inset-y-0 right-0 z-10 shadow-lg",
       )}
     >
