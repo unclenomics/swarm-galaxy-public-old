@@ -5,7 +5,7 @@ const SELECTION_TOOLBAR_MARGIN = 8;
 // Where the cursor lands inside the toolbar: on its first action, past the border and padding.
 const RELEASE_INSET = { x: 16, y: 14 };
 
-export type SelectionPoint = { x: number; y: number };
+type SelectionPoint = { x: number; y: number };
 
 type SelectionToolbarSpace = {
   bounds: SelectionRect;
@@ -62,33 +62,12 @@ export function resolveSelectionToolbarPosition(
 
 type SelectionRect = { left: number; top: number; right: number; bottom: number };
 
-/** The boxes that clip `element`'s content, from itself up to but excluding `until`. */
-export function selectionClipRects(element: Element | null, until: Element | null = null) {
-  const clips: SelectionRect[] = [];
-  for (let current = element; current && current !== until; current = current.parentElement) {
-    const style = getComputedStyle(current);
-    const clipX = style.overflowX !== "visible";
-    const clipY = style.overflowY !== "visible";
-    if (!clipX && !clipY) continue;
-    const bounds = current.getBoundingClientRect();
-    const left = bounds.left + current.clientLeft;
-    const top = bounds.top + current.clientTop;
-    clips.push({
-      left: clipX ? left : -Infinity,
-      right: clipX ? left + current.clientWidth : Infinity,
-      top: clipY ? top : -Infinity,
-      bottom: clipY ? top + current.clientHeight : Infinity,
-    });
-  }
-  return clips;
-}
-
 export function isSelectionRectVisible(rect: SelectionRect, clips: readonly SelectionRect[]) {
   const { left, top, right, bottom } = intersectSelectionRects(rect, clips);
   return right > left && bottom > top;
 }
 
-export function intersectSelectionRects(rect: SelectionRect, clips: readonly SelectionRect[]) {
+function intersectSelectionRects(rect: SelectionRect, clips: readonly SelectionRect[]) {
   let { left, top, right, bottom } = rect;
   for (const clip of clips) {
     left = Math.max(left, clip.left);
