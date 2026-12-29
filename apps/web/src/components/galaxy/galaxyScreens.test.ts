@@ -76,6 +76,14 @@ describe("galaxyScreens", () => {
     expect(two.map((s) => s.kind)).toEqual(["main", "chat"]);
     expect(two[0]!.canSwitchToChat).toBe(false);
 
+    // Explicitly adding a Main must keep the fallback Main and the disconnected screen.
+    const switched = switchScreenKind(TWO, saved, "2", "main", () => false)!;
+    expect(resolveActiveScreens(TWO, switched.screens).map((s) => s.kind)).toEqual([
+      "main",
+      "main",
+    ]);
+    expect(switched.screens["3"]).toEqual(saved["3"]);
+
     // When screen 3 reconnects, the saved 3-screen layout comes right back.
     const three = resolveActiveScreens(THREE, saved);
     expect(three.map((s) => s.kind)).toEqual(["chat", "chat", "main"]);

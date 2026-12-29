@@ -107,10 +107,9 @@ export function switchScreenKind(
   if (nextKind === "chat" && !target.canSwitchToChat) return null;
 
   const nextScreens: Partial<Record<GalaxyScreenId, SavedGalaxyScreen>> = { ...saved };
+  // A disconnected monitor can leave a visible Main saved as Chat. Keep what is on screen.
   for (const entry of current) {
-    if (nextScreens[entry.id] === undefined) {
-      nextScreens[entry.id] = { kind: entry.kind, chatId: entry.chatId };
-    }
+    nextScreens[entry.id] = { kind: entry.kind, chatId: entry.chatId };
   }
 
   if (nextKind === "main") {

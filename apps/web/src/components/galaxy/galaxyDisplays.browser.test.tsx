@@ -345,6 +345,20 @@ it("runs three screens as Main or Chat with no extra top strip, per-screen full 
       expect(win3!.document.querySelector("iframe[data-galaxy-board-frame]")).not.toBeNull();
     });
 
+    // Switching the last Chat to Main must not put its chat over the first board.
+    const firstBoard = board();
+    win2!.document.querySelector<HTMLButtonElement>("[data-galaxy-screen-kind='main']")!.click();
+    await until(() => {
+      expect(win2!.document.querySelector("iframe[data-galaxy-board-frame]")).not.toBeNull();
+      expect(board()).toBe(firstBoard);
+      expect(Boolean(dock())).toBe(false);
+      expect(win3!.document.querySelector("iframe[data-galaxy-board-frame]")).not.toBeNull();
+    });
+    fromScreenBoard(win2!, { type: "sg-screen-switch", kind: "chat" });
+    await until(() =>
+      expect(win2!.document.querySelector("[data-galaxy-chat-dock]")).not.toBeNull(),
+    );
+
     // Switch Screen 3 (Main) to Chat from its own board top bar -> two Chat screens now.
     fromScreenBoard(win3!, { type: "sg-screen-switch", kind: "chat" });
     await until(() => {
@@ -382,6 +396,10 @@ it("runs three screens as Main or Chat with no extra top strip, per-screen full 
       expect(win2!.document.querySelector("iframe[data-galaxy-board-frame]")).not.toBeNull();
       expect(win2!.document.querySelector("[data-galaxy-chat-dock]")).toBeNull();
     });
+
+    expect(board()).toBe(firstBoard);
+    expect(Boolean(dock())).toBe(false);
+    expect(win3!.document.body.textContent).toContain("Answer 0 for forest");
 
     // Now Screen 1 can switch to Chat (Screen 2 is Main), and Screen 2 becomes the last Main.
     fromScreenBoard(window, { type: "sg-screen-switch", kind: "chat" });

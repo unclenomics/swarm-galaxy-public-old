@@ -463,6 +463,10 @@ export function GalaxyPage({
     if (result.activeChatId !== undefined) {
       galaxyPanes.use(result.activeChatId);
     }
+    if (nextKind === "main" && chatScreens.length === 1) {
+      // Leave the chat route without docking the last Chat over the first board.
+      chats.hide();
+    }
     updateView({ screens: result.screens });
   };
 
