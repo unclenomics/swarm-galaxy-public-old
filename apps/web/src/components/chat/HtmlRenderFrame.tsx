@@ -6,7 +6,6 @@ import {
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_FULLSCREEN_PARAM,
   HTML_RENDER_MAX_FIT_HEIGHT,
-  HTML_RENDER_SELECTION_PARAM,
   htmlRenderFileName,
   htmlRenderFitHeight,
   type HtmlRenderReference,
@@ -31,7 +30,6 @@ const MIN_URL_LIFE_MS = 5 * 60_000;
 
 function previewSrc(url: string, fullscreen: boolean) {
   const src = new URL(url, window.location.href);
-  src.searchParams.set(HTML_RENDER_SELECTION_PARAM, "");
   if (fullscreen) src.searchParams.set(HTML_RENDER_FULLSCREEN_PARAM, "");
   return src.href;
 }
@@ -56,8 +54,6 @@ function ExpandedHtmlRender(
 }
 
 export function HtmlRenderFrame(props: {
-  readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
-  readonly onCite?: ((text: string) => boolean) | undefined;
   readonly environmentId: EnvironmentId;
   readonly htmlRender: HtmlRenderReference;
   readonly threadRef: ScopedThreadRef | undefined;
@@ -114,8 +110,6 @@ export function HtmlRenderFrame(props: {
             src={previewSrc(src, false)}
             title={title}
             threadRef={props.threadRef}
-            onAskInSideChat={props.onAskInSideChat}
-            onCite={props.onCite}
             className="block size-full"
             containScroll
             awaitingHeight={knownHeight === undefined}
@@ -171,8 +165,6 @@ export function HtmlRenderFrame(props: {
               src={expandedSrc}
               htmlRender={props.htmlRender}
               threadRef={props.threadRef}
-              onAskInSideChat={props.onAskInSideChat}
-              onCite={props.onCite}
               onClose={() => setExpandedSrc(null)}
             />
           ) : null}

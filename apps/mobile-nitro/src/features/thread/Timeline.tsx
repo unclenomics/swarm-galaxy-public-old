@@ -97,7 +97,6 @@ import {
   FileQuoteCard,
   goToCitedMessage,
   openAssistantCitationSheet,
-  citeSelection,
   openQuoteAssistantMessageSheet,
 } from "./AssistantCitationSheet.tsx";
 import { ForkButton } from "./ForkButton.tsx";
@@ -160,18 +159,6 @@ function useActions(): TimelineActions {
   const actions = useContext(TimelineContext);
   if (actions === null) throw new Error("Timeline rows render inside TimelineContext");
   return actions;
-}
-
-/**
- * The Cite handler of one message. Its identity has to hold across renders: the
- * memoized markdown below re-renders and rebinds its native listeners when it changes.
- */
-function useCiteSelection(messageId: MessageId) {
-  const { threadRef, canQuote, onQuote } = useActions();
-  return useMemo(
-    () => (canQuote ? citeSelection({ ...threadRef, messageId }, onQuote) : undefined),
-    [canQuote, threadRef, messageId, onQuote],
-  );
 }
 
 /** One feed entry as a list cell, with the screen state that changes how it draws. */
@@ -981,7 +968,6 @@ const AssistantMessage = memo(function AssistantMessage(props: {
       ? environmentThreadDetails.assistantMessageTextAtom(threadRef, itemId)
       : noStreamingText,
   );
-  const onCite = useCiteSelection(message.id);
   const text = liveText ?? message.text;
   const shownText = useMemo(() => blankCodexQuestionFences(text), [text]);
   const attachments = message.attachments ?? [];
@@ -996,7 +982,6 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           text={shownText}
           streaming={message.streaming}
           mediaSizes={message.mediaSizes}
-          onCite={onCite}
           reply={message.projectedItem}
         />
       ) : null}
@@ -1844,7 +1829,6 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
   const theme = useTheme();
   const m = useMessages();
   const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
-  const onCite = useCiteSelection(MessageId.make(props.planId));
   const canWrite = useAtomValue(
     projectEnvironment.writeFile.permissionAtom(threadRef.environmentId),
   );
@@ -1915,7 +1899,6 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
         <MessageMarkdown
           threadRef={threadRef}
           workspaceRoot={workspaceRoot}
-          onCite={onCite}
           text={stripDisplayedPlanMarkdown(props.markdown)}
         />
         <View layout={{ flexDirection: "row" }}>
@@ -2172,16 +2155,10 @@ function SentMessageEntry(props: { readonly itemId: string; readonly text: strin
   const theme = useTheme();
   const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
   const m = useMessages();
-  const onCite = useCiteSelection(MessageId.make(props.itemId));
   const hasText = props.text.trim().length > 0;
   return (
     <View layout={SENT_MESSAGE_OUTER}>
-      <MessageMarkdown
-        threadRef={threadRef}
-        workspaceRoot={workspaceRoot}
-        onCite={onCite}
-        text={props.text}
-      />
+      <MessageMarkdown threadRef={threadRef} workspaceRoot={workspaceRoot} text={props.text} />
       {hasText ? (
         <View layout={ASSISTANT_META_LAYOUT}>
           <CopyButton text={props.text} size={30} />
@@ -2218,11 +2195,9 @@ function ViewedImagesEntry(props: {
 function HtmlRenderEntry(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "html-render" }>;
 }) {
-  const { threadRef, canQuoteBase, canQuote } = useActions();
+  const { threadRef } = useActions();
   return (
     <TimelineHtmlRender
-      canQuote={canQuote}
-      citeItemId={canQuoteBase ? props.entry.itemId : undefined}
       key={props.entry.render.attachmentId}
       environmentId={threadRef.environmentId}
       threadId={threadRef.threadId}

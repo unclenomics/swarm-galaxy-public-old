@@ -1,4 +1,3 @@
-import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -21,16 +20,8 @@ import {
 import { resolveWorktreeSetupAnchorIndex } from "./worktree-setup-state";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { Sheet } from "../../components/ui/Sheet";
-import { ListActionRow } from "../../components/ui/ListActionRow";
-import { ListSection } from "../../components/ui/ListSection";
-import { collectMobileAssistantTextSelectors } from "../../lib/assistantCitationSelection";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
-import {
-  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
-  type AssistantCitation,
-} from "@t3tools/contracts/assistantCitations";
 import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import {
   type ThreadId,
@@ -187,7 +178,6 @@ import {
 } from "react";
 import {
   Image,
-  ScrollView,
   Platform,
   type LayoutChangeEvent,
   type NativeScrollEvent,
@@ -555,8 +545,6 @@ export interface ThreadFeedProps {
   readonly onIsAtEndChange?: (isAtEnd: boolean) => void;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
-  readonly canCiteInThread?: boolean;
-  readonly onCiteAssistantText?: (citation: AssistantCitation) => boolean;
   readonly onAttachPreviewFile?: AttachPreviewFile | undefined;
 }
 
@@ -1507,9 +1495,7 @@ function useFileLinkCheckpoints(
 const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly markdown: string;
   readonly environmentId: EnvironmentId;
-  readonly citationSource?: Pick<AssistantCitation, "threadId" | "messageId">;
   readonly onCopyThought?: () => void;
-  readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
   readonly markdownStyles: MarkdownStyleSet;
   readonly linkHandlers: MarkdownLinkHandlers;
   readonly reply?: MarkdownLinkReply | undefined;
@@ -1521,9 +1507,6 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   /** The reply is finished, so a selection in it can be read from. */
   readonly readAloudReadable?: boolean;
 }) {
-  const m = useMessages();
-  const gt = useGT();
-  const locale = useFormattingLocale();
   const liveMarkdown = useLiveThreadLinkLabels(
     props.markdown,
     props.environmentId,
@@ -1532,22 +1515,6 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
       linkedThreadEnvironmentIds(props.markdown, props.environmentId),
     ),
   );
-  const [quoteSelection, setQuoteSelection] = useState<{
-    markdown: string;
-    selectors: ReturnType<typeof collectMobileAssistantTextSelectors>;
-  } | null>(null);
-  if (quoteSelection !== null && quoteSelection.markdown !== liveMarkdown) setQuoteSelection(null);
-  const quoteChoices = quoteSelection?.selectors ?? [];
-  const cite = ({ selector }: (typeof quoteChoices)[number]) => {
-    if (!props.citationSource || !props.onCiteAssistantText) return;
-    setQuoteSelection(null);
-    props.onCiteAssistantText({
-      version: 1,
-      environmentId: props.environmentId,
-      ...props.citationSource,
-      ...selector,
-    });
-  };
   const models = useModelMentions(props.environmentId, props.markdown);
   const threadIcons = useThreadChipIcons(props.environmentId, liveMarkdown);
   const withGallery = useFilePreviewGallery();
@@ -1569,30 +1536,6 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
       <AssistantMarkdownBlocks
         markdown={liveMarkdown}
         onCopyThought={props.onCopyThought}
-        onCiteText={
-          props.onCiteAssistantText && props.citationSource
-            ? (text, path) => {
-                if (!text.trim()) return;
-                if (text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
-                  Dialog.alert(
-                    gt`Quote is too long`,
-                    gt`Select up to ${{ max: ASSISTANT_CITATION_MAX_TEXT_LENGTH.toLocaleString(locale) }} characters to cite.`,
-                  );
-                  return;
-                }
-                const selectors = collectMobileAssistantTextSelectors(liveMarkdown, path, text, m);
-                if (selectors.length === 0) {
-                  Dialog.alert(
-                    gt`Unable to locate quote`,
-                    gt`Select more surrounding text to cite its source accurately.`,
-                  );
-                  return;
-                }
-                if (selectors.length === 1) cite(selectors[0]!);
-                else setQuoteSelection({ markdown: liveMarkdown, selectors });
-              }
-            : undefined
-        }
         markdownStyles={props.markdownStyles}
         linkHandlers={linkHandlers}
         onUseArtifactTemplate={props.onUseArtifactTemplate}
@@ -1609,27 +1552,6 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
             : undefined
         }
       />
-      {quoteChoices.length > 0 && props.onCiteAssistantText ? (
-        <Sheet title={gt`Choose quote source`} onClose={() => setQuoteSelection(null)}>
-          <ScrollView
-            contentInsetAdjustmentBehavior="automatic"
-            contentContainerStyle={{ padding: 20 }}
-          >
-            <ListSection
-              title={gt`This text appears more than once. Choose the passage you selected.`}
-            >
-              {quoteChoices.map((choice) => (
-                <ListActionRow
-                  key={choice.selector.start}
-                  label={gt`Occurrence ${{ index: choice.index + 1 }} of ${{ count: choice.count }}`}
-                  description={`${choice.selector.prefix}${choice.selector.text}${choice.selector.suffix}`}
-                  onPress={() => cite(choice)}
-                />
-              ))}
-            </ListSection>
-          </ScrollView>
-        </Sheet>
-      ) : null}
     </>
   );
 });
@@ -1637,8 +1559,6 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
 // Folds split first, so an artifact card inside a fold stays inside it.
 function AssistantMarkdownBlocks(props: {
   readonly markdown: string;
-  readonly citationPath?: string;
-  readonly onCiteText?: (text: string, path: string) => void;
   readonly onCopyThought?: () => void;
   /** The reply's reference definitions, passed down by the enclosing fold. */
   readonly definitions?: ReadonlyArray<string> | undefined;
@@ -1667,7 +1587,7 @@ function AssistantMarkdownBlocks(props: {
       definitions: props.definitions ?? (whole ? [] : markdownReferenceDefinitions(props.markdown)),
     };
   }, [m, props.markdown, props.definitions]);
-  return blocks.map((block, blockIndex) => {
+  return blocks.map((block) => {
     if (block.kind === "details") {
       return (
         <MarkdownDetailsFold
@@ -1675,16 +1595,11 @@ function AssistantMarkdownBlocks(props: {
           summary={block.summary}
           initiallyOpen={block.open}
         >
-          <AssistantMarkdownBlocks
-            {...props}
-            markdown={block.body}
-            definitions={definitions}
-            citationPath={`${props.citationPath ?? ""}${blockIndex}/`}
-          />
+          <AssistantMarkdownBlocks {...props} markdown={block.body} definitions={definitions} />
         </MarkdownDetailsFold>
       );
     }
-    return block.segments.map((segment, segmentIndex) => {
+    return block.segments.map((segment) => {
       const offset = block.sourceOffset + segment.sourceOffset;
       if (segment.kind === "artifact-template") {
         return (
@@ -1704,10 +1619,6 @@ function AssistantMarkdownBlocks(props: {
         models: props.models,
         textStyle: props.markdownStyles.nativeTextStyle,
         onCopyThought: props.onCopyThought,
-        onCiteText: props.onCiteText
-          ? (text: string) =>
-              props.onCiteText?.(text, `${props.citationPath ?? ""}${blockIndex}:${segmentIndex}`)
-          : undefined,
         ...props.linkHandlers,
         renderImage: props.renderImage,
       };
@@ -2222,7 +2133,6 @@ type AssistantMessageRowProps = {
   readonly markdownLinkHandlers: MarkdownLinkHandlers;
   readonly renderMarkdownImage: MarkdownImageRenderer;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
-  readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   readonly onPressPreview: (source: FilePreviewSource) => void;
   readonly onPlaybackStart: () => void;
@@ -2270,8 +2180,6 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
           <AssistantMarkdownContent
             markdown={shownMarkdown}
             environmentId={props.environmentId}
-            citationSource={{ threadId: props.threadId, messageId: message.id }}
-            onCiteAssistantText={props.onCiteAssistantText}
             markdownStyles={props.markdownStyles}
             linkHandlers={props.markdownLinkHandlers}
             reply={message.projectedItem}
@@ -2353,8 +2261,6 @@ function renderFeedEntry(
     | "environmentId"
     | "onOpenAgents"
     | "onUseArtifactTemplate"
-    | "canCiteInThread"
-    | "onCiteAssistantText"
     | "skills"
     | "dispatchingMessageId"
     | "onEditPendingMessage"
@@ -2529,12 +2435,6 @@ function renderFeedEntry(
   if (entry.type === "html-render") {
     return (
       <ThreadHtmlRender
-        citeItemId={props.canCiteInThread ? entry.itemId : undefined}
-        onCite={
-          props.onCiteAssistantText &&
-          ((text) =>
-            props.onCiteAssistantText?.(htmlRenderCitation(props, entry.itemId, text)) ?? false)
-        }
         environmentId={props.environmentId}
         threadId={props.threadId}
         render={entry.render}
@@ -2553,8 +2453,6 @@ function renderFeedEntry(
           <AssistantMarkdownContent
             markdown={entry.text}
             environmentId={props.environmentId}
-            citationSource={{ threadId: props.threadId, messageId: MessageId.make(entry.itemId) }}
-            onCiteAssistantText={props.onCiteAssistantText}
             markdownStyles={markdownStyles.assistant}
             linkHandlers={props.markdownLinkHandlers}
             onUseArtifactTemplate={props.onUseArtifactTemplate}
@@ -3212,7 +3110,6 @@ function renderFeedEntry(
         markdownLinkHandlers={props.markdownLinkHandlers}
         renderMarkdownImage={props.renderMarkdownImage}
         skills={props.skills}
-        onCiteAssistantText={props.onCiteAssistantText}
         onUseArtifactTemplate={props.onUseArtifactTemplate}
         onPressPreview={props.onPressPreview}
         onPlaybackStart={props.onPlaybackStart}
@@ -4558,12 +4455,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       markdown={text}
       environmentId={props.environmentId}
       onCopyThought={options?.copyThought ? () => void copyThought(text) : undefined}
-      {...(options?.sourceId
-        ? {
-            citationSource: { threadId: props.threadId, messageId: options.sourceId },
-            onCiteAssistantText: props.onCiteAssistantText,
-          }
-        : {})}
       markdownStyles={markdownStyles.assistant}
       linkHandlers={markdownLinkHandlers}
       renderImage={renderMarkdownImage}
@@ -4589,8 +4480,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     syncing: props.syncing,
     setupDetailsOpen,
     disclosureLayout,
-    canCiteInThread: props.canCiteInThread,
-    onCiteAssistantText: props.onCiteAssistantText,
     formatMessageTime,
     worktreeSetup: props.worktreeSetup,
     preparingWorktree: props.preparingWorktree,
@@ -5493,8 +5382,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onEditPendingMessage: props.onEditPendingMessage,
             onOpenAgents: props.onOpenAgents,
             onUseArtifactTemplate: props.onUseArtifactTemplate,
-            canCiteInThread: props.canCiteInThread === true,
-            onCiteAssistantText: props.onCiteAssistantText,
             threadId: props.threadId,
             copiedRowId,
             expandedWorkRows,
