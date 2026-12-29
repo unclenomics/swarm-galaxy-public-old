@@ -373,3 +373,108 @@ it.each(["a click", "the keyboard"])(
     }
   },
 );
+
+it("drags the stacked list divider end to end without losing the chat, draft or scroll", async () => {
+  const shelf = Array.from({ length: 40 }, (_, index) => threadWithHistory(`shelf${index}`, 1));
+  const { screen, app } = await openChats(pathOf("canyon"), 700, 1400, [
+    ...shelf,
+    threadWithHistory("canyon", 16),
+  ]);
+  await using _app = app;
+  await until(() => expect(messageBox("canyon")).toBeTruthy());
+
+  const split = () => document.querySelector<HTMLElement>("[data-galaxy-list-split]");
+  const listRegion = () => document.querySelector<HTMLElement>("[data-galaxy-chat-threads]")!;
+  const listViewport = () =>
+    listRegion().querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+  const chatRegion = () => document.querySelector<HTMLElement>("[data-galaxy-chat-panes]")!;
+  const timeline = () => paneOf("canyon").querySelector<HTMLElement>(".messages-timeline-scroll")!;
+  const body = () => document.querySelector<HTMLElement>(".ge-dock-body")!;
+  const dragSplit = async (toY: number) => {
+    const box = split()!.getBoundingClientRect();
+    const x = box.left + box.width / 2;
+    await userEvent.pointer([
+      { keys: "[MouseLeft>]", coords: { x, y: box.top + box.height / 2 } },
+      { coords: { x, y: toY } },
+      { keys: "[/MouseLeft]" },
+    ]);
+  };
+
+  // Narrow window: the chat fills it until the list is shown, then the two stack with a divider.
+  expect(split()).toBeNull();
+  await screen.getByRole("button", { name: "Show the chat list" }).click();
+  await until(() => expect(split()).not.toBeNull());
+  expect(split()!.getAttribute("aria-orientation")).toBe("horizontal");
+  expect(split()!.className).toContain("cursor-row-resize");
+  await until(() => {
+    expect(listRegion().getBoundingClientRect().height).toBeGreaterThan(200);
+    expect(chatRegion().getBoundingClientRect().height).toBeGreaterThan(200);
+  });
+
+  await userEvent.click(messageBox("canyon"));
+  await userEvent.keyboard("a draft to keep");
+  timeline().scrollTop = 800;
+  await until(() => expect(timeline().scrollTop).toBe(800));
+
+  // All the way down: the list takes the whole body, the chat takes no space, and both survive.
+  await dragSplit(body().getBoundingClientRect().bottom + 300);
+  await until(() => expect(chatRegion().getBoundingClientRect().height).toBe(0));
+  expect(listRegion().getBoundingClientRect().height).toBeGreaterThan(
+    body().getBoundingClientRect().height - 40,
+  );
+  expect(split()!.getBoundingClientRect().height).toBeGreaterThan(0);
+  expect(messageBox("canyon").textContent).toBe("a draft to keep");
+  // The full-height list scrolls on its own; park it mid-list for the round trip.
+  listViewport().scrollTop = 0;
+  await until(() => expect(listViewport().scrollTop).toBe(0));
+  expect(listViewport().scrollHeight).toBeGreaterThan(listViewport().clientHeight);
+  listViewport().scrollTop = 200;
+  await until(() => expect(listViewport().scrollTop).toBe(200));
+
+  // All the way up: the chat takes the whole body, including the message box, and stays usable.
+  await dragSplit(body().getBoundingClientRect().top - 300);
+  await until(() => expect(listRegion().getBoundingClientRect().height).toBe(0));
+  expect(listViewport().scrollTop).toBe(200);
+  expect(chatRegion().getBoundingClientRect().height).toBeGreaterThan(
+    body().getBoundingClientRect().height - 40,
+  );
+  expect(split()!.getBoundingClientRect().height).toBeGreaterThan(0);
+  await userEvent.click(messageBox("canyon"));
+  await userEvent.keyboard("!");
+  expect(messageBox("canyon").textContent).toBe("a draft to keep!");
+  expect(activeTitle()).toBe("Thread canyon");
+
+  // Back to a split of your choice: both panes return with their scroll where it was.
+  const room = body().getBoundingClientRect().height - split()!.getBoundingClientRect().height;
+  await dragSplit(body().getBoundingClientRect().top + room * 0.5);
+  await until(() => {
+    expect(listRegion().getBoundingClientRect().height).toBeGreaterThan(200);
+    expect(chatRegion().getBoundingClientRect().height).toBeGreaterThan(200);
+  });
+  expect(listViewport().scrollTop).toBe(200);
+  expect(timeline().scrollTop).toBe(800);
+  expect(messageBox("canyon").textContent).toBe("a draft to keep!");
+
+  // The keyboard moves the divider too.
+  split()!.focus();
+  const before = listRegion().getBoundingClientRect().height;
+  await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+  await until(() =>
+    expect(listRegion().getBoundingClientRect().height).toBeGreaterThan(before + 10),
+  );
+
+  // Laptop size: the dock beside the board stacks the same way.
+  await page.viewport(1280, 800);
+  await until(() => expect(split()).not.toBeNull());
+  await dragSplit(body().getBoundingClientRect().bottom + 300);
+  await until(() => expect(chatRegion().getBoundingClientRect().height).toBe(0));
+  await dragSplit(body().getBoundingClientRect().top - 300);
+  await until(() => expect(listRegion().getBoundingClientRect().height).toBe(0));
+  expect(messageBox("canyon").textContent).toBe("a draft to keep!");
+
+  // A wide window keeps the list beside the chats, without the stacked divider.
+  await page.viewport(1600, 900);
+  await screen.getByRole("button", { name: "Use the whole window for chats" }).click();
+  await until(() => expect(split()).toBeNull());
+  expect(listRegion().getBoundingClientRect().width).toBeGreaterThan(200);
+});
