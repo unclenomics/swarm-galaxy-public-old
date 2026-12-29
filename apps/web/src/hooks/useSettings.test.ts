@@ -25,6 +25,8 @@ import {
   persistClientSettingsUpdate,
   prepareModelPreferencesPatch,
   splitPatch,
+  subscribeClientSettings,
+  subscribeClientSettingsHydration,
 } from "./useSettings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 
@@ -114,6 +116,43 @@ describe("client settings hydration", () => {
     await hydration;
     await expect(persisted).resolves.toEqual({ ...savedSettings, wordWrap: false });
     expect(persistenceMocks.getClientSettings).toHaveBeenCalledOnce();
+  });
+});
+
+describe("client settings listeners", () => {
+  it.each([
+    ["settings", subscribeClientSettings],
+    ["hydration", subscribeClientSettingsHydration],
+  ])("calls a %s listener that subscribes again once per change", async (_name, subscribe) => {
+    let calls = 0;
+    let unsubscribe = () => {};
+    const listen = () => {
+      unsubscribe = subscribe(() => {
+        calls += 1;
+        // Without this limit a regression would hang the run instead of failing it.
+        if (calls > 10) return;
+        unsubscribe();
+        listen();
+      });
+    };
+    persistenceMocks.getClientSettings.mockResolvedValue({
+      ...DEFAULT_CLIENT_SETTINGS,
+      wordWrap: false,
+    });
+    listen();
+    await ensureClientSettingsHydrated();
+    expect(calls).toBe(1);
+    unsubscribe();
+  });
+
+  it("does not call a listener that an earlier one removed", async () => {
+    const removed = vi.fn();
+    const unsubscribeFirst = subscribeClientSettings(() => unsubscribeRemoved());
+    const unsubscribeRemoved = subscribeClientSettings(removed);
+    persistenceMocks.getClientSettings.mockResolvedValue(DEFAULT_CLIENT_SETTINGS);
+    await ensureClientSettingsHydrated();
+    expect(removed).not.toHaveBeenCalled();
+    unsubscribeFirst();
   });
 });
 
