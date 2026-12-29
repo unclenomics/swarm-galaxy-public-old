@@ -49,7 +49,7 @@ import {
   type GalaxyShellOpenMessage,
 } from "./galaxyShell";
 import { useSmallWindows } from "./galaxySmallWindows";
-import { parseGalaxyThemeMessage, setStoredGalaxyThemeId } from "./galaxyTheme";
+import { parseGalaxyThemeMessage, publishGalaxyTheme } from "./galaxyTheme";
 import { setTicketNames, useGalaxyTicketLinks, useTicketsOpenOnBoard } from "./galaxyTicketLinks";
 import { useGalaxyViewState } from "./galaxyViewState";
 import { useGalaxyPaneRoute } from "./useGalaxyPaneRoute";
@@ -148,7 +148,7 @@ function BoardFrame({
   canSwitchToChat,
   fullscreen,
   environmentId,
-  chatOpen,
+  chatLayout,
   paused,
   onRetry,
   onOpenSettings,
@@ -163,7 +163,7 @@ function BoardFrame({
   readonly canSwitchToChat: boolean;
   readonly fullscreen: boolean;
   readonly environmentId: EnvironmentId;
-  readonly chatOpen: boolean;
+  readonly chatLayout: string;
   readonly paused: boolean;
   readonly onRetry: () => void;
   readonly onOpenSettings: () => void;
@@ -213,7 +213,7 @@ function BoardFrame({
   });
   useTicketsOpenOnBoard({ frameRef: iframeRef, showBoard: onShowBoard });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window postMessage bridge for trusted Galaxy board shell actions and unreachable status; sg-theme-changed passes through to useGalaxyTheme
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window postMessage bridge for trusted Galaxy board shell actions and unreachable status; shares the validated board palette across screens
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const frame = iframeRef.current;
@@ -238,12 +238,10 @@ function BoardFrame({
         handleToggleFullscreen();
         return;
       }
-      if (host !== window) {
-        const themeMessage = parseGalaxyThemeMessage(event.data);
-        if (themeMessage !== null) {
-          setStoredGalaxyThemeId(themeMessage.id);
-          return;
-        }
+      const themeMessage = parseGalaxyThemeMessage(event.data);
+      if (themeMessage !== null) {
+        publishGalaxyTheme(themeMessage);
+        return;
       }
       const shellMessage = parseGalaxyShellOpenMessage(event.data);
       if (shellMessage !== null) {
@@ -277,11 +275,11 @@ function BoardFrame({
     });
   }, [screenId, screenCount, canSwitchToChat, fullscreen]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests the active board theme from the iframe when the chat dock opens so theme vars stay in sync
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ask remaining boards for fresh colors when screens change between Main and Chat
   useEffect(() => {
-    if (!chatOpen) return;
+    if (!chatLayout) return;
     postThemeRequestToFrame(iframeRef.current);
-  }, [chatOpen]);
+  }, [chatLayout]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- informs the board iframe when a shell modal pauses or resumes it so idle render/poll loops can sleep
   useEffect(() => {
@@ -408,6 +406,9 @@ export function GalaxyPage({
 
   const chatWindows = useGalaxyPaneStore((state) => state.windows);
   const extraChatWindows = chatWindows.filter(({ id }) => !isScreenChatId(id));
+  const chatLayout = showDockedChatOnScreen1
+    ? "docked"
+    : chatScreens.map((screen) => screen.id).join(",");
   const chatOpen = anyDedicatedChat || dockOpen;
   const chatMode = anyDedicatedChat
     ? "window"
@@ -669,7 +670,7 @@ export function GalaxyPage({
           canSwitchToChat={screen.canSwitchToChat}
           fullscreen={displays.isFullscreen(viewKey)}
           environmentId={environment.environmentId}
-          chatOpen={false}
+          chatLayout={chatLayout}
           paused={paused}
           onRetry={reload}
           onOpenSettings={openSettings}
@@ -838,7 +839,7 @@ export function GalaxyPage({
                 canSwitchToChat={screen1.canSwitchToChat}
                 fullscreen={displays.isFullscreen("galaxy")}
                 environmentId={environment.environmentId}
-                chatOpen={chatOpen}
+                chatLayout={chatLayout}
                 // The board stops drawing while nobody can see it.
                 paused={paused || boardCovered}
                 onRetry={reload}

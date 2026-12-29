@@ -1,6 +1,5 @@
-import { type CSSProperties, useEffect, useState } from "react";
+import { type CSSProperties, useSyncExternalStore } from "react";
 
-import { resolvePostMessageOrigin } from "../../lib/gamepadNav";
 import { isTrustedGalaxyFrameEvent } from "./galaxyShell";
 
 export const GE_THEME_STORAGE_KEY = "galaxy.theme" as const;
@@ -141,7 +140,10 @@ const THEME_BY_ID = new Map<GalaxyThemeId, GalaxyTheme>(
   GE_THEMES.map((theme) => [theme.id, theme]),
 );
 
-const themeChangeListeners = new Set<(theme: GalaxyTheme) => void>();
+// Keep the actual board colors across dock remounts. A board can update a
+// palette without changing its id, and storage only holds the selection.
+let currentTheme: GalaxyTheme | undefined;
+const themeChangeListeners = new Set<() => void>();
 
 function isGalaxyThemeId(value: unknown): value is GalaxyThemeId {
   return typeof value === "string" && THEME_BY_ID.has(value as GalaxyThemeId);
@@ -173,7 +175,11 @@ export function getStoredGalaxyThemeId(): GalaxyThemeId {
 }
 
 export function setStoredGalaxyThemeId(id: GalaxyThemeId): void {
-  const resolved = getGalaxyThemeById(id);
+  publishGalaxyTheme(getGalaxyThemeById(id));
+}
+
+export function publishGalaxyTheme(resolved: GalaxyTheme): void {
+  currentTheme = resolved;
   const storage = getStorage();
   if (storage) {
     try {
@@ -183,7 +189,7 @@ export function setStoredGalaxyThemeId(id: GalaxyThemeId): void {
     }
   }
   for (const listener of themeChangeListeners) {
-    listener(resolved);
+    listener();
   }
 }
 
@@ -279,74 +285,25 @@ export function isTrustedGalaxyThemeEvent(
   return isTrustedGalaxyThemeOrigin(event.origin, currentHref);
 }
 
-function findGalaxyBoardIframe(): HTMLIFrameElement | null {
-  if (typeof document === "undefined") return null;
-  return document.querySelector<HTMLIFrameElement>("iframe[data-galaxy-board-frame]");
+function handleStorage(event: StorageEvent) {
+  if (event.key !== null && event.key !== GE_THEME_STORAGE_KEY) return;
+  currentTheme = getGalaxyThemeById(event.newValue);
+  for (const listener of themeChangeListeners) listener();
 }
 
-function requestThemeFromBoardIframe(): void {
-  if (typeof window === "undefined") return;
-  const iframe = findGalaxyBoardIframe();
-  const targetWindow = iframe?.contentWindow;
-  if (!iframe || !targetWindow) return;
-  try {
-    const targetOrigin = resolvePostMessageOrigin(iframe.src, window.location.href);
-    targetWindow.postMessage({ type: "sg-theme-request" }, targetOrigin);
-  } catch {
-    // Ignore cross-origin or detached iframe errors.
-  }
+function subscribeTheme(listener: () => void) {
+  if (themeChangeListeners.size === 0) window.addEventListener("storage", handleStorage);
+  themeChangeListeners.add(listener);
+  return () => {
+    themeChangeListeners.delete(listener);
+    if (themeChangeListeners.size === 0) window.removeEventListener("storage", handleStorage);
+  };
+}
+
+function readTheme(): GalaxyTheme {
+  return currentTheme ?? getGalaxyThemeById(getStoredGalaxyThemeId());
 }
 
 export function useGalaxyTheme(): GalaxyTheme {
-  const [theme, setTheme] = useState<GalaxyTheme>(() =>
-    getGalaxyThemeById(getStoredGalaxyThemeId()),
-  );
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to Gravity Engine iframe postMessage bridge and cross-tab theme storage updates
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-
-    const handleLocalChange = (next: GalaxyTheme) => {
-      setTheme(next);
-    };
-    themeChangeListeners.add(handleLocalChange);
-
-    const handleMessage = (event: MessageEvent) => {
-      const iframe = findGalaxyBoardIframe();
-      if (!isTrustedGalaxyThemeEvent(event, window.location.href, iframe)) return;
-      const parsed = parseGalaxyThemeMessage(event.data);
-      if (!parsed) return;
-      const nextTheme: GalaxyTheme = {
-        id: parsed.id,
-        name: parsed.name,
-        colors: parsed.colors,
-      };
-      setTheme(nextTheme);
-      const storage = getStorage();
-      if (storage) {
-        try {
-          storage.setItem(GE_THEME_STORAGE_KEY, parsed.id);
-        } catch {
-          // Ignore storage errors.
-        }
-      }
-    };
-
-    const handleStorage = (event: StorageEvent) => {
-      if (event.key !== null && event.key !== GE_THEME_STORAGE_KEY) return;
-      setTheme(getGalaxyThemeById(event.newValue));
-    };
-
-    window.addEventListener("message", handleMessage);
-    window.addEventListener("storage", handleStorage);
-    requestThemeFromBoardIframe();
-
-    return () => {
-      themeChangeListeners.delete(handleLocalChange);
-      window.removeEventListener("message", handleMessage);
-      window.removeEventListener("storage", handleStorage);
-    };
-  }, []);
-
-  return theme;
+  return useSyncExternalStore(subscribeTheme, readTheme, () => DEFAULT_THEME);
 }
