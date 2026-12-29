@@ -31,7 +31,7 @@ Install [Vite+](https://viteplus.dev/guide/), then run `vp i` in the repository 
 | Linux AppImage and .deb | `vp run dist:desktop:linux`, on Linux           | Rust, a C compiler, make, `libsecret-1-dev`, `pkg-config`, ImageMagick |
 | Development             | `vp run dev` or `vp run dev:desktop`            | See [development](./docs/operations/00_development.md)                 |
 
-Desktop packages land in `release/`. The [desktop workflow](./.github/workflows/galaxy-desktop.yml) builds unsigned Windows and Linux packages for pull requests and `main`; download them from the run's page.
+Desktop packages land in `release/`. The [desktop workflow](./.github/workflows/galaxy-desktop.yml) builds unsigned Windows and Linux packages when it is started by hand on a branch, normally `dev`; download them from the run's page.
 
 **Steam Deck:** run the Linux build inside a Distrobox container in your home folder, since SteamOS keeps its system partition read-only. The container needs the usual Electron libraries (NSS, NSPR, GTK 3).
 

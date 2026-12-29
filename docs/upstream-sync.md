@@ -10,7 +10,7 @@ See also [docs/galaxy/FORK-SURVEY.md](./galaxy/FORK-SURVEY.md) for the high-leve
 
 ## 1. Patch inventory vs upstream `pingdotgg/t3code`
 
-Current upstream base on `main`: `75f84b6b791` (synced 2026-12-25 from `dd490d9190`, +308 upstream commits).
+Current upstream base on `dev`: `75f84b6b791` (synced 2026-12-25 from `dd490d9190`, +308 upstream commits).
 
 | PR / Branch | Ticket(s) | Status | Merge / Head | Summary & owned paths |
 | --- | --- | --- | --- | --- |
@@ -34,7 +34,8 @@ Current upstream base on `main`: `75f84b6b791` (synced 2026-12-25 from `dd490d91
 
 - **Remotes:** `origin` is `https://github.com/unclenomics/swarm-galaxy.git`; `upstream` is `https://github.com/pingdotgg/t3code.git`.
 - **Cadence:** Sync on a **deliberate weekly cadence** (or out-of-band for a targeted security, provider, or Linux/Windows fix). Never auto-sync and never pull upstream commits opportunistically inside a feature PR.
-- **Merge, never rebase the fork:** Always merge `upstream/main` into a dedicated sync branch (`sync/upstream-YYYYMMDD`) cut from `origin/main` using `git merge --no-ff upstream/main`. Never force-push `main` or rebase merged fork history; merging resolves each conflict once and preserves clean merge-base tracking.
+- **`dev` is the trunk:** All work, including upstream syncs, starts from `origin/dev` and merges into `dev`. `main` moves only when the owner asks for a release.
+- **Merge, never rebase the fork:** Always merge `upstream/main` into a dedicated sync branch (`sync/upstream-YYYYMMDD`) cut from `origin/dev` using `git merge --no-ff upstream/main`. Never force-push `dev` or `main`, or rebase merged fork history; merging resolves each conflict once and preserves clean merge-base tracking.
 - **Target shells:** Every sync must re-verify **both** desktop shells — Linux `x86_64` AppImage (Steam Deck Desktop Mode & Game Mode at `1280x800`) and Windows `x64` NSIS installer (cross-built on Deck or native Windows).
 
 Standard sync sequence:
@@ -42,12 +43,12 @@ Standard sync sequence:
 ```sh
 git remote get-url upstream >/dev/null 2>&1 || git remote add upstream https://github.com/pingdotgg/t3code.git
 git fetch upstream main
-git fetch origin main
-git switch -c sync/upstream-$(date -u +%Y%m%d) origin/main
+git fetch origin dev
+git switch -c sync/upstream-$(date -u +%Y%m%d) origin/dev
 git merge --no-ff upstream/main
 ```
 
-After resolving conflicts (Section 3), auditing `.github/workflows/`, regenerating i18n catalogs if needed, and passing the post-sync re-verify checklist (Section 4), open a PR from `sync/upstream-YYYYMMDD` into `main` on `unclenomics/swarm-galaxy`, wait only for `Agent context budget` (~11 s), and merge.
+After resolving conflicts (Section 3), auditing `.github/workflows/`, regenerating i18n catalogs if needed, and passing the post-sync re-verify checklist (Section 4), open a PR from `sync/upstream-YYYYMMDD` into `dev` on `unclenomics/swarm-galaxy`, wait only for `Agent context budget` (~11 s), and merge.
 
 ---
 
