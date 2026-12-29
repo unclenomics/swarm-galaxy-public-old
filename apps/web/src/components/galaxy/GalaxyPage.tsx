@@ -410,9 +410,13 @@ export function GalaxyPage({
 
   const chatWindows = useGalaxyPaneStore((state) => state.windows);
   const extraChatWindows = chatWindows.filter(({ id }) => !isScreenChatId(id));
-  const chatLayout = showDockedChatOnScreen1
-    ? "docked"
-    : chatScreens.map((screen) => screen.id).join(",");
+  const chatLayout = [
+    showDockedChatOnScreen1 ? "docked" : "",
+    ...chatScreens.map((screen) => screen.id),
+    ...extraChatWindows.filter((entry) => !entry.folded).map((entry) => `extra:${entry.id}`),
+  ]
+    .filter(Boolean)
+    .join(",");
   const chatOpen = anyDedicatedChat || dockOpen;
   const chatMode = anyDedicatedChat
     ? "window"
