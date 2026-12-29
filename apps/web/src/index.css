@@ -2022,11 +2022,35 @@ body {
   overscroll-behavior: auto;
 }
 
-/* The close-only caption owns a row above the app, including on compact windows. */
-:root:has([data-galaxy-main-caption]) {
-  --galaxy-caption-height: 2.75rem;
-  --native-titlebar-height: var(--galaxy-caption-height);
-  --app-shell-height: calc(100dvh - var(--galaxy-caption-height));
+/* The frameless desktop window keeps its drag handle and Close button without
+   reserving a row above the board. The top edge also opens on keyboard focus. */
+[data-galaxy-main-caption] {
+  position: fixed;
+  z-index: 100;
+  top: 0;
+  left: 50%;
+  translate: -50% 0;
+  width: 7rem;
+  height: 8px;
+}
+
+[data-galaxy-main-caption]::after {
+  content: "";
+  position: absolute;
+  inset: 2px 25% auto;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--color-muted-foreground);
+  pointer-events: none;
+}
+
+[data-galaxy-main-caption] > .drag-region {
+  translate: 0 -100%;
+}
+
+[data-galaxy-main-caption]:hover > .drag-region,
+[data-galaxy-main-caption]:focus-within > .drag-region {
+  translate: 0 0;
 }
 
 .electron-windows {
