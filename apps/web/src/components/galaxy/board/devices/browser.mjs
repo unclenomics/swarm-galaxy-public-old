@@ -6,7 +6,10 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import { chromium } from "playwright";
 import { build as viteBuild } from "vite";
-import { createFakeDeckBackend } from "../../../../../../server/src/galaxy/board/devices/fakeBackend.ts";
+import {
+  createFakeDeckBackend,
+  createFixturePng,
+} from "../../../../../../server/src/galaxy/board/devices/fakeBackend.ts";
 import operations, {
   processPendingDeviceRequests,
 } from "../../../../../../server/src/galaxy/board/devices/operations.ts";
@@ -29,6 +32,7 @@ function parseArgs(argv) {
 const { recordPath } = parseArgs(process.argv.slice(2));
 
 const entrySource = `
+import { StrictMode, useEffect, useState } from "react";
 import { initializeGT } from "gt-react/testing";
 import { GTProvider } from "gt-react";
 initializeGT({ defaultLocale: "en" });
@@ -36,47 +40,66 @@ import { createRoot } from "react-dom/client";
 import DevicesProvider from "./connect.tsx";
 import panel from "./panel.tsx";
 
-const transport = {
-  async request(method, path, body, headers) {
-    const res = await window.__deckTransport(method, path, body, headers);
-    if (res && res.__throw) throw new Error(res.message || "Network error");
-    return res;
-  },
-};
+function makeTransport(sessionId) {
+  return {
+    async request(method, path, body, headers) {
+      const res = await window.__deckTransport(sessionId, method, path, body, headers);
+      if (res && res.__throw) throw new Error(res.reason || "Network error");
+      return res;
+    },
+  };
+}
 
 const params = new URLSearchParams(location.search);
 const unconnected = params.get("mode") === "unconnected";
 const snapshot = { updatedAt: "", tickets: [] };
 const notify = () => {};
 
-createRoot(document.querySelector("#app")).render(
-  <GTProvider>
-    <div style={{ display: "grid", gap: "14px" }}>
-      <DevicesProvider connected={!unconnected} transport={unconnected ? null : transport} pollActiveMs={300} pollIdleMs={500}>
-        <panel.View snapshot={snapshot} notify={notify} />
-      </DevicesProvider>
-      <div data-chat-dock="">
-        <label htmlFor="chat-composer" style={{ display: "block", fontSize: "13px", color: "#9db8d8", marginBottom: "6px" }}>
-          Chat composer (must keep focus)
-        </label>
-        <textarea
-          id="chat-composer"
-          aria-label="Chat composer"
-          rows={2}
-          placeholder="Type a message..."
-          style={{
-            width: "100%",
-            background: "#131c2b",
-            color: "#e9efff",
-            border: "1px solid #344459",
-            borderRadius: "10px",
-            padding: "8px 12px",
-            font: "15px system-ui",
-          }}
-        />
+function HarnessApp() {
+  const [transport, setTransport] = useState(() => (unconnected ? null : makeTransport("user-a")));
+  useEffect(() => {
+    window.__switchTransport = (nextSessionId) => {
+      setTransport(nextSessionId ? makeTransport(nextSessionId) : null);
+    };
+    return () => {
+      delete window.__switchTransport;
+    };
+  }, []);
+  return (
+    <GTProvider>
+      <div style={{ display: "grid", gap: "14px" }}>
+        <DevicesProvider connected={!unconnected && transport !== null} transport={transport} pollActiveMs={350} pollIdleMs={600}>
+          <panel.View snapshot={snapshot} notify={notify} />
+        </DevicesProvider>
+        <div data-chat-dock="">
+          <label htmlFor="chat-composer" style={{ display: "block", fontSize: "13px", color: "#9db8d8", marginBottom: "6px" }}>
+            Chat composer (must keep focus)
+          </label>
+          <textarea
+            id="chat-composer"
+            aria-label="Chat composer"
+            rows={2}
+            placeholder="Type a message..."
+            style={{
+              width: "100%",
+              background: "#131c2b",
+              color: "#e9efff",
+              border: "1px solid #344459",
+              borderRadius: "10px",
+              padding: "8px 12px",
+              font: "15px system-ui",
+            }}
+          />
+        </div>
       </div>
-    </div>
-  </GTProvider>,
+    </GTProvider>
+  );
+}
+
+createRoot(document.querySelector("#app")).render(
+  <StrictMode>
+    <HarnessApp />
+  </StrictMode>,
 );
 `;
 
@@ -137,23 +160,67 @@ db.exec(
   "CREATE TABLE events(id INTEGER PRIMARY KEY,ticket TEXT,at TEXT,who TEXT,action TEXT,text TEXT)",
 );
 const write = createWriter(db, operations);
-const session = {
-  actor: "browser-fixture",
-  authority: true,
-  paired: true,
-  grants: new Set(["devices/read", ...operations.map((op) => "devices/" + op.operation)]),
+const grants = new Set(["devices/read", ...operations.map((op) => "devices/" + op.operation)]);
+const sessions = {
+  "user-a": { actor: "browser-user-a", authority: true, paired: true, grants },
+  "user-b": { actor: "browser-user-b", authority: true, paired: true, grants },
 };
-const backend = createFakeDeckBackend("online");
+const backends = {
+  "user-a": createFakeDeckBackend("online"),
+  "user-b": createFakeDeckBackend("online"),
+};
+
+// Pre-seed distinct state on user-b so transport swap is immediately distinguishable.
+write(sessions["user-b"], {
+  feature: "devices",
+  operation: "dock",
+  requestId: "seed-b-dock",
+  input: { revision: 0 },
+});
 
 let simulateOutage = false;
-let statusPaneRequests = 0;
+const statusPaneRequests = { "user-a": 0, "user-b": 0 };
+let holdNextStatus = null;
+let holdNextShot = null;
 
-async function handleTransport(method, path, body, headers) {
+function createDeferred() {
+  let resolve;
+  const promise = new Promise((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
+async function handleTransport(sessionId, method, path, body, headers) {
   if (simulateOutage) {
     return { __throw: true, reason: "offline" };
   }
+  const session = sessions[sessionId];
+  const backend = backends[sessionId];
   if (method === "GET" && path === "/api/deck/status?pane=1") {
-    statusPaneRequests += 1;
+    statusPaneRequests[sessionId] = (statusPaneRequests[sessionId] ?? 0) + 1;
+    if (holdNextStatus && holdNextStatus.sessionId === sessionId) {
+      const gate = holdNextStatus;
+      holdNextStatus = null;
+      gate.started.resolve();
+      await gate.release.promise;
+      if (gate.overrideBody) {
+        return { status: 200, contentType: "application/json", body: gate.overrideBody };
+      }
+    }
+  }
+  if (method === "GET" && path.startsWith("/api/deck/shot") && holdNextShot) {
+    const gate = holdNextShot;
+    holdNextShot = null;
+    gate.started.resolve();
+    await gate.release.promise;
+    if (gate.overridePng) {
+      return {
+        status: 200,
+        contentType: "image/png",
+        body: Buffer.from(gate.overridePng).toString("base64"),
+      };
+    }
   }
   const response = dispatchDeckRoutes(
     deckRoutes,
@@ -203,6 +270,27 @@ try {
       ? { recordVideo: { dir: tempVideoDir, size: { width: 1280, height: 800 } } }
       : {}),
   });
+
+  // Instrument real Chromium AudioContext so Check 15 verifies real WebAudio state & GainNode values.
+  await context.addInitScript(() => {
+    const NativeAudioContext = window.AudioContext;
+    const probe = { contexts: [] };
+    window.__audioProbe = probe;
+    class ObservedAudioContext extends NativeAudioContext {
+      constructor(...args) {
+        super(...args);
+        this.__gains = [];
+        probe.contexts.push(this);
+      }
+      createGain() {
+        const gainNode = super.createGain();
+        this.__gains.push(gainNode);
+        return gainNode;
+      }
+    }
+    window.AudioContext = ObservedAudioContext;
+  });
+
   const page = await context.newPage();
   page.setDefaultTimeout(6000);
 
@@ -236,7 +324,17 @@ try {
 
   const section = page.locator("section[data-sg-devices]");
   await section.waitFor();
-  await pauseDemo(700);
+
+  // Verify StrictMode effect replay kept polling alive (polling continues after initial mount!)
+  const pollsAfterMount = statusPaneRequests["user-a"];
+  await new Promise((resolve) => setTimeout(resolve, 750));
+  NodeAssert.ok(
+    statusPaneRequests["user-a"] > pollsAfterMount,
+    `Expected polling to stay active after StrictMode replay (${statusPaneRequests["user-a"]} <= ${pollsAfterMount})`,
+  );
+  console.log("StrictMode replay keeps polling alive PASS");
+
+  await pauseDemo(600);
 
   // Check 13 (connected mode): NO simulation button, header says DEVICES
   NodeAssert.equal(await page.getByRole("button", { name: "Start simulation" }).count(), 0);
@@ -244,13 +342,24 @@ try {
   NodeAssert.ok(await section.getByText("DEVICES", { exact: true }).isVisible());
   console.log("Check 13a (Connected mode shows DEVICES and no simulation button) PASS");
 
-  // Check 15: Play & pause synthetic audio, switch across all 3 virtual outputs
+  const readAudioProbe = () =>
+    page.evaluate(() => {
+      const ctx = window.__audioProbe.contexts.at(-1);
+      if (!ctx) return null;
+      return {
+        state: ctx.state,
+        gains: ctx.__gains.map((node) => Number(node.gain.value.toFixed(2))),
+      };
+    });
+
+  // Check 15: Play & pause real AudioContext + verify actual GainNode routing across all 3 outputs
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
   NodeAssert.match(
     await page.locator("[data-sg-audio-status]").innerText(),
     /Playing · Deck speakers/,
   );
+  NodeAssert.deepEqual(await readAudioProbe(), { state: "running", gains: [1, 0, 0] });
   await pauseDemo(700);
 
   await page.getByRole("button", { name: "Wired headphones", exact: true }).click();
@@ -264,6 +373,7 @@ try {
     await page.locator("[data-sg-audio-status]").innerText(),
     /Playing · Wired headphones/,
   );
+  NodeAssert.deepEqual(await readAudioProbe(), { state: "running", gains: [0, 0.72, 0] });
   await pauseDemo(700);
 
   await page.getByRole("button", { name: "Bluetooth headphones", exact: true }).click();
@@ -277,6 +387,7 @@ try {
     await page.locator("[data-sg-audio-status]").innerText(),
     /Playing · Bluetooth headphones/,
   );
+  NodeAssert.deepEqual(await readAudioProbe(), { state: "running", gains: [0, 0, 0.62] });
   NodeAssert.ok(await page.locator("[data-sg-hint]").isVisible());
   await pauseDemo(800);
 
@@ -286,7 +397,10 @@ try {
     await page.locator("[data-sg-audio-status]").innerText(),
     /Paused · Bluetooth headphones/,
   );
-  console.log("Check 15 (Audio play/pause + Speakers/Wired/Bluetooth outputs) PASS");
+  NodeAssert.equal((await readAudioProbe()).state, "suspended");
+  console.log(
+    "Check 15 (Real AudioContext running/suspended + GainNode [1,0,0]/[0,0.72,0]/[0,0,0.62]) PASS",
+  );
 
   // Check 14 (controller navigation & Magnify + chat focus safety)
   let seq = 1;
@@ -301,7 +415,6 @@ try {
       { nextAction: action, nextSeq: seq++ },
     );
 
-  // Focus inside section and move across buttons
   await section.focus();
   await sendPad("subtab-next");
   const firstFocusText = await page.evaluate(() => document.activeElement?.textContent);
@@ -313,7 +426,6 @@ try {
   await pauseDemo(500);
   await sendPad("hotkey:du");
   NodeAssert.equal(await page.evaluate(() => document.activeElement?.textContent), firstFocusText);
-  // L1 toggles Magnify
   await sendPad("hotkey:l1");
   await page.waitForFunction(
     () => document.querySelector("section[data-sg-devices]")?.getAttribute("data-zoom") === "true",
@@ -323,12 +435,12 @@ try {
   await page.waitForFunction(
     () => document.querySelector("section[data-sg-devices]")?.getAttribute("data-zoom") === "false",
   );
-  // Back returns focus to section
   await sendPad("back");
   NodeAssert.equal(
     await page.evaluate(() => document.activeElement?.hasAttribute("data-sg-devices")),
     true,
   );
+
   // Chat composer safety: never steal focus from chat textarea
   const chatInput = page.getByLabel("Chat composer");
   await chatInput.focus();
@@ -347,8 +459,46 @@ try {
   await page.getByRole("button", { name: "Dictate", exact: true }).waitFor();
   console.log("Check 14a (Gamepad actions, Magnify, chat focus preservation, no input focus) PASS");
 
-  // Check 12 UI side: Snapshot fetches real 1280x800 PNG via /api/deck/shot and displays <img>
-  NodeAssert.equal(await page.locator("[data-sg-shot] img").count(), 0);
+  // Check 12 UI side + stale status & stale image response discard:
+  // Hold the first snapshot's PNG fetch (returning a distinct 640x400 PNG) while taking a second snapshot (1280x800 PNG).
+  const staleShotGate = {
+    started: createDeferred(),
+    release: createDeferred(),
+    overridePng: createFixturePng(640, 400),
+  };
+  holdNextShot = staleShotGate;
+  await page.getByRole("button", { name: "Snapshot", exact: true }).click();
+  await staleShotGate.started.promise;
+
+  // Hold an in-flight status poll returning an older message while a newer Snapshot completes!
+  const staleStatusMarker = "stale-status-marker";
+  const staleStatusGate = {
+    sessionId: "user-a",
+    started: createDeferred(),
+    release: createDeferred(),
+    overrideBody: {
+      ok: true,
+      revision: 0,
+      online: true,
+      suspended: false,
+      docked: false,
+      minimized: false,
+      dictating: false,
+      mascot: true,
+      phone: false,
+      filming: false,
+      activeJob: false,
+      queue: 0,
+      queuedJobs: [],
+      capture: null,
+      lastPullAt: null,
+      message: staleStatusMarker,
+    },
+  };
+  holdNextStatus = staleStatusGate;
+  await staleStatusGate.started.promise;
+
+  // Take a second snapshot while BOTH the older shot (640x400) and older status poll are still in flight
   await page.getByRole("button", { name: "Snapshot", exact: true }).click();
   const shotImg = page.locator("[data-sg-shot] img");
   await shotImg.waitFor();
@@ -356,18 +506,81 @@ try {
     const img = document.querySelector("[data-sg-shot] img");
     return Boolean(img && img.complete && img.naturalWidth === 1280 && img.naturalHeight === 800);
   });
-  await pauseDemo(1000);
-  console.log("Check 12 UI (Snapshot 1280x800 PNG fetched and rendered) PASS");
+  // Now release the stale status AND stale 640x400 PNG -> BOTH must be discarded!
+  staleStatusGate.release.resolve();
+  staleShotGate.release.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  NodeAssert.doesNotMatch(
+    await page.locator("[data-sg-status]").innerText(),
+    new RegExp(staleStatusMarker),
+  );
+  NodeAssert.equal(
+    await page.evaluate(() => {
+      const img = document.querySelector("[data-sg-shot] img");
+      return img ? `${img.naturalWidth}x${img.naturalHeight}` : "missing";
+    }),
+    "1280x800",
+  );
+  await pauseDemo(900);
+  console.log("Check 12 UI + stale status/image responses discarded PASS");
+
+  // Targeted transport swap test: switch from user-a to user-b while a user-a poll is in flight
+  const oldUserMarker = "old-user-a-marker";
+  const oldUserGate = {
+    sessionId: "user-a",
+    started: createDeferred(),
+    release: createDeferred(),
+    overrideBody: {
+      ok: true,
+      revision: 99,
+      online: true,
+      suspended: false,
+      docked: false,
+      minimized: false,
+      dictating: false,
+      mascot: true,
+      phone: false,
+      filming: false,
+      activeJob: false,
+      queue: 0,
+      queuedJobs: [],
+      capture: null,
+      lastPullAt: null,
+      message: oldUserMarker,
+    },
+  };
+  holdNextStatus = oldUserGate;
+  await oldUserGate.started.promise;
+  await page.evaluate(() => window.__switchTransport("user-b"));
+  await page.getByRole("button", { name: "Undock", exact: true }).waitFor();
+  const userACountAtSwap = statusPaneRequests["user-a"];
+  oldUserGate.release.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  NodeAssert.doesNotMatch(
+    await page.locator("[data-sg-status]").innerText(),
+    new RegExp(oldUserMarker),
+  );
+  NodeAssert.equal(
+    statusPaneRequests["user-a"],
+    userACountAtSwap,
+    "Old transport must stop polling after swap",
+  );
+  NodeAssert.ok(statusPaneRequests["user-b"] >= 1, "New transport must poll after swap");
+  // Switch back to user-a for remaining lifecycle & visual checks
+  await page.evaluate(() => window.__switchTransport("user-a"));
+  // Wait for user-a poll after switching back so Check 7 UI runs cleanly between poll ticks
+  await page.locator("[data-sg-shot] img").waitFor();
+  console.log("Transport swap recreates port, stops old poller, and discards old response PASS");
 
   // Check 7 UI side: Stale revision triggers exactly ONE automatic re-read of /api/deck/status?pane=1
   const outOfBandRev = dispatchDeckRoutes(
     deckRoutes,
-    { db, session, write, backend },
+    { db, session: sessions["user-a"], write, backend: backends["user-a"] },
     { method: "GET", path: "/api/deck/status", allowedOrigin: "https://preview.invalid" },
   ).body.revision;
   dispatchDeckRoutes(
     deckRoutes,
-    { db, session, write, backend },
+    { db, session: sessions["user-a"], write, backend: backends["user-a"] },
     {
       method: "POST",
       path: "/api/deck/control",
@@ -375,14 +588,15 @@ try {
       allowedOrigin: "https://preview.invalid",
     },
   );
-  statusPaneRequests = 0;
+  // Wait briefly so any prior scheduled poll finishes before resetting counter
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  statusPaneRequests["user-a"] = 0;
   await page.getByRole("button", { name: "Find Deck", exact: true }).click();
   await page
     .locator("[data-sg-status]")
     .filter({ hasText: /Device state changed/ })
     .waitFor();
-  NodeAssert.equal(statusPaneRequests, 1);
-  // Next click succeeds cleanly with the refreshed revision!
+  NodeAssert.equal(statusPaneRequests["user-a"], 1);
   await page.getByRole("button", { name: "Find Deck", exact: true }).click();
   await page
     .locator("[data-sg-status]")
@@ -390,11 +604,13 @@ try {
     .waitFor();
   console.log("Check 7 UI (Stale revision triggers single auto-refresh) PASS");
 
-  // Check 9 UI side: Suspend pauses audio, locks wake-gated controls, Wake restores state & focus
+  // Check 9 UI side: Suspend suspends real AudioContext, locks wake-gated controls, Wake restores state & focus
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
+  NodeAssert.equal((await readAudioProbe()).state, "running");
   await page.getByRole("button", { name: "Suspend", exact: true }).click();
   await page.getByRole("button", { name: "Wake", exact: true }).waitFor();
+  NodeAssert.equal((await readAudioProbe()).state, "suspended");
   NodeAssert.equal(
     await page.getByRole("button", { name: "Play", exact: true }).isDisabled(),
     true,
@@ -440,7 +656,7 @@ try {
     true,
   );
   await pauseDemo(900);
-  console.log("Check 9 UI (Suspend pauses audio + Wake restores state & focus) PASS");
+  console.log("Check 9 UI (Suspend pauses real AudioContext + Wake restores state & focus) PASS");
 
   // Check 13b: Host outage shows "Device unavailable" and NEVER falls back to simulation
   simulateOutage = true;
@@ -545,7 +761,9 @@ try {
     );
     console.log("Recorded demo MP4:", recordPath);
   }
-  console.log("ALL BROWSER FAKE-SERVICE CHECKS PASSED (Checks 7 UI, 9 UI, 12 UI, 13, 14, 15, 17)");
+  console.log(
+    "ALL BROWSER FAKE-SERVICE CHECKS PASSED (StrictMode, transport swap, stale discard, real AudioContext/gains, Checks 7 UI, 9 UI, 12 UI, 13, 14, 15, 17)",
+  );
 } finally {
   await browser.close();
   db.close();

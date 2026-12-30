@@ -41,6 +41,19 @@ function readErrorMessage(body: unknown, fallback: string): string {
   return fallback;
 }
 
+const transportIds = new WeakMap<DeckHttpTransport, number>();
+let nextTransportId = 0;
+
+function getTransportId(transport: DeckHttpTransport): number {
+  let id = transportIds.get(transport);
+  if (id === undefined) {
+    nextTransportId += 1;
+    id = nextTransportId;
+    transportIds.set(transport, id);
+  }
+  return id;
+}
+
 export function createHttpDevicePort(
   transport: DeckHttpTransport,
   options?: HttpDevicePortOptions,
@@ -51,11 +64,14 @@ export function createHttpDevicePort(
   let unavailableError = "";
   let shotUrlValue: string | null = null;
   let loadedShotAt: number | null = null;
-  let loadingShotAt: number | null = null;
   let requestCounter = 0;
+  let statusEpoch = 0;
+  let statusSeq = 0;
+  let appliedStatusSeq = 0;
+  let shotEpoch = 0;
+  let shotSeq = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let running = false;
-  let disposed = false;
   const listeners = new Set<() => void>();
 
   function emit() {
@@ -71,19 +87,24 @@ export function createHttpDevicePort(
   }
 
   async function syncShot(captureAt: number | null) {
-    if (disposed) return;
+    if (!running) return;
     if (captureAt === null) {
+      shotSeq += 1;
       if (shotUrlValue !== null) {
         revokeShotUrl();
         emit();
       }
       return;
     }
-    if (captureAt === loadedShotAt || captureAt === loadingShotAt) return;
-    loadingShotAt = captureAt;
+    if (captureAt === loadedShotAt && shotUrlValue !== null) return;
+    const epoch = shotEpoch;
+    const seq = ++shotSeq;
     try {
       const response = await transport.request("GET", "/api/deck/shot?at=" + captureAt);
-      if (disposed) return;
+      // Discard stale or post-stop image responses so older shots never overwrite newer captures.
+      if (!running || epoch !== shotEpoch || seq !== shotSeq || current.capture !== captureAt) {
+        return;
+      }
       if (response.status === 200 && response.contentType === "image/png") {
         const bytes = decodePngBytes(response.body);
         if (bytes && bytes.length > 8) {
@@ -100,12 +121,11 @@ export function createHttpDevicePort(
       }
     } catch {
       // Screenshot load errors do not overwrite primary host availability state.
-    } finally {
-      if (loadingShotAt === captureAt) loadingShotAt = null;
     }
   }
 
-  function applyState(nextRaw: Partial<DeviceState>) {
+  function applyState(nextRaw: Partial<DeviceState>, seq: number) {
+    appliedStatusSeq = seq;
     current = normalizeDeviceState(nextRaw);
     unavailableError = "";
     emit();
@@ -113,14 +133,17 @@ export function createHttpDevicePort(
   }
 
   async function refresh() {
-    if (disposed) return;
+    if (!running) return;
+    const epoch = statusEpoch;
+    const seq = ++statusSeq;
     try {
       const response = await transport.request("GET", "/api/deck/status?pane=1");
-      if (disposed) return;
+      if (!running || epoch !== statusEpoch || seq < appliedStatusSeq) return;
       if (response.status === 200 && response.body && typeof response.body === "object") {
-        applyState(response.body as Partial<DeviceState>);
+        applyState(response.body as Partial<DeviceState>, seq);
         return;
       }
+      appliedStatusSeq = seq;
       if (response.status >= 500) {
         unavailableError = "Device unavailable";
         emit();
@@ -129,7 +152,8 @@ export function createHttpDevicePort(
       unavailableError = readErrorMessage(response.body, "Device unavailable");
       emit();
     } catch {
-      if (disposed) return;
+      if (!running || epoch !== statusEpoch || seq < appliedStatusSeq) return;
+      appliedStatusSeq = seq;
       unavailableError = "Device unavailable";
       emit();
     }
@@ -144,7 +168,7 @@ export function createHttpDevicePort(
 
   function scheduleNext() {
     clearTimer();
-    if (!running || disposed) return;
+    if (!running) return;
     if (typeof document !== "undefined" && document.hidden) return;
     const active = current.filming || current.dictating || current.activeJob;
     const delay = active ? pollActiveMs : pollIdleMs;
@@ -159,7 +183,7 @@ export function createHttpDevicePort(
     if (typeof document === "undefined") return;
     if (document.hidden) {
       clearTimer();
-    } else if (running && !disposed) {
+    } else if (running) {
       void refresh().finally(() => {
         scheduleNext();
       });
@@ -167,8 +191,10 @@ export function createHttpDevicePort(
   }
 
   function start() {
-    if (running || disposed) return;
+    if (running) return;
     running = true;
+    statusEpoch += 1;
+    shotEpoch += 1;
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", handleVisibility);
     }
@@ -181,16 +207,17 @@ export function createHttpDevicePort(
 
   function stop() {
     running = false;
+    statusEpoch += 1;
+    shotEpoch += 1;
     clearTimer();
     if (typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", handleVisibility);
     }
+    revokeShotUrl();
   }
 
   function dispose() {
-    disposed = true;
     stop();
-    revokeShotUrl();
     listeners.clear();
   }
 
@@ -209,6 +236,7 @@ export function createHttpDevicePort(
       };
     },
     async send(action: Control, revision: number) {
+      const epoch = statusEpoch;
       requestCounter += 1;
       const requestId = "deck-" + Date.now() + "-" + requestCounter;
       let response;
@@ -219,20 +247,26 @@ export function createHttpDevicePort(
           requestId,
         });
       } catch {
-        unavailableError = "Device unavailable";
-        emit();
+        if (running && epoch === statusEpoch) {
+          unavailableError = "Device unavailable";
+          emit();
+        }
         throw new Error("Device unavailable");
       }
-      if (
-        response.status === 200 &&
-        response.body &&
-        typeof response.body === "object" &&
-        "state" in response.body &&
-        response.body.state &&
-        typeof response.body.state === "object"
-      ) {
-        applyState(response.body.state as Partial<DeviceState>);
-        scheduleNext();
+      if (!running || epoch !== statusEpoch) return;
+      if (response.status === 200 && response.body && typeof response.body === "object") {
+        if (
+          "state" in response.body &&
+          response.body.state &&
+          typeof response.body.state === "object"
+        ) {
+          const seq = ++statusSeq;
+          applyState(response.body.state as Partial<DeviceState>, seq);
+          scheduleNext();
+        } else {
+          unavailableError = "";
+          emit();
+        }
         return;
       }
       const message = readErrorMessage(response.body, "Device unavailable");
@@ -276,11 +310,11 @@ function ConnectedDevices({
 }) {
   const [port] = useState(() => createHttpDevicePort(transport, { pollActiveMs, pollIdleMs }));
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own HTTP polling lifecycle and blob URL cleanup while mounted.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own reversible HTTP polling lifecycle across Strict Mode replays and transport swaps.
   useEffect(() => {
     port.start();
     return () => {
-      port.dispose();
+      port.stop();
     };
   }, [port]);
 
@@ -298,8 +332,10 @@ export function DevicesProvider({
   if (!activeTransport) {
     return <DevicesConnection.Provider value={null}>{children}</DevicesConnection.Provider>;
   }
+  const key = `${getTransportId(activeTransport)}:${pollActiveMs ?? ""}:${pollIdleMs ?? ""}`;
   return (
     <ConnectedDevices
+      key={key}
       transport={activeTransport}
       pollActiveMs={pollActiveMs}
       pollIdleMs={pollIdleMs}

@@ -26,6 +26,57 @@ export const deferredLegacyControls = [
 
 export type DeferredLegacyControl = (typeof deferredLegacyControls)[number];
 
+export interface PendingDeckShapeDelta {
+  readonly route: string;
+  readonly status: "pending-decision";
+  readonly legacyShape: string;
+  readonly newShape: string;
+  readonly note: string;
+}
+
+// Documented old-vs-new Deck HTTP shape deltas; all remain pending decisions, not approved.
+export const pendingDeckShapeDeltas: readonly PendingDeckShapeDelta[] = [
+  {
+    route: "GET /api/deck/status",
+    status: "pending-decision",
+    legacyShape: "{ ok, online, pane: boolean, shot: boolean, worker_link, minimize }",
+    newShape:
+      "default: { ok, online, suspended, revision, minimize, shot: DeviceShotMeta }; ?pane=1: full DeviceState + ok",
+    note: "Boolean pane/shot flags replaced by ?pane=1 and structured shot object; worker_link omitted pending host link contract.",
+  },
+  {
+    route: "GET /api/deck/drive",
+    status: "pending-decision",
+    legacyShape: "{ ok, running, queued, log }",
+    newShape: "{ ok, state: 'idle' | 'queued', pending, queued, message }",
+    note: "Legacy running/log replaced by request-queue-backed state, pending count, and message.",
+  },
+  {
+    route: "GET /api/deck/pull",
+    status: "pending-decision",
+    legacyShape: "{ ok, heartbeat, pulled } (GET triggered pull side effect)",
+    newShape:
+      "404 { ok: false, available: false, error } before capture; 200 { ok, available, at, lastPullAt, width, height, url, fixture } read-only",
+    note: "GET /api/deck/pull is strictly read-only snapshot metadata; active pull moved to POST /api/deck/control.",
+  },
+  {
+    route: "GET /api/deck/shot",
+    status: "pending-decision",
+    legacyShape: "{ ok, path } filesystem path JSON or unvalidated raw image",
+    newShape: "404 application/json before capture or ?at= mismatch; 200 image/png 1280x800 bytes",
+    note: "Filesystem path removed; PNG bytes gated by capture timestamp.",
+  },
+  {
+    route: "POST /api/deck/control",
+    status: "pending-decision",
+    legacyShape:
+      "{ action, on?: boolean } without revision/requestId, plus drive-input, linux-build, sv2d-server, sv2d-login",
+    newShape:
+      "{ action, revision, requestId }; minimize toggles state; returns { ok, event, state? }; 4 legacy actions deferred (400)",
+    note: "Requires revision and requestId; minimize toggle vs explicit on flag, state omission without devices/read, and 4 deferred controls await Brendan's decision.",
+  },
+];
+
 export const audioOutputs = ["speakers", "wired", "bluetooth"] as const;
 export type AudioOutput = (typeof audioOutputs)[number];
 

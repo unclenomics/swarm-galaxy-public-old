@@ -28,6 +28,45 @@ function getHeader(
   return undefined;
 }
 
+function guardRoute(
+  expectedMethod: "GET" | "POST",
+  expectedPath: string,
+  context: DeckRouteContext,
+  request: DeckRouteRequest,
+): DeckHttpResponse | null {
+  const url = new URL(request.path, "https://fixture.invalid");
+  if (url.pathname !== expectedPath) {
+    return jsonResponse(404, { ok: false, error: "Unknown Deck route" });
+  }
+  const method = request.method.toUpperCase();
+  if (method !== expectedMethod) {
+    return jsonResponse(405, { ok: false, error: "Method not allowed" });
+  }
+  if (expectedMethod === "POST") {
+    const origin = getHeader(request.headers, "origin");
+    const allowedOrigin = request.allowedOrigin ?? "https://fixture.invalid";
+    if (origin && origin !== allowedOrigin) {
+      return jsonResponse(403, { ok: false, error: "Cross-origin request refused" });
+    }
+  }
+  // Session authority/pairing/actor/grants come strictly from context.session, never request input.
+  const session = context?.session;
+  if (
+    !session ||
+    session.authority !== true ||
+    session.paired !== true ||
+    typeof session.actor !== "string" ||
+    !session.actor.trim() ||
+    typeof session.grants?.has !== "function"
+  ) {
+    return jsonResponse(403, { ok: false, error: "Access denied" });
+  }
+  if (expectedMethod === "GET" && !session.grants.has("devices/read")) {
+    return jsonResponse(403, { ok: false, error: "Access denied" });
+  }
+  return null;
+}
+
 export function validateDeckRoutes(routes: readonly DeckRouteDefinition[]): void {
   const seen = new Set<string>();
   for (const route of routes) {
@@ -49,6 +88,8 @@ export const deckRoutes: readonly DeckRouteDefinition[] = [
     method: "GET",
     path: "/api/deck/status",
     handle(context, request) {
+      const denied = guardRoute("GET", "/api/deck/status", context, request);
+      if (denied) return denied;
       const db = context.db as NodeSqlite.DatabaseSync;
       const url = new URL(request.path, "https://fixture.invalid");
       const state = readDevices(db, context.session.actor);
@@ -70,7 +111,9 @@ export const deckRoutes: readonly DeckRouteDefinition[] = [
   {
     method: "GET",
     path: "/api/deck/drive",
-    handle(context) {
+    handle(context, request) {
+      const denied = guardRoute("GET", "/api/deck/drive", context, request);
+      if (denied) return denied;
       const db = context.db as NodeSqlite.DatabaseSync;
       const state = readDevices(db, context.session.actor);
       const pending = countPendingDeviceRequests(db, context.session.actor, "drive-queue");
@@ -86,7 +129,9 @@ export const deckRoutes: readonly DeckRouteDefinition[] = [
   {
     method: "GET",
     path: "/api/deck/pull",
-    handle(context) {
+    handle(context, request) {
+      const denied = guardRoute("GET", "/api/deck/pull", context, request);
+      if (denied) return denied;
       const db = context.db as NodeSqlite.DatabaseSync;
       const state = readDevices(db, context.session.actor);
       if (state.capture === null) {
@@ -112,6 +157,8 @@ export const deckRoutes: readonly DeckRouteDefinition[] = [
     method: "GET",
     path: "/api/deck/shot",
     handle(context, request) {
+      const denied = guardRoute("GET", "/api/deck/shot", context, request);
+      if (denied) return denied;
       const db = context.db as NodeSqlite.DatabaseSync;
       const url = new URL(request.path, "https://fixture.invalid");
       const state = readDevices(db, context.session.actor);
@@ -135,6 +182,8 @@ export const deckRoutes: readonly DeckRouteDefinition[] = [
     method: "POST",
     path: "/api/deck/control",
     handle(context, request) {
+      const denied = guardRoute("POST", "/api/deck/control", context, request);
+      if (denied) return denied;
       const body = request.body;
       if (
         !body ||
@@ -168,6 +217,9 @@ export const deckRoutes: readonly DeckRouteDefinition[] = [
           requestId: body.requestId,
           input: { revision: body.revision },
         });
+        if (!context.session.grants.has("devices/read")) {
+          return jsonResponse(200, { ok: true, event });
+        }
         const state = readDevices(context.db as NodeSqlite.DatabaseSync, context.session.actor);
         return jsonResponse(200, { ok: true, event, state });
       } catch (error) {
@@ -207,25 +259,6 @@ export function dispatchDeckRoutes(
   }
   if (route.method !== method) {
     return jsonResponse(405, { ok: false, error: "Method not allowed" });
-  }
-  if (method === "POST") {
-    const origin = getHeader(request.headers, "origin");
-    const allowedOrigin = request.allowedOrigin ?? "https://fixture.invalid";
-    if (origin && origin !== allowedOrigin) {
-      return jsonResponse(403, { ok: false, error: "Cross-origin request refused" });
-    }
-  }
-  // Session authority/pairing/actor/grants come strictly from context.session, never request input.
-  if (
-    context.session.authority !== true ||
-    context.session.paired !== true ||
-    typeof context.session.actor !== "string" ||
-    !context.session.actor.trim()
-  ) {
-    return jsonResponse(403, { ok: false, error: "Access denied" });
-  }
-  if (method === "GET" && !context.session.grants.has("devices/read")) {
-    return jsonResponse(403, { ok: false, error: "Access denied" });
   }
   return route.handle(context, request);
 }

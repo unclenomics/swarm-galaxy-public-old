@@ -4,7 +4,10 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
-import { deferredLegacyControls } from "../../../../../../packages/contracts/src/galaxy/board/devices/index.ts";
+import {
+  deferredLegacyControls,
+  pendingDeckShapeDeltas,
+} from "../../../../../../packages/contracts/src/galaxy/board/devices/index.ts";
 import { createWriter } from "../writer.ts";
 import { createFakeDeckBackend } from "./fakeBackend.ts";
 import operations, {
@@ -105,15 +108,82 @@ try {
   NodeAssert.equal(req("GET", "/api/deck/unlisted").status, 404);
   NodeAssert.equal(req("POST", "/api/deck/status").status, 405);
   NodeAssert.equal(req("GET", "/api/deck/control").status, 405);
-  console.log("Check 1 (Registration, 404 unlisted, 405 wrong method, duplicate rejection) PASS");
 
-  // Check 2: Sign-in enforced strictly from BoardSession (ignores spoofed body/query/headers)
+  // Direct handler invocation checks (GE-10148 host calling exported deckRoutes[i].handle directly)
   const spoofHeaders = {
     "x-board-authority": "true",
     "x-board-paired": "true",
     "x-board-actor": "spoofed-admin",
     "x-board-grants": "devices/read,devices/find",
   };
+  for (const route of deckRoutes) {
+    const badPathRes = route.handle(
+      { db, session, write, backend },
+      { method: route.method, path: "/api/deck/wrong-path" },
+    );
+    NodeAssert.equal(badPathRes.status, 404, "Direct handle must reject wrong path: " + route.path);
+
+    const wrongMethod = route.method === "GET" ? "POST" : "GET";
+    const badMethodRes = route.handle(
+      { db, session, write, backend },
+      { method: wrongMethod, path: route.path },
+    );
+    NodeAssert.equal(
+      badMethodRes.status,
+      405,
+      "Direct handle must reject wrong method: " + route.path,
+    );
+
+    for (const badSession of [
+      makeSession({ paired: false }),
+      makeSession({ authority: false }),
+      makeSession({ actor: "" }),
+      makeSession({ actor: "   " }),
+      makeSession({ grants: new Set() }),
+    ]) {
+      const deniedDirect = route.handle(
+        { db, session: badSession, write, backend },
+        {
+          method: route.method,
+          path: route.path + "?authority=1&paired=1&actor=admin",
+          body:
+            route.method === "POST"
+              ? {
+                  action: "find",
+                  revision: 0,
+                  requestId: "direct-spoof-" + route.path,
+                  authority: true,
+                  paired: true,
+                  actor: "admin",
+                  grants: ["devices/read", "devices/find"],
+                }
+              : undefined,
+          headers: spoofHeaders,
+        },
+      );
+      NodeAssert.equal(
+        deniedDirect.status,
+        403,
+        "Direct handle must refuse unauthorized session: " + route.path,
+      );
+    }
+  }
+  const controlRoute = deckRoutes.find((r) => r.path === "/api/deck/control");
+  NodeAssert.ok(controlRoute);
+  const directCrossOrigin = controlRoute.handle(
+    { db, session, write, backend },
+    {
+      method: "POST",
+      path: "/api/deck/control",
+      body: { action: "find", revision: 0, requestId: "direct-cors-1" },
+      headers: { Origin: "https://evil.example" },
+      allowedOrigin: "https://fixture.invalid",
+    },
+  );
+  NodeAssert.equal(directCrossOrigin.status, 403);
+  console.log("Check 1 (Registration + direct deckRoutes[].handle auth/method/path/origin) PASS");
+
+  // Check 2: Sign-in enforced strictly from BoardSession (ignores spoofed body/query/headers)
   for (const badSession of [
     makeSession({ paired: false }),
     makeSession({ authority: false }),
@@ -147,39 +217,62 @@ try {
   }
   console.log("Check 2 (Sign-in & spoofed session fields refused) PASS");
 
-  // Check 3: Grants (missing devices/read refuses all 4 GETs; missing devices/film refuses film while find works)
+  // Check 3: Grants (missing devices/read refuses all 4 GETs AND omits state on POST control; missing devices/film refuses film while find works)
   const noReadSession = makeSession({
     grants: new Set(operations.map((op) => "devices/" + op.operation)),
   });
-  for (const getPath of [
-    "/api/deck/status",
-    "/api/deck/drive",
-    "/api/deck/pull",
-    "/api/deck/shot",
-  ]) {
-    NodeAssert.equal(req("GET", getPath, undefined, { session: noReadSession }).status, 403);
+  for (const route of deckRoutes.filter((r) => r.method === "GET")) {
+    NodeAssert.equal(
+      route.handle(
+        { db, session: noReadSession, write, backend },
+        { method: "GET", path: route.path },
+      ).status,
+      403,
+    );
+    NodeAssert.equal(req("GET", route.path, undefined, { session: noReadSession }).status, 403);
   }
+  // Successful POST without devices/read must NOT leak device state
+  const findWithoutRead = controlRoute.handle(
+    { db, session: noReadSession, write, backend },
+    {
+      method: "POST",
+      path: "/api/deck/control",
+      body: { action: "find", revision: 0, requestId: "find-no-read-1" },
+    },
+  );
+  NodeAssert.equal(findWithoutRead.status, 200);
+  NodeAssert.equal(findWithoutRead.body.ok, true);
+  NodeAssert.ok(typeof findWithoutRead.body.event === "number");
+  NodeAssert.equal("state" in findWithoutRead.body, false);
+  await processPendingDeviceRequests(db, write, session, backend);
+
   const noFilmGrants = new Set(fullGrants);
   noFilmGrants.delete("devices/film");
   const noFilmSession = makeSession({ grants: noFilmGrants });
+  const revForNoFilm = req("GET", "/api/deck/status").body.revision;
   NodeAssert.equal(
-    req(
-      "POST",
-      "/api/deck/control",
-      { action: "film", revision: 0, requestId: "no-film-1" },
-      { session: noFilmSession },
+    controlRoute.handle(
+      { db, session: noFilmSession, write, backend },
+      {
+        method: "POST",
+        path: "/api/deck/control",
+        body: { action: "film", revision: revForNoFilm, requestId: "no-film-1" },
+      },
     ).status,
     403,
   );
-  const findAllowed = req(
-    "POST",
-    "/api/deck/control",
-    { action: "find", revision: 0, requestId: "find-allowed-1" },
-    { session: noFilmSession },
+  const findAllowed = controlRoute.handle(
+    { db, session: noFilmSession, write, backend },
+    {
+      method: "POST",
+      path: "/api/deck/control",
+      body: { action: "find", revision: revForNoFilm, requestId: "find-allowed-1" },
+    },
   );
   NodeAssert.equal(findAllowed.status, 200);
+  NodeAssert.equal("state" in findAllowed.body, true);
   await processPendingDeviceRequests(db, write, session, backend);
-  console.log("Check 3 (Per-operation and read grants) PASS");
+  console.log("Check 3 (Per-op grants, read grants, and no state leak without devices/read) PASS");
 
   // Check 4: Reads never act (all 4 GETs leave DB, events, requests, and backend call log unchanged)
   const snapshotBeforeReads = () => ({
@@ -264,7 +357,6 @@ try {
     requestId: "shot-1",
   });
   NodeAssert.equal(shotPost.status, 200);
-  // Before worker finishes, fake backend has not stored PNG yet -> 404 honestly!
   NodeAssert.equal(req("GET", "/api/deck/shot").status, 404);
   await processPendingDeviceRequests(db, write, session, backend);
   const shotCapture = req("GET", "/api/deck/status?pane=1").body.capture;
@@ -281,7 +373,6 @@ try {
   const pullRead = req("GET", "/api/deck/pull");
   NodeAssert.equal(pullRead.status, 200);
   NodeAssert.equal(pullRead.body.at, shotCapture);
-  // Re-verify Check 4 after snapshot exists: GET /shot and GET /pull never mutate anything!
   NodeAssert.deepEqual(snapshotBeforeReads(), beforeReads2);
   console.log("Check 12 (Screenshot 404 -> 200 1280x800 PNG + read-only verify) PASS");
 
@@ -428,7 +519,6 @@ try {
     NodeAssert.match(afterOffQa.message, /starts when the Deck wakes/);
     NodeAssert.ok(afterOffQa.queuedJobs.includes("qa"));
 
-    // wakes-mid-job: bring Deck online and drain queued jobs
     const wakeMidBackend = createFakeDeckBackend("wakes-mid-job");
     wakeMidBackend.setOnline(true);
     const drained = await processPendingDeviceRequests(
@@ -445,7 +535,6 @@ try {
     NodeAssert.equal(afterDrain.online, true);
     NodeAssert.deepEqual(afterDrain.queuedJobs, []);
 
-    // heartbeat-fails: wake fails cleanly with online: false
     const hbBackend = createFakeDeckBackend("heartbeat-fails");
     const hbWake = deckRequest(
       offDb,
@@ -465,7 +554,7 @@ try {
   }
   console.log("Check 10 (Offline Deck, queued film/qa, wakes-mid-job, heartbeat-fails) PASS");
 
-  // Check 11: Slow Deck does NOT hold SQLite write lock + supports timeout cleanly
+  // Check 11: Slow Deck non-blocking concurrent SQLite write + atomic single-claim under overlapping drains + timeout shot rollback + rejected job handling
   {
     const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "deck-slow-"));
     const dbPath = NodePath.join(tempDir, "devices.sqlite");
@@ -474,7 +563,7 @@ try {
     try {
       const slowWrite = await createHostWriter(slowDb);
       const slowSession = makeSession({ actor: "slow-tester" });
-      const slowBackend = createFakeDeckBackend("slow", { delayMs: 220 });
+      const slowBackend = createFakeDeckBackend("slow", { delayMs: 180 });
 
       const t0 = Date.now();
       const postRes = deckRequest(
@@ -490,65 +579,139 @@ try {
       NodeAssert.equal(postRes.status, 200);
       NodeAssert.ok(postElapsed < 150, "POST control should not block on slow backend");
 
-      const workerPromise = processPendingDeviceRequests(
-        slowDb,
-        slowWrite,
-        slowSession,
-        slowBackend,
-        { timeoutMs: 1500 },
-      );
-      // Concurrent external SQLite write + concurrent board write while backend call is in flight
+      // Fire 3 overlapping drains simultaneously across both handles -> strictly ONE backend call!
+      const overlapping = Promise.all([
+        processPendingDeviceRequests(slowDb, slowWrite, slowSession, slowBackend, {
+          timeoutMs: 1500,
+        }),
+        processPendingDeviceRequests(slowDb, slowWrite, slowSession, slowBackend, {
+          timeoutMs: 1500,
+        }),
+        processPendingDeviceRequests(concurrentDb, slowWrite, slowSession, slowBackend, {
+          timeoutMs: 1500,
+        }),
+      ]);
+
+      // Concurrent SQLite write succeeds while backend call is in flight (zero write lock held during I/O)
       concurrentDb.exec("BEGIN IMMEDIATE");
       concurrentDb
         .prepare("INSERT INTO events(ticket,at,who,action,text) VALUES (?,?,?,?,?)")
         .run("devices", new Date().toISOString(), "cli-concurrent", "cli/check", "non-blocking");
       concurrentDb.exec("COMMIT");
 
-      const concurrentControl = deckRequest(
-        slowDb,
-        slowSession,
-        slowWrite,
-        "POST",
-        "/api/deck/control",
-        { action: "find", revision: 1, requestId: "slow-concurrent-find" },
-        { backend: slowBackend },
+      const counts = await overlapping;
+      NodeAssert.equal(
+        counts.reduce((sum, n) => sum + n, 0),
+        1,
       );
-      NodeAssert.equal(concurrentControl.status, 200);
-      await workerPromise;
+      NodeAssert.equal(slowBackend.calls().length, 1);
 
-      // Also verify timeout handling cleanly records timeout without holding locks
-      const timeoutBackend = createFakeDeckBackend("slow", { delayMs: 250 });
-      const revBeforeTimeout = readDevices(slowDb, slowSession.actor).revision;
+      // Timed-out shot capture MUST roll back capture and NOT leave it labelled saved
+      const timeoutBackend = createFakeDeckBackend("slow", { delayMs: 220 });
+      const revBeforeTimeoutShot = readDevices(slowDb, slowSession.actor).revision;
       deckRequest(
         slowDb,
         slowSession,
         slowWrite,
         "POST",
         "/api/deck/control",
-        { action: "qa", revision: revBeforeTimeout, requestId: "slow-timeout-1" },
+        { action: "shot", revision: revBeforeTimeoutShot, requestId: "slow-timeout-shot-1" },
         { backend: timeoutBackend },
       );
       await processPendingDeviceRequests(slowDb, slowWrite, slowSession, timeoutBackend, {
         timeoutMs: 35,
       });
-      const timeoutRequests = readDeviceRequests(slowDb, slowSession.actor);
-      NodeAssert.ok(timeoutRequests.some((r) => r.status === "timeout"));
-      NodeAssert.match(readDevices(slowDb, slowSession.actor).message, /timed out/i);
+      const afterTimeoutShot = readDevices(slowDb, slowSession.actor);
+      NodeAssert.equal(afterTimeoutShot.capture, null);
+      NodeAssert.equal(afterTimeoutShot.shot.available, false);
+      NodeAssert.doesNotMatch(afterTimeoutShot.message, /Snapshot saved/i);
+      NodeAssert.match(afterTimeoutShot.message, /timed out/i);
+      NodeAssert.equal(
+        deckRequest(slowDb, slowSession, slowWrite, "GET", "/api/deck/shot", undefined, {
+          backend: timeoutBackend,
+        }).status,
+        404,
+      );
+      NodeAssert.ok(
+        readDeviceRequests(slowDb, slowSession.actor).some((r) => r.status === "timeout"),
+      );
+
+      // Rejected backend job MUST be recorded as 'failed' and roll back optimistic shot capture
+      const rejectingBackend = {
+        ...createFakeDeckBackend("online"),
+        async shot() {
+          throw new Error("simulated transport fault");
+        },
+      };
+      const revBeforeReject = readDevices(slowDb, slowSession.actor).revision;
+      deckRequest(
+        slowDb,
+        slowSession,
+        slowWrite,
+        "POST",
+        "/api/deck/control",
+        { action: "shot", revision: revBeforeReject, requestId: "reject-shot-1" },
+        { backend: rejectingBackend },
+      );
+      await processPendingDeviceRequests(slowDb, slowWrite, slowSession, rejectingBackend);
+      const afterReject = readDevices(slowDb, slowSession.actor);
+      NodeAssert.equal(afterReject.capture, null);
+      NodeAssert.equal(afterReject.shot.available, false);
+      NodeAssert.match(afterReject.message, /Deck request failed: simulated transport fault/);
+      NodeAssert.ok(
+        readDeviceRequests(slowDb, slowSession.actor).some((r) => r.status === "failed"),
+      );
+      NodeAssert.equal(
+        deckRequest(slowDb, slowSession, slowWrite, "GET", "/api/deck/shot", undefined, {
+          backend: rejectingBackend,
+        }).status,
+        404,
+      );
     } finally {
       concurrentDb.close();
       slowDb.close();
       NodeFS.rmSync(tempDir, { recursive: true, force: true });
     }
   }
-  console.log("Check 11 (Slow Deck non-blocking concurrent SQLite write + timeout) PASS");
+  console.log(
+    "Check 11 (Overlapping drains single-claim, non-blocking SQLite, timeout shot rollback, rejected job) PASS",
+  );
 
-  // Check 16: Old-shape replay & explicit deferred legacy actions
+  // Check 16: Synthetic old-shape fixtures for all 5 routes & pending decision deltas (NOT approved)
   {
+    const syntheticLegacyFixtures = {
+      status: {
+        ok: true,
+        online: true,
+        pane: true,
+        shot: true,
+        worker_link: "https://fixture.invalid/worker",
+        minimize: false,
+      },
+      drive: { ok: true, running: false, queued: 1, log: "idle" },
+      pull: { ok: true, heartbeat: "2026-01-01T00:00:00Z", pulled: true },
+      shot: { ok: true, path: "/tmp/fixture-shot.png" },
+      controlMinimize: { action: "minimize", on: true },
+    };
+
+    NodeAssert.equal(pendingDeckShapeDeltas.length, 5);
+    for (const delta of pendingDeckShapeDeltas) {
+      NodeAssert.equal(delta.status, "pending-decision");
+    }
+
+    // 1. status: old boolean pane/shot & worker_link replaced by ?pane=1, structured shot, suspended, revision
     const statusShort = req("GET", "/api/deck/status").body;
+    NodeAssert.equal("pane" in syntheticLegacyFixtures.status, true);
+    NodeAssert.equal("worker_link" in syntheticLegacyFixtures.status, true);
+    NodeAssert.equal("pane" in statusShort, false);
+    NodeAssert.equal("worker_link" in statusShort, false);
+    NodeAssert.equal(typeof syntheticLegacyFixtures.status.shot, "boolean");
+    NodeAssert.equal(typeof statusShort.shot, "object");
     for (const key of ["ok", "online", "suspended", "revision", "minimize", "shot"]) {
       NodeAssert.ok(key in statusShort, "Missing status key: " + key);
     }
     const statusPane = req("GET", "/api/deck/status?pane=1").body;
+    NodeAssert.equal("worker_link" in statusPane, false);
     for (const key of [
       "ok",
       "online",
@@ -570,14 +733,63 @@ try {
     ]) {
       NodeAssert.ok(key in statusPane, "Missing status?pane=1 key: " + key);
     }
+
+    // 2. drive: old running/log replaced by state/pending/queued/message
     const driveShape = req("GET", "/api/deck/drive").body;
+    NodeAssert.equal("running" in syntheticLegacyFixtures.drive, true);
+    NodeAssert.equal("log" in syntheticLegacyFixtures.drive, true);
+    NodeAssert.equal("running" in driveShape, false);
+    NodeAssert.equal("log" in driveShape, false);
     for (const key of ["ok", "state", "pending", "queued", "message"]) {
       NodeAssert.ok(key in driveShape, "Missing drive key: " + key);
     }
+
+    // 3. GET /api/deck/pull: old heartbeat/pulled replaced by strictly read-only snapshot metadata
+    const eventsBeforePull = Number(db.prepare("SELECT COUNT(*) AS c FROM events").get().c);
     const pullShape = req("GET", "/api/deck/pull").body;
+    NodeAssert.equal("heartbeat" in syntheticLegacyFixtures.pull, true);
+    NodeAssert.equal("pulled" in syntheticLegacyFixtures.pull, true);
+    NodeAssert.equal("heartbeat" in pullShape, false);
+    NodeAssert.equal("pulled" in pullShape, false);
+    NodeAssert.equal(
+      Number(db.prepare("SELECT COUNT(*) AS c FROM events").get().c),
+      eventsBeforePull,
+    );
     for (const key of ["ok", "available", "at", "lastPullAt", "width", "height", "url"]) {
       NodeAssert.ok(key in pullShape, "Missing pull key: " + key);
     }
+
+    // 4. GET /api/deck/shot: old { ok, path } replaced by binary image/png 1280x800
+    const shotRes = req("GET", "/api/deck/shot");
+    NodeAssert.equal("path" in syntheticLegacyFixtures.shot, true);
+    NodeAssert.equal(shotRes.status, 200);
+    NodeAssert.equal(shotRes.contentType, "image/png");
+    NodeAssert.deepEqual(parsePngDimensions(shotRes.body), { width: 1280, height: 800 });
+
+    // 5. POST /api/deck/control: old { action: "minimize", on: true } without revision/requestId -> 400; minimize toggles; 4 deferred actions -> 400
+    const legacyMinimizeRes = req(
+      "POST",
+      "/api/deck/control",
+      syntheticLegacyFixtures.controlMinimize,
+    );
+    NodeAssert.equal(legacyMinimizeRes.status, 400);
+
+    const revBeforeMin = req("GET", "/api/deck/status").body.revision;
+    const minOn = req("POST", "/api/deck/control", {
+      action: "minimize",
+      revision: revBeforeMin,
+      requestId: "delta-min-1",
+    });
+    NodeAssert.equal(minOn.status, 200);
+    NodeAssert.equal(minOn.body.state.minimized, true);
+    const minOff = req("POST", "/api/deck/control", {
+      action: "minimize",
+      revision: minOn.body.state.revision,
+      requestId: "delta-min-2",
+    });
+    NodeAssert.equal(minOff.status, 200);
+    NodeAssert.equal(minOff.body.state.minimized, false);
+
     NodeAssert.deepEqual(
       [...deferredLegacyControls],
       ["drive-input", "linux-build", "sv2d-server", "sv2d-login"],
@@ -593,7 +805,7 @@ try {
       NodeAssert.match(String(res.body.error), /Unknown device control/);
     }
   }
-  console.log("Check 16 (Old-shape 5-route comparison & deferred legacy actions gated) PASS");
+  console.log("Check 16 (Synthetic 5-route old-shape comparison & pending deltas) PASS");
 
   // Check 17: Nothing leaves (zero outbound fetch, zero child_process / ssh / non-fixture sockets in devices code)
   NodeAssert.equal(outboundFetchCalls, 0);

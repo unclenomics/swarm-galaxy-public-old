@@ -31,10 +31,21 @@ export interface DeviceRequestRecord {
   readonly actor: string;
   readonly operation: Control;
   readonly payload: string;
-  readonly status: "pending" | "queued" | "done" | "offline" | "timeout";
+  readonly status: "pending" | "claimed" | "queued" | "done" | "offline" | "timeout" | "failed";
   readonly result: string | null;
   readonly createdAt: number;
   readonly updatedAt: number;
+}
+
+interface StoredRequestPayload {
+  readonly revision?: number;
+  readonly previousCapture?: number | null;
+  readonly previousFilming?: boolean;
+  readonly capture?: number | null;
+  readonly filming?: boolean;
+  readonly docked?: boolean;
+  readonly minimized?: boolean;
+  readonly queue?: number;
 }
 
 function hasTable(db: NodeSqlite.DatabaseSync, name: string): boolean {
@@ -54,6 +65,12 @@ function ensureTables(db: NodeSqlite.DatabaseSync): void {
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     )`,
+  );
+}
+
+function sqliteNow(db: NodeSqlite.DatabaseSync): number {
+  return Number(
+    db.prepare("SELECT CAST(unixepoch('subsec') * 1000 AS INTEGER) AS now").get()?.now ?? 0,
   );
 }
 
@@ -94,33 +111,21 @@ export function countPendingDeviceRequests(
   const row = operation
     ? db
         .prepare(
-          "SELECT COUNT(*) AS count FROM board_device_requests WHERE actor=? AND operation=? AND status IN ('pending','queued')",
+          "SELECT COUNT(*) AS count FROM board_device_requests WHERE actor=? AND operation=? AND status IN ('pending','claimed','queued')",
         )
         .get(actor, operation)
     : db
         .prepare(
-          "SELECT COUNT(*) AS count FROM board_device_requests WHERE actor=? AND status IN ('pending','queued')",
+          "SELECT COUNT(*) AS count FROM board_device_requests WHERE actor=? AND status IN ('pending','claimed','queued')",
         )
         .get(actor);
   return Number(row?.count ?? 0);
 }
 
-function sqliteNow(db: NodeSqlite.DatabaseSync): number {
-  return Number(
-    db.prepare("SELECT CAST(unixepoch('subsec') * 1000 AS INTEGER) AS now").get()?.now ?? 0,
-  );
-}
-
 async function runBackendOperation(
   backend: DeckBackend,
   operation: Control,
-  payload: {
-    readonly capture?: number | null;
-    readonly filming?: boolean;
-    readonly docked?: boolean;
-    readonly minimized?: boolean;
-    readonly queue?: number;
-  },
+  payload: StoredRequestPayload,
   fallbackNow: number,
 ): Promise<DeckBackendResult | null> {
   switch (operation) {
@@ -145,15 +150,89 @@ async function runBackendOperation(
   }
 }
 
-async function withTimeout<T>(
-  promise: Promise<T>,
+type BackendOutcome =
+  | { readonly kind: "ok"; readonly value: DeckBackendResult | null }
+  | { readonly kind: "timeout" }
+  | { readonly kind: "rejected"; readonly error: string };
+
+async function executeBackendSafely(
+  backend: DeckBackend,
+  operation: Control,
+  payload: StoredRequestPayload,
+  fallbackNow: number,
   timeoutMs: number | undefined,
-): Promise<{ readonly timedOut: false; readonly value: T } | { readonly timedOut: true }> {
-  if (!timeoutMs || timeoutMs <= 0) return { timedOut: false, value: await promise };
+): Promise<BackendOutcome> {
+  const safePromise: Promise<BackendOutcome> = Promise.resolve()
+    .then(() => runBackendOperation(backend, operation, payload, fallbackNow))
+    .then(
+      (value): BackendOutcome => ({ kind: "ok", value }),
+      (cause): BackendOutcome => ({
+        kind: "rejected",
+        error: cause instanceof Error ? cause.message : "Deck backend rejected request",
+      }),
+    );
+  if (!timeoutMs || timeoutMs <= 0) return safePromise;
   const result = await Effect.runPromise(
-    Effect.promise(() => promise).pipe(Effect.timeoutOption(timeoutMs)),
+    Effect.promise(() => safePromise).pipe(Effect.timeoutOption(timeoutMs)),
   );
-  return Option.isSome(result) ? { timedOut: false, value: result.value } : { timedOut: true };
+  return Option.isSome(result) ? result.value : { kind: "timeout" };
+}
+
+function claimNextRequest(
+  db: NodeSqlite.DatabaseSync,
+  actor: string,
+  statuses: readonly string[],
+): { readonly id: number; readonly operation: Control; readonly payload: string } | null {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    if (!hasTable(db, "board_device_requests")) {
+      db.exec("COMMIT");
+      return null;
+    }
+    const placeholders = statuses.map(() => "?").join(",");
+    const candidate = db
+      .prepare(
+        `SELECT id, operation, payload FROM board_device_requests WHERE actor=? AND status IN (${placeholders}) ORDER BY id ASC LIMIT 1`,
+      )
+      .get(actor, ...statuses) as { id: number; operation: string; payload: string } | undefined;
+    if (!candidate) {
+      db.exec("COMMIT");
+      return null;
+    }
+    const now = sqliteNow(db);
+    const updated = db
+      .prepare(
+        `UPDATE board_device_requests SET status='claimed', updated_at=? WHERE id=? AND status IN (${placeholders})`,
+      )
+      .run(now, candidate.id, ...statuses);
+    db.exec("COMMIT");
+    if (updated.changes !== 1) return null;
+    return {
+      id: Number(candidate.id),
+      operation: String(candidate.operation) as Control,
+      payload: String(candidate.payload),
+    };
+  } catch (error) {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+function rollbackOptimisticState(
+  next: DeviceState,
+  operation: Control,
+  payload: StoredRequestPayload,
+): void {
+  if (operation === "shot") {
+    const restoredCapture =
+      typeof payload.previousCapture === "number" ? payload.previousCapture : null;
+    next.capture = restoredCapture;
+    next.shot = makeShotMeta(restoredCapture);
+  }
+  if (operation === "film") {
+    next.filming = Boolean(payload.previousFilming);
+    next.activeJob = next.filming || next.dictating;
+  }
 }
 
 export async function processPendingDeviceRequests(
@@ -163,29 +242,24 @@ export async function processPendingDeviceRequests(
   backend: DeckBackend,
   options?: { readonly timeoutMs?: number; readonly drainQueued?: boolean },
 ): Promise<number> {
-  if (!session.authority || !session.paired || !session.actor) return 0;
+  if (!session.authority || !session.paired || !session.actor.trim()) return 0;
   if (!hasTable(db, "board_device_requests")) return 0;
-  const statuses = options?.drainQueued && backend.isOnline() ? ["pending", "queued"] : ["pending"];
-  const pendingRows = db
-    .prepare(
-      `SELECT id, operation, payload FROM board_device_requests WHERE actor=? AND status IN (${statuses.map(() => "?").join(",")}) ORDER BY id ASC`,
-    )
-    .all(session.actor, ...statuses) as Array<{ id: number; operation: string; payload: string }>;
 
   let processed = 0;
-  for (const row of pendingRows) {
-    const operation = row.operation as Control;
-    const payload = JSON.parse(row.payload) as {
-      readonly previousCapture?: number | null;
-      readonly capture?: number | null;
-      readonly filming?: boolean;
-      readonly docked?: boolean;
-      readonly minimized?: boolean;
-      readonly queue?: number;
-    };
+  for (;;) {
+    const statuses =
+      options?.drainQueued && backend.isOnline() ? ["pending", "queued"] : ["pending"];
+    // Atomically claim one request under a brief SQLite write lock so overlapping drains never duplicate I/O.
+    const row = claimNextRequest(db, session.actor, statuses);
+    if (!row) break;
+
+    const payload = JSON.parse(row.payload) as StoredRequestPayload;
     // Run the DeckBackend call outside any SQLite transaction so slow hardware never blocks writes.
-    const outcome = await withTimeout(
-      runBackendOperation(backend, operation, payload, sqliteNow(db)),
+    const outcome = await executeBackendSafely(
+      backend,
+      row.operation,
+      payload,
+      sqliteNow(db),
       options?.timeoutMs,
     );
     const now = sqliteNow(db);
@@ -198,23 +272,32 @@ export async function processPendingDeviceRequests(
         queuedJobs: [...current.queuedJobs],
         shot: { ...current.shot },
       };
-      if (outcome.timedOut) {
+      if (outcome.kind === "timeout") {
+        rollbackOptimisticState(next, row.operation, payload);
         next.online = false;
         next.revision += 1;
         next.message = "Deck request timed out";
         db.prepare(
           "UPDATE board_device_requests SET status=?, result=?, updated_at=? WHERE id=?",
         ).run("timeout", JSON.stringify({ ok: false, error: "timeout" }), now, row.id);
+      } else if (outcome.kind === "rejected") {
+        rollbackOptimisticState(next, row.operation, payload);
+        next.online = false;
+        next.revision += 1;
+        next.message = "Deck request failed: " + outcome.error;
+        db.prepare(
+          "UPDATE board_device_requests SET status=?, result=?, updated_at=? WHERE id=?",
+        ).run("failed", JSON.stringify({ ok: false, error: outcome.error }), now, row.id);
       } else if (outcome.value) {
         const result = outcome.value;
         next.online = result.online && !next.suspended;
         if (result.queued) {
-          if (operation === "film") {
+          if (row.operation === "film") {
             next.filming = false;
             next.activeJob = next.dictating;
           }
-          if (!next.queuedJobs.includes(operation)) {
-            next.queuedJobs = [...next.queuedJobs, operation];
+          if (!next.queuedJobs.includes(row.operation)) {
+            next.queuedJobs = [...next.queuedJobs, row.operation];
           }
           next.revision += 1;
           next.message = result.message;
@@ -227,12 +310,7 @@ export async function processPendingDeviceRequests(
             row.id,
           );
         } else if (!result.ok) {
-          if (operation === "shot") {
-            const restoredCapture =
-              typeof payload.previousCapture === "number" ? payload.previousCapture : null;
-            next.capture = restoredCapture;
-            next.shot = makeShotMeta(restoredCapture);
-          }
+          rollbackOptimisticState(next, row.operation, payload);
           next.revision += 1;
           next.message = result.message;
           db.prepare(
@@ -244,16 +322,16 @@ export async function processPendingDeviceRequests(
             row.id,
           );
         } else {
-          if (operation === "shot" && typeof result.captureAt === "number") {
+          if (row.operation === "shot" && typeof result.captureAt === "number") {
             next.capture = result.captureAt;
             next.shot = makeShotMeta(result.captureAt);
           }
-          if (operation === "film") {
+          if (row.operation === "film") {
             next.filming = Boolean(payload.filming);
             next.activeJob = next.filming || next.dictating;
           }
-          if (next.queuedJobs.includes(operation)) {
-            next.queuedJobs = next.queuedJobs.filter((job) => job !== operation);
+          if (next.queuedJobs.includes(row.operation)) {
+            next.queuedJobs = next.queuedJobs.filter((job) => job !== row.operation);
           }
           next.message = result.message;
           db.prepare(
@@ -293,9 +371,7 @@ export default controls.map(
           typeof input.revision !== "number"
         )
           throw new Error("Missing device revision");
-        const now = Number(
-          db.prepare("SELECT CAST(unixepoch('subsec') * 1000 AS INTEGER) AS now").get()?.now,
-        );
+        const now = sqliteNow(db);
         const prior = readDevices(db, actor);
         const next = transition(prior, operation, input.revision, now);
         ensureTables(db);
@@ -312,6 +388,7 @@ export default controls.map(
             JSON.stringify({
               revision: next.revision,
               previousCapture: prior.capture,
+              previousFilming: prior.filming,
               capture: next.capture,
               filming: next.filming,
               docked: next.docked,
