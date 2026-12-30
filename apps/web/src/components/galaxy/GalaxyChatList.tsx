@@ -240,6 +240,9 @@ export function GalaxyChatList({
       threads.map((thread) => [chatKeyOf(thread), section] as const),
     ),
   );
+  for (const group of list.groups) {
+    for (const entry of group.entries) sectionByKey.set(chatKeyOf(entry.thread), entry.section);
+  }
   // Press Settle, Un-settle or Wake and draw over more rows to do the same to all of them.
   const startSweep = useStableCallback(
     (threadRef: ScopedThreadRef, action: SidebarSweepAction, event: PointerEvent) => {
@@ -537,7 +540,21 @@ export function GalaxyChatList({
     );
   };
 
+  const groupNames = {
+    running: gt`Running`,
+    input: gt`Waiting for input`,
+    limit: gt`Usage limit`,
+    inactive: gt`Inactive`,
+    all: "",
+  };
+  const time = new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
   const total =
+    list.groups.reduce((sum, group) => sum + group.entries.length, 0) +
     Object.values(list.counts).reduce((sum, count) => sum + count, 0) +
     archived.chats.length +
     (listsDrafts ? draftIds.length : 0);
@@ -577,6 +594,25 @@ export function GalaxyChatList({
         owner={owner}
         onOwnerChange={setOwner}
       />
+      <div className="flex shrink-0 gap-1 px-2 pb-1">
+        {(
+          [
+            [gt`Activity`, list.activity, list.setActivity],
+            [gt`Project`, list.project, list.setProject],
+          ] as const
+        ).map(([label, on, toggle]) => (
+          <button
+            key={label}
+            type="button"
+            aria-pressed={on}
+            onClick={() => toggle(!on)}
+            className="min-h-7 min-w-0 flex-1 cursor-pointer rounded-md border border-transparent text-xs text-(--ink-secondary) hover:bg-(--bg-surface-2) focus-visible:outline-2 focus-visible:outline-(--accent-65) aria-pressed:border-(--accent-65) aria-pressed:bg-(--accent-15) aria-pressed:text-(--ink-primary)"
+          >
+            {on ? <span aria-hidden>✓ </span> : null}
+            {label}
+          </button>
+        ))}
+      </div>
       <div
         ref={(element) => {
           listRef.current = element;
@@ -638,6 +674,42 @@ export function GalaxyChatList({
                   ),
                 )
               : null}
+            {list.groups.map(({ key, state, name, entries }) => {
+              const project =
+                name === "other" ? gt`Other` : name === "saas" ? "SaaS" : name.toUpperCase();
+              const label = [groupNames[state], project].filter(Boolean).join(" · ");
+              return (
+                <section key={key} aria-label={label} data-chat-view={key}>
+                  <h3 className="flex flex-wrap items-center gap-x-2 px-3 py-1 text-xs font-semibold text-(--ink-secondary)">
+                    {label}
+                    <span className="tabular-nums">{entries.length}</span>
+                  </h3>
+                  <div role="list" aria-label={label}>
+                    {entries.map(({ thread, section }) => {
+                      const reset = thread.runtime?.usageLimitResetAt;
+                      const retry = thread.limitRecovery;
+                      return (
+                        <Fragment key={chatKeyOf(thread)}>
+                          {row(thread, section)}
+                          {state === "limit" ? (
+                            <div className="flex flex-wrap gap-x-2 px-3 pb-1 text-xs text-(--ink-secondary)">
+                              <span>
+                                {reset
+                                  ? gt`Resets ${{ time: time.format(Date.parse(reset)) }}`
+                                  : gt`Reset unknown`}
+                              </span>
+                              {retry?.autoResume && retry.runId === thread.latestRun?.runId ? (
+                                <span>{gt`Retry ${{ time: time.format(Date.parse(retry.resetAt)) }}`}</span>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </Fragment>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })}
             {threadSection("pinned", list.rows.pinned)}
             {threadSection("active", list.rows.active, {
               action:

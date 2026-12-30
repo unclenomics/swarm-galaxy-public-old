@@ -148,3 +148,48 @@ export function shouldRecedeThreadListRow(input: {
   }
   return false;
 }
+
+/** Display-only buckets. Keep the source shelf for row actions and never change saved order. */
+export function threadViewGroups<S extends string>(
+  shelves: ReadonlyArray<readonly [S, ReadonlyArray<EnvironmentThreadShell>]>,
+  activity: boolean,
+  project: boolean,
+) {
+  type Entry = { thread: EnvironmentThreadShell; section: S };
+  const projects = ["bpd", "ge", "ops", "saas", "sv2d", "svd"];
+  const buckets = new Map<string, Entry[]>();
+  for (const [section, threads] of shelves) {
+    for (const thread of threads) {
+      const limited =
+        thread.runtime?.status === "failed" && thread.runtime.lastErrorClass === "usage_limit";
+      if (!limited && ((!activity && !project) || section === "snoozed")) continue;
+      const status = resolveThreadListStatus(thread);
+      const state = limited
+        ? "limit"
+        : !activity
+          ? "all"
+          : resolveThreadRequest(thread)
+            ? "input"
+            : status === "working" || status === "preparing"
+              ? "running"
+              : "inactive";
+      const prefix = project ? /^\s*\[([^\]]+)\]/.exec(thread.title)?.[1]?.trim() : undefined;
+      const code = prefix
+        ?.replace(/^w\d+\s*-\s*([^-]+)\s*-.*$/i, "$1")
+        .trim()
+        .toLowerCase();
+      const name = code && projects.includes(code) ? code : "other";
+      const key = state + "/" + (project ? name : "");
+      const entries = buckets.get(key) ?? [];
+      entries.push({ thread, section });
+      buckets.set(key, entries);
+    }
+  }
+  return (["running", "input", "limit", "inactive", "all"] as const).flatMap((state) =>
+    ["", ...projects, "other"].flatMap((name) => {
+      const key = state + "/" + name;
+      const entries = buckets.get(key);
+      return entries ? [{ key, state, name, entries }] : [];
+    }),
+  );
+}

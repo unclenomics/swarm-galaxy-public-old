@@ -828,3 +828,69 @@ it("lists unsent chats first and keeps a section closed as it was left", async (
   await page.getByRole("button", { name: /^Active/ }).click();
   await until(() => expect(rowOf("harbor")).toBeTruthy());
 });
+
+it("regroups live chats once and restores the saved list", async () => {
+  using server = startServer([
+    chat("tower", "[W4 - SaaS - Tower]", working("tower")),
+    chat("map", "[ge] Harbor map", { pinnedAt: ago(5) }),
+    chat("note", "Discuss usage limit", { status: "failed", lastError: "Usage limit" }),
+    chat("bells", "[Ops] Bells", { status: "failed", lastErrorClass: "usage_limit" }),
+    chat("road", "Road map"),
+  ]);
+  const draft = DraftId.make("draft-river");
+  const drafts = useComposerDraftStore.getState();
+  drafts.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draft);
+  drafts.setPrompt(draft, "Unsent river notes");
+  const activity = page.getByRole("button", { name: "Activity", exact: true });
+  const project = page.getByRole("button", { name: "Project", exact: true });
+  const view = (id: string) => {
+    expect(document.querySelectorAll(`[data-galaxy-chat="${keyOf(id)}"]`)).toHaveLength(1);
+    return rowOf(id).closest<HTMLElement>("[data-chat-view]")?.dataset.chatView;
+  };
+  let order: string[];
+  await page.viewport(1280, 800);
+  {
+    await using _screen = await render(<ListAlone opened={[]} />);
+    await until(() => expect(view("bells")).toBe("limit/"));
+    expect(document.body.textContent).toContain("Reset unknown");
+    order = idsIn("active");
+    await activity.click();
+    await until(() => expect(view("tower")).toBe("running/"));
+    expect(view("note")).toBe("inactive/");
+    server.change("tower", asking("tower", "user_input"));
+    await until(() => expect(view("tower")).toBe("input/"));
+    (project.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Space}");
+    await until(() => expect(view("tower")).toBe("input/saas"));
+    server.change("tower", {
+      title: "[W4 - BPD - Tower]",
+      status: "failed",
+      activityRunStatus: null,
+      activeRunId: null,
+      pendingRuntimeRequest: null,
+      lastErrorClass: "usage_limit",
+      usageLimitResetAt: "2030-01-01T12:00:00.000Z",
+      limitRecovery: {
+        runId: RunId.make("tower-run"),
+        resetAt: "2030-01-01T12:05:00.000Z",
+        autoResume: true,
+      },
+    });
+    await until(() => expect(view("tower")).toBe("limit/bpd"));
+    expect(document.body.textContent).toContain("Retry");
+    expect(document.body.textContent).toContain("Resets");
+    await page.viewport(360, 740);
+    server.change("tower", working("tower"));
+    await until(() => expect(view("tower")).toBe("running/bpd"));
+    expect(document.body.textContent).not.toContain("Retry");
+  }
+  await using _again = await render(<ListAlone opened={[]} />);
+  await until(() => expect(view("tower")).toBe("running/bpd"));
+  await activity.click();
+  await until(() => expect(view("tower")).toBe("all/bpd"));
+  expect(view("road")).toBe("all/other");
+  await project.click();
+  await until(() => expect(idsIn("active")).toEqual(order));
+  expect(idsIn("pinned")).toEqual(["map"]);
+  expect(document.body.textContent).toContain("Unsent river notes");
+});
