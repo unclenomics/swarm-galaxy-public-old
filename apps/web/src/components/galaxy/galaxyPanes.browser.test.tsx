@@ -2,6 +2,7 @@ import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { page, userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
@@ -477,4 +478,62 @@ it("drags the stacked list divider end to end without losing the chat, draft or 
   await screen.getByRole("button", { name: "Use the whole window for chats" }).click();
   await until(() => expect(split()).toBeNull());
   expect(listRegion().getBoundingClientRect().width).toBeGreaterThan(200);
+});
+
+it("places sidebar chats in numbered slots as the layout changes", async () => {
+  const { screen, app } = await openChats(pathOf("harbor"), 1920, 1080, [
+    {
+      ...threadWithHistory("finished", 1),
+      shell: {
+        settledOverride: "settled",
+        settledAt: DateTime.makeUnsafe("2026-03-18T19:12:28.000Z"),
+      },
+    },
+  ]);
+  await using _app = app;
+  await until(() => expect(messageBox("harbor")).toBeTruthy());
+
+  (
+    screen
+      .getByRole("button", { name: "Use the whole window for chats" })
+      .element() as HTMLButtonElement
+  ).click();
+  const list = screen.getByRole("region", { name: "Chats" });
+  const row = (name: string) => list.getByText(`Thread ${name}`, { exact: true });
+  const slots = () =>
+    Array.from(document.querySelectorAll<HTMLButtonElement>('button[aria-label^="Open as chat "]'));
+  await userEvent.click(messageBox("harbor"));
+  await userEvent.keyboard("unsent");
+  for (const count of [4, 6, 4, 3, 2, 1]) {
+    await screen
+      .getByRole("button", { name: count === 1 ? "Show one chat" : `Show ${count} chats` })
+      .click();
+    await until(() => expect(panes()).toHaveLength(count));
+    await row("forest").hover();
+    await row("harbor").hover();
+    await until(() =>
+      expect(slots().map((b) => b.textContent)).toEqual(
+        Array.from({ length: count }, (_, i) => String(i + 1)),
+      ),
+    );
+    const number = count === 4 ? 3 : count;
+    const button = slots()[number - 1]!;
+    await userEvent.hover(button);
+
+    await userEvent.click(button);
+    await until(() => expect(titles()[number - 1]).toBe("Thread harbor"));
+    expect(panes()[number - 1]!.getAttribute("aria-label")).toBe(`Chat ${number}`);
+    expect(messageBox("harbor").textContent).toBe("unsent");
+  }
+  const settled = document.querySelector<HTMLElement>(
+    '[data-galaxy-chat-section="settled"] button[aria-expanded="false"]',
+  );
+  if (settled) await userEvent.click(settled);
+  await row("finished").hover();
+  await userEvent.click(slots()[0]!);
+  await until(() => expect(activeTitle()).toBe("Thread finished"));
+  await row("forest").click();
+  await until(() => expect(activeTitle()).toBe("Thread forest"));
+  await row("finished").click();
+  await until(() => expect(activeTitle()).toBe("Thread finished"));
 });

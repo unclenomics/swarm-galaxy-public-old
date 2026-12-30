@@ -46,6 +46,7 @@ export interface GalaxyThreadListProps {
   readonly activeThreadKey: string | null;
   /** The keys of every chat in a pane, in pane order. */
   readonly openThreadKeys: ReadonlyArray<string>;
+  readonly visibleThreadKeys?: ReadonlyArray<string>;
   /** Shows icons only. */
   readonly folded: boolean;
   /** Left out where the list has no room beside the chats, so it cannot be folded. */

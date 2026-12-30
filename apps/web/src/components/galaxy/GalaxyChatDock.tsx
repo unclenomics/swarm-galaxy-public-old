@@ -51,6 +51,7 @@ import { PortalContainerContext, usePortalContainer } from "../ui/portal-contain
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { GalaxyAccountBadge } from "./GalaxyAccount";
+import { ChatSlots } from "./ChatSlotButtons";
 import { GalaxyChatPanes } from "./GalaxyChatPanes";
 import { GalaxyLayoutMenu } from "./GalaxyLayoutMenu";
 import { GalaxyNeedsYou } from "./GalaxyNeedsYou";
@@ -376,6 +377,7 @@ export function GalaxyChatDock({
 
   const titleByKey = new Map(threads.map((thread) => [galaxyThreadKeyOf(thread), thread.title]));
   const working = threads.filter((thread) => deriveThreadStatusKind(thread) === "running").length;
+  const visible = panes.filter((pane) => shownKeys.has(targetKey(pane.target)));
   const waiting = panes.filter(
     (pane) => pane.id !== activeId && !shownKeys.has(targetKey(pane.target)),
   );
@@ -674,20 +676,28 @@ export function GalaxyChatDock({
                   : undefined
             }
           >
-            <GalaxyThreadList
-              onOpen={openChat}
-              activeThreadKey={activeKey}
-              openThreadKeys={panes.map((pane) => targetKey(pane.target))}
-              folded={folded}
-              onFoldedChange={listFits ? setFolded : undefined}
-              visible={showList}
-              ticketNames={ticketNames}
-              onNewChat={onNewChat}
-              onClose={() => {
-                setListOpen(false);
-                listToggleRef.current?.focus();
+            <ChatSlots
+              value={{
+                ids: visible.map((pane) => pane.id),
+                place: (threadRef, id) => actions.openIn({ kind: "server", threadRef }, id),
               }}
-            />
+            >
+              <GalaxyThreadList
+                onOpen={openChat}
+                activeThreadKey={activeKey}
+                visibleThreadKeys={visible.map((pane) => targetKey(pane.target))}
+                openThreadKeys={panes.map((pane) => targetKey(pane.target))}
+                folded={folded}
+                onFoldedChange={listFits ? setFolded : undefined}
+                visible={showList}
+                ticketNames={ticketNames}
+                onNewChat={onNewChat}
+                onClose={() => {
+                  setListOpen(false);
+                  listToggleRef.current?.focus();
+                }}
+              />
+            </ChatSlots>
           </div>
           {listFits && showList && !folded && (
             <div

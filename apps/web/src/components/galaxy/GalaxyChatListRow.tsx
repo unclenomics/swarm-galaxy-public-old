@@ -37,6 +37,7 @@ import {
   SnoozeWakeLabel,
 } from "../sidebar/SidebarThreadRow";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ChatSlotButtons } from "./ChatSlotButtons";
 import { shownChatTitle, type GalaxyOpenPlace } from "./GalaxyChatList.logic";
 import type { ChatRename } from "./GalaxyChatListActions";
 import type { ChatListScope } from "./GalaxyChatListData";
@@ -390,6 +391,9 @@ export const GalaxyChatListRow = memo(function GalaxyChatListRow({
           <span className="sr-only">{gt`Snoozed until`} </span>
           <SnoozeWakeLabel snoozedUntil={snoozedUntil} />
         </span>
+      ) : null}
+      {pointed && !isEditing && !dragged && sweepAction === null && section !== "archived" ? (
+        <ChatSlotButtons thread={threadRef} />
       ) : null}
       {pointed && !isEditing && sweepAction === null ? (
         <RowTools

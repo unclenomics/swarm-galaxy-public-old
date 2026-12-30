@@ -206,7 +206,13 @@ export function openInPane<G extends GalaxyPaneGroup>(
   id: string,
 ): G {
   const open = paneShowing(group, target);
-  if (open) return swapPanes(activatePane(group, open.id), open.id, id);
+  if (open) {
+    const swapped = swapPanes(group, open.id, id);
+    if (swapped === group) return activatePane(group, open.id);
+    // A waiting chat takes the destination's visibility, leaving the other slots in place.
+    const used = group.used.map((key) => (key === id ? open.id : key === open.id ? id : key));
+    return activatePane({ ...swapped, used }, open.id);
+  }
   if (!group.panes.some((pane) => pane.id === id)) return openPane(group, target, "beside");
   return openPane({ ...group, activeId: id }, target, "here");
 }
