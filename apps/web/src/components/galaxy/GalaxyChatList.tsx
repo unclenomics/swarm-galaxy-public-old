@@ -96,6 +96,7 @@ export function GalaxyChatList({
   onOpen,
   activeThreadKey,
   openThreadKeys,
+  visibleThreadKeys = openThreadKeys,
   folded,
   onFoldedChange,
   visible,
@@ -369,7 +370,7 @@ export function GalaxyChatList({
     );
   const pinnedByGroup = pinnedThreadsByGroup(list.threads);
   const paneOf = (key: string) => {
-    const index = openThreadKeys.length > 1 ? openThreadKeys.indexOf(key) : -1;
+    const index = visibleThreadKeys.length > 1 ? visibleThreadKeys.indexOf(key) : -1;
     return index === -1 ? null : index + 1;
   };
   const row = (

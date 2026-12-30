@@ -94,6 +94,15 @@ describe("open chats", () => {
     expect(names(visiblePanes(setPaneLayout(two, 4, []), 6))).toEqual(["a", "b", "c", "d"]);
   });
 
+  it("puts a waiting chat in the chosen visible slot without hiding its neighbor", () => {
+    const two = setPaneLayout(beside("a", "b", "c", "d"), 2, []);
+    const shown = visiblePanes(two, 6);
+    expect(names(shown)).toEqual(["c", "d"]);
+    const next = openInPane(two, chat("a"), shown[1]!.id);
+    expect(names(visiblePanes(next, 6))).toEqual(["c", "a"]);
+    expect(names(next.panes).toSorted()).toEqual(["a", "b", "c", "d"]);
+  });
+
   it("swaps two chats, and drops a chat into the pane it lands on", () => {
     const state = beside("a", "b", "c");
     const [a, , c] = state.panes;

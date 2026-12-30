@@ -357,7 +357,7 @@ export function GalaxyChatPanes({
     // The question box uses the same keys for its answers and has the first say.
     if (event.defaultPrevented || covered) return;
     if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const pane = state.panes[Number(/^Digit([1-6])$/.exec(event.code)?.[1]) - 1];
+    const pane = shown[Number(/^Digit([1-6])$/.exec(event.code)?.[1]) - 1];
     if (pane === undefined) return;
     event.preventDefault();
     actions.activate(pane.id);
@@ -440,7 +440,7 @@ export function GalaxyChatPanes({
             return (
               <section
                 key={pane.id}
-                aria-label={gt`Chat ${{ number: state.panes.indexOf(pane) + 1 }}`}
+                aria-label={gt`Chat ${{ number: index + 1 }}`}
                 data-galaxy-pane={pane.id}
                 // F6 goes from chat to chat, after the board and before anything to the right.
                 data-workspace-group={1 + (index + 1) / 100}
@@ -462,7 +462,7 @@ export function GalaxyChatPanes({
               >
                 <PaneBar
                   pane={pane}
-                  number={state.panes.indexOf(pane) + 1}
+                  number={index + 1}
                   active={active}
                   alone={alone}
                   full={alone && state.fullId === pane.id && state.panes.length > 1}
