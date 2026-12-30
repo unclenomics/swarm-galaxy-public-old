@@ -840,10 +840,10 @@ export function GalaxyPage({
                   <EmptyHeader>
                     <EmptyTitle>
                       {missing !== null
-                        ? gt`${{ computer: missing.label }} is not connected`
+                        ? gt`${{ computer: missing.label }} solar system is offline`
                         : connected.length === 0
-                          ? gt`No environment connected`
-                          : gt`No connected environment has a Swarm Galaxy board`}
+                          ? gt`No solar system connected`
+                          : gt`No connected solar system has a Swarm Galaxy board`}
                     </EmptyTitle>
                   </EmptyHeader>
                   <EmptyContent>

@@ -141,6 +141,7 @@ import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as GalaxyBoardProxy from "./galaxy/GalaxyBoardProxy.ts";
+import * as SolarSystemsHttp from "./galaxy/SolarSystemsHttp.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
@@ -1066,6 +1067,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ProviderSharing.routeLayer,
     DeviceHubProxy.layer,
     GalaxyBoardProxy.layer,
+    SolarSystemsHttp.layer,
     ServerBrowserStream.routeLayer,
     PreviewTunnel.routeLayer,
     ServerHttp.layerStaticAndDevRoute,
