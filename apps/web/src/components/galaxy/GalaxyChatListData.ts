@@ -21,7 +21,10 @@ import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
 } from "@t3tools/client-runtime/state/thread-list";
 import { activeSortKeys } from "@t3tools/client-runtime/state/thread-sort";
-import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
+import {
+  resolveThreadListRowStatus,
+  threadViewGroups,
+} from "@t3tools/client-runtime/state/thread-status";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
@@ -232,6 +235,31 @@ export function useChatListThreads(input: {
       resolveThreadListRowStatus({ ...thread, lastVisitedAt: lastVisitedAt(thread) }),
     );
 
+  const [activity, setActivity] = useLocalStorage(
+    "galaxy:chat-list:activity",
+    false,
+    Schema.Boolean,
+  );
+  const [project, setProject] = useLocalStorage("galaxy:chat-list:project", false, Schema.Boolean);
+  const groups = threadViewGroups(
+    [
+      ["pinned", partition.pinnedThreads],
+      ["active", liftChatsThatAsk(partition.activeThreads, asks)],
+      ["working", partition.workingThreads],
+      ["snoozed", partition.snoozedThreads],
+    ] as const,
+    activity,
+    project,
+  );
+  const grouped = groups.flatMap((group) => group.entries);
+  const moved = new Set(grouped.map(({ thread }) => chatKeyOf(thread)));
+  const remaining = (rows: ReadonlyArray<EnvironmentThreadShell>) =>
+    rows.filter((thread) => !moved.has(chatKeyOf(thread)));
+  const pinned = remaining(partition.pinnedThreads);
+  const active = remaining(partition.activeThreads);
+  const working = remaining(partition.workingThreads);
+  const snoozed = remaining(partition.snoozedThreads);
+
   const [settledPage, setSettledPage] = useState({
     scopeKey: scope.scopeKey,
     count: THREAD_LIST_SETTLED_INITIAL_COUNT,
@@ -250,8 +278,8 @@ export function useChatListThreads(input: {
     visibleCount: settledLimit,
   });
   const shelves = deriveThreadListShelves({
-    workingThreads: partition.workingThreads,
-    snoozedThreads: partition.snoozedThreads,
+    workingThreads: working,
+    snoozedThreads: snoozed,
     settledThreads: partition.settledThreads,
     workingShelfExpanded: !closed.has("working"),
     snoozedShelfExpanded: !closed.has("snoozed"),
@@ -265,12 +293,8 @@ export function useChatListThreads(input: {
   const settledFailed = useOlderSettledShelfGrowth(olderSettled, shelves.listedSettledThreads);
 
   const rows = {
-    pinned: closed.has("pinned")
-      ? onlyRow(partition.pinnedThreads, activeRowKey)
-      : partition.pinnedThreads,
-    active: closed.has("active")
-      ? onlyRow(partition.activeThreads, activeRowKey)
-      : liftChatsThatAsk(partition.activeThreads, asks),
+    pinned: closed.has("pinned") ? onlyRow(pinned, activeRowKey) : pinned,
+    active: closed.has("active") ? onlyRow(active, activeRowKey) : liftChatsThatAsk(active, asks),
     working: shelves.visibleWorkingThreads,
     snoozed: shelves.visibleSnoozedThreads,
     settled: shelves.renderedSettledThreads,
@@ -301,15 +325,24 @@ export function useChatListThreads(input: {
     partition,
     rows,
     ...outlines,
+    groups,
+    activity,
+    setActivity,
+    project,
+    setProject,
+    orderedThreadKeys: [
+      ...grouped.map(({ thread }) => chatKeyOf(thread)),
+      ...outlines.orderedThreadKeys,
+    ],
     activeRowKey,
     lastVisitedAt,
     asks,
     snoozeNow: partition.now,
     counts: {
-      pinned: partition.pinnedThreads.length,
-      active: partition.activeThreads.length,
-      working: partition.workingThreads.length,
-      snoozed: partition.snoozedThreads.length,
+      pinned: pinned.length,
+      active: active.length,
+      working: working.length,
+      snoozed: snoozed.length,
       settled: shelves.settledCount,
     },
     settled: {
