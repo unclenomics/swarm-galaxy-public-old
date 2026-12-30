@@ -237,8 +237,13 @@ const button = (host: Window, name: string) =>
   Array.from(host.document.querySelectorAll<HTMLElement>("button")).find(
     (entry) => (entry.getAttribute("aria-label") ?? entry.textContent) === name,
   )!;
-const needsYou = (host: Window) =>
-  host.document.querySelector<HTMLElement>("[data-galaxy-chat-dock] [data-needs-you-button]")!;
+const needsYouButton = (host: Window) =>
+  host.document.querySelector<HTMLElement>("[data-needs-you-button]");
+const toggleNeedsYou = (host: Window) => {
+  host.document.body.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "i", ctrlKey: true, bubbles: true, cancelable: true }),
+  );
+};
 const menuRow = (host: Window, text: string) =>
   Array.from(host.document.querySelectorAll<HTMLElement>("[data-slot=popover-popup] button")).find(
     (entry) => entry.textContent.startsWith(text),
@@ -514,11 +519,11 @@ it("shows what waits in another Chat window, in reach at 440 pixels, and keeps w
     await until(() => {
       expect(dock.getBoundingClientRect().width).toBe(width);
       reach(dock);
-      expect(needsYou(second).getBoundingClientRect().width).toBeGreaterThan(0);
-      expect(needsYou(second).textContent).toMatch(/1$/);
+      expect(needsYouButton(second)).toBeNull();
+      expect(needsYouButton(main)).toBeNull();
     });
   }
-  needsYou(second).click();
+  toggleNeedsYou(second);
   const field = () =>
     second.document.querySelector<HTMLTextAreaElement>("[data-needs-you-list] textarea");
   await until(() => expect(field()?.matches(":enabled")).toBe(true));
@@ -526,15 +531,15 @@ it("shows what waits in another Chat window, in reach at 440 pixels, and keeps w
   await until(() => expect(field()!.value).toBe("Because"));
 
   // The list would lose it on its way to the main window, so it stays.
-  needsYou(main).click();
+  toggleNeedsYou(main);
   expect(main.document.querySelector("[data-needs-you-list]")).toBeNull();
   expect(field()!.value).toBe("Because");
   field()!.select();
   second.document.execCommand("delete");
   await until(() => expect(field()!.value).toBe(""));
-  needsYou(main).click();
+  toggleNeedsYou(main);
   await until(() => expect(main.document.querySelector("[data-needs-you-list]")).not.toBeNull());
   expect(field()).toBeNull();
-  needsYou(main).click();
+  toggleNeedsYou(main);
   await until(() => expect(main.document.querySelector("[data-needs-you-list]")).toBeNull());
 });

@@ -472,6 +472,7 @@ it("shows what a full screen board opens in its own window", async () => {
   using screen = fillScreenWithBoard();
 
   // The chat is open behind the board. Its button shows it instead of closing it.
+  expect(document.querySelector("[data-needs-you-button]")).toBeNull();
   fromScreenBoard(window, { type: "sg-shell-open", target: "chat" });
   await until(() => expect(screen.fills()).toBe(false));
   expect(messageBox(document)?.textContent).toBe("Half a");
