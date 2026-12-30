@@ -1,0 +1,105 @@
+.sg-review {
+  color: var(--foreground, #e9eef5);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  & nav,
+  & .review-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-block: 12px;
+  }
+  & button,
+  & textarea,
+  & select {
+    color: inherit;
+    background: var(--card, #191f2a);
+    border: 1px solid var(--border, #414956);
+    border-radius: 8px;
+    padding: 9px 14px;
+    min-height: 44px;
+    font: inherit;
+  }
+  & button:not(:disabled),
+  & summary {
+    cursor: pointer;
+  }
+  & button:hover:not(:disabled) {
+    border-color: currentColor;
+  }
+  & button:disabled {
+    opacity: 0.55;
+  }
+  & button[aria-pressed="true"] {
+    background: var(--accent, #28374c);
+    border-color: var(--ring, #86bbff);
+  }
+  & :focus-visible {
+    outline: 3px solid var(--ring, #86bbff);
+    outline-offset: 2px;
+  }
+  & small,
+  & figcaption {
+    color: var(--muted-foreground, #b2bed0);
+    font-size: 13px;
+  }
+  & .review-grid {
+    display: grid;
+    grid-template-columns: minmax(190px, 28%) minmax(0, 1fr);
+    gap: 20px;
+  }
+  & aside {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 65vh;
+    overflow: auto;
+    padding: 5px;
+  }
+  & aside button {
+    text-align: left;
+  }
+  & aside small,
+  & textarea,
+  & select {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+  }
+  & article {
+    padding: 16px;
+    border: 1px solid var(--border, #414956);
+    border-radius: 12px;
+  }
+  & h3 {
+    font-size: 20px;
+    font-weight: 600;
+    margin: 4px 0;
+  }
+  & p,
+  & figure {
+    margin: 8px 0 14px;
+    white-space: pre-wrap;
+  }
+  & video,
+  & img {
+    width: 100%;
+    max-height: 36vh;
+    object-fit: contain;
+    background: black;
+    border-radius: 8px;
+  }
+  & summary {
+    padding-block: 12px;
+  }
+  @media (max-width: 680px) {
+    & .review-grid {
+      grid-template-columns: 1fr;
+      gap: 8px;
+    }
+    & aside {
+      max-height: 24vh;
+    }
+  }
+}
