@@ -1,0 +1,15 @@
+[Unit]
+Description=Swarm Galaxy (Gravity Engine) Steam Deck Worker
+After=graphical-session.target steam-launcher.service
+PartOf=graphical-session.target
+BindsTo=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/galaxy/bin/ge_worker_launch.sh
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=15s
+
+[Install]
+WantedBy=graphical-session.target

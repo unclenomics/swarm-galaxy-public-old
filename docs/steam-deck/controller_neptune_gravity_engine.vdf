@@ -3,10 +3,10 @@
 	"version"		"3"
 	"game"		"Swarm Galaxy"
 	"title"		"Swarm Galaxy (Mouse-First)"
-	"description"		"Mouse-first Steam Deck layout for Swarm Galaxy: right trackpad + left stick move the mouse (trackpad click = Left Click; hold L3 to zoom), D-pad Right + R3 = Right Click, right stick always scrolls, L1/R1 = major tabs, L2/R2 = subtabs, and 10 per-tab hotkeys (D-up, D-down, D-left, X, Y, Select, L4-R5) without popping the SteamOS keyboard."
+	"description"		"Pure mouse-first + OSK-safe keyboard Steam Deck layout for Swarm Galaxy: right trackpad + left stick move the OS cursor (trackpad press / R2 / A = Left Click; L2 / D-pad Right / R3 = Right Click; left trackpad scroll wheel + right stick scroll; hold L3 to zoom via F7), L1/R1 = F17/F18 tabs, hotkeys on F13-F16, F21-F24, and Alt+Shift+B/H/X/Y. Zero XInput or auto-OSK bindings; open SteamOS keyboard manually with Steam + X."
 	"controller_type"		"controller_neptune"
 	"major_revision"		"0"
-	"minor_revision"		"3"
+	"minor_revision"		"4"
 	"group"
 	{
 		"id"		"0"
@@ -21,7 +21,7 @@
 					{
 						"bindings"
 						{
-							"binding"		"xinput_button A"
+							"binding"		"mouse_button LEFT"
 						}
 					}
 				}
@@ -34,7 +34,7 @@
 					{
 						"bindings"
 						{
-							"binding"		"xinput_button B"
+							"binding"		"key_press LEFT_ALT, key_press LEFT_SHIFT, key_press B"
 						}
 					}
 				}
@@ -47,7 +47,7 @@
 					{
 						"bindings"
 						{
-							"binding"		"xinput_button X"
+							"binding"		"key_press LEFT_ALT, key_press LEFT_SHIFT, key_press X"
 						}
 					}
 				}
@@ -60,7 +60,7 @@
 					{
 						"bindings"
 						{
-							"binding"		"xinput_button Y"
+							"binding"		"key_press LEFT_ALT, key_press LEFT_SHIFT, key_press Y"
 						}
 					}
 				}
@@ -70,9 +70,57 @@
 	"group"
 	{
 		"id"		"1"
-		"mode"		"dpad"
+		"mode"		"scrollwheel"
 		"inputs"
 		{
+			"scroll_clockwise"
+			{
+				"activators"
+				{
+					"Full_Press"
+					{
+						"bindings"
+						{
+							"binding"		"mouse_wheel DOWN"
+						}
+					}
+				}
+			}
+			"scroll_counterclockwise"
+			{
+				"activators"
+				{
+					"Full_Press"
+					{
+						"bindings"
+						{
+							"binding"		"mouse_wheel UP"
+						}
+					}
+				}
+			}
+			"click"
+			{
+				"activators"
+				{
+					"Full_Press"
+					{
+						"bindings"
+						{
+							"binding"		"mouse_button MIDDLE"
+						}
+						"settings"
+						{
+							"haptic_intensity"		"1"
+						}
+					}
+				}
+			}
+		}
+		"settings"
+		{
+			"scroll_type"		"0"
+			"sensitivity"		"120"
 		}
 	}
 	"group"
@@ -141,10 +189,23 @@
 		"mode"		"trigger"
 		"inputs"
 		{
-		}
-		"settings"
-		{
-			"output_trigger"		"1"
+			"edge"
+			{
+				"activators"
+				{
+					"Full_Press"
+					{
+						"bindings"
+						{
+							"binding"		"mouse_button RIGHT"
+						}
+						"settings"
+						{
+							"haptic_intensity"		"1"
+						}
+					}
+				}
+			}
 		}
 	}
 	"group"
@@ -153,10 +214,23 @@
 		"mode"		"trigger"
 		"inputs"
 		{
-		}
-		"settings"
-		{
-			"output_trigger"		"2"
+			"edge"
+			{
+				"activators"
+				{
+					"Full_Press"
+					{
+						"bindings"
+						{
+							"binding"		"mouse_button LEFT"
+						}
+						"settings"
+						{
+							"haptic_intensity"		"1"
+						}
+					}
+				}
+			}
 		}
 	}
 	"group"
@@ -173,7 +247,7 @@
 					{
 						"bindings"
 						{
-							"binding"		"xinput_button start"
+							"binding"		"key_press LEFT_ALT, key_press LEFT_SHIFT, key_press H"
 						}
 					}
 				}
@@ -186,7 +260,7 @@
 					{
 						"bindings"
 						{
-							"binding"		"xinput_button select"
+							"binding"		"key_press F24"
 						}
 					}
 				}
@@ -199,7 +273,7 @@
 					{
 						"bindings"
 						{
-							"binding"		"xinput_button shoulder_left"
+							"binding"		"key_press F17"
 						}
 					}
 				}
@@ -212,7 +286,7 @@
 					{
 						"bindings"
 						{
-							"binding"		"xinput_button shoulder_right"
+							"binding"		"key_press F18"
 						}
 					}
 				}
@@ -285,7 +359,7 @@
 					{
 						"bindings"
 						{
-							"binding"		"xinput_button DPAD_UP"
+							"binding"		"key_press F21"
 						}
 						"settings"
 						{
@@ -302,7 +376,7 @@
 					{
 						"bindings"
 						{
-							"binding"		"xinput_button DPAD_DOWN"
+							"binding"		"key_press F22"
 						}
 						"settings"
 						{
@@ -319,7 +393,7 @@
 					{
 						"bindings"
 						{
-							"binding"		"xinput_button DPAD_LEFT"
+							"binding"		"key_press F23"
 						}
 						"settings"
 						{
@@ -354,9 +428,35 @@
 	"group"
 	{
 		"id"		"8"
-		"mode"		"joystick_move"
+		"mode"		"dpad"
 		"inputs"
 		{
+			"dpad_north"
+			{
+				"activators"
+				{
+					"Full_Press"
+					{
+						"bindings"
+						{
+							"binding"		"mouse_wheel UP"
+						}
+					}
+				}
+			}
+			"dpad_south"
+			{
+				"activators"
+				{
+					"Full_Press"
+					{
+						"bindings"
+						{
+							"binding"		"mouse_wheel DOWN"
+						}
+					}
+				}
+			}
 			"click"
 			{
 				"activators"
@@ -387,7 +487,7 @@
 		"group_source_bindings"
 		{
 			"0"		"button_diamond active"
-			"1"		"left_trackpad inactive"
+			"1"		"left_trackpad active"
 			"2"		"right_trackpad active"
 			"3"		"joystick active"
 			"4"		"left_trigger active"

@@ -35,16 +35,47 @@ type WatchSystemColorScheme = (onChange: (scheme: LinuxColorScheme) => void) => 
   readonly stop: () => void;
 };
 
+export function isSteamDeckEnvironment(env: NodeJS.ProcessEnv): boolean {
+  if (
+    env.SteamDeck === "1" ||
+    env.SteamOS === "1" ||
+    env.STEAMOS === "1" ||
+    env.SteamGamepadUI === "1" ||
+    env.STEAM_GAMEPADUI === "1" ||
+    env.SteamTenfoot === "1"
+  ) {
+    return true;
+  }
+  if (typeof env.XDG_CURRENT_DESKTOP === "string" && /gamescope/i.test(env.XDG_CURRENT_DESKTOP)) {
+    return true;
+  }
+  return (
+    typeof env.GAMESCOPE_WAYLAND_DISPLAY === "string" &&
+    env.GAMESCOPE_WAYLAND_DISPLAY.trim().length > 0
+  );
+}
+
+export interface ElectronThemeMakeOptions {
+  readonly defaultSystemScheme?: "dark" | "light";
+}
+
 export const makeWith = Effect.fn("ElectronTheme.make")(function* (
   watchSystemColorScheme: WatchSystemColorScheme | undefined,
+  options?: ElectronThemeMakeOptions,
 ) {
+  const defaultSystemScheme = options?.defaultSystemScheme ?? null;
   let source: DesktopTheme = Electron.nativeTheme.themeSource;
   let systemScheme: LinuxColorScheme = null;
   // On Linux, Electron reads the desktop color scheme once and then ignores the settings
   // portal (electron/electron#48736), so "system" is resolved from the portal directly.
   const apply = () => {
-    Electron.nativeTheme.themeSource = source === "system" ? (systemScheme ?? source) : source;
+    Electron.nativeTheme.themeSource =
+      source === "system" ? (systemScheme ?? defaultSystemScheme ?? source) : source;
   };
+
+  if (source === "system" && defaultSystemScheme !== null) {
+    apply();
+  }
 
   if (watchSystemColorScheme) {
     yield* Effect.acquireRelease(
@@ -92,7 +123,16 @@ export const makeWith = Effect.fn("ElectronTheme.make")(function* (
 /** @public */
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
-  return yield* makeWith(platform === "linux" ? watchLinuxColorScheme : undefined);
+  const env = yield* HostProcess.Environment;
+  const steamDeck = platform === "linux" && isSteamDeckEnvironment(env);
+  const watcher =
+    platform === "linux"
+      ? steamDeck
+        ? (onChange: (scheme: LinuxColorScheme) => void) =>
+            watchLinuxColorScheme(onChange, undefined, { noPreferenceScheme: null })
+        : watchLinuxColorScheme
+      : undefined;
+  return yield* makeWith(watcher, steamDeck ? { defaultSystemScheme: "dark" } : undefined);
 });
 
 export const layer = Layer.effect(ElectronTheme, make);

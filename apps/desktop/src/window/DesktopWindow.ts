@@ -297,15 +297,38 @@ type WindowState = {
   readonly displayId?: number | undefined;
 };
 
+export const STEAM_DECK_WINDOW_SIZE = { width: 1280, height: 800 } as const;
+
 export function resolveInitialMainWindowBounds(
   persistedBounds: DesktopAppSettings.DesktopWindowBounds | null,
   displays: readonly DisplayBounds[],
-): DesktopAppSettings.DesktopWindowBounds | typeof DesktopAppSettings.DEFAULT_MAIN_WINDOW_SIZE {
+  options?: { readonly steamDeck?: boolean },
+):
+  | DesktopAppSettings.DesktopWindowBounds
+  | typeof DesktopAppSettings.DEFAULT_MAIN_WINDOW_SIZE
+  | typeof STEAM_DECK_WINDOW_SIZE {
   if (
     persistedBounds !== null &&
     displays.some((display) => windowFitsWithinDisplay(persistedBounds, display))
   ) {
     return persistedBounds;
+  }
+  const primary = displays[0];
+  if (
+    primary !== undefined &&
+    (options?.steamDeck === true ||
+      (primary.width === STEAM_DECK_WINDOW_SIZE.width &&
+        primary.height === STEAM_DECK_WINDOW_SIZE.height))
+  ) {
+    return {
+      x: primary.x,
+      y: primary.y,
+      width: primary.width,
+      height: primary.height,
+    };
+  }
+  if (options?.steamDeck === true) {
+    return STEAM_DECK_WINDOW_SIZE;
   }
   return DesktopAppSettings.DEFAULT_MAIN_WINDOW_SIZE;
 }
@@ -645,9 +668,11 @@ export const make = Effect.gen(function* () {
         : yield* logWindowWarning("failed to read connected displays; using defaults", {
             cause: displayBoundsResult.cause,
           }).pipe(Effect.as<readonly Electron.Rectangle[]>([]));
-    const initialBounds = resolveInitialMainWindowBounds(persistedBounds, displayBounds);
+    const initialBounds = resolveInitialMainWindowBounds(persistedBounds, displayBounds, {
+      steamDeck: ElectronTheme.isSteamDeckEnvironment(env),
+    });
     const restoredPersistedBounds = persistedBounds !== null && initialBounds === persistedBounds;
-    if (persistedBounds !== null && initialBounds === DesktopAppSettings.DEFAULT_MAIN_WINDOW_SIZE) {
+    if (persistedBounds !== null && !restoredPersistedBounds) {
       yield* logWindowWarning("saved main window bounds could not be restored; using defaults");
     }
     if (yield* Ref.get(desktopState.quitting)) return Option.none();

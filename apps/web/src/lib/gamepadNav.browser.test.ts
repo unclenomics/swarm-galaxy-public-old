@@ -43,6 +43,7 @@ function setup() {
   const cancel = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
     frames.delete(id);
   });
+  const historyBack = vi.spyOn(window.history, "back").mockImplementation(() => {});
   Object.defineProperty(navigator, "getGamepads", {
     configurable: true,
     value: () => [pad as unknown as Gamepad],
@@ -56,6 +57,7 @@ function setup() {
     stopNav();
     raf.mockRestore();
     cancel.mockRestore();
+    historyBack.mockRestore();
     Object.defineProperty(navigator, "getGamepads", {
       configurable: true,
       value: originalGetGamepads,

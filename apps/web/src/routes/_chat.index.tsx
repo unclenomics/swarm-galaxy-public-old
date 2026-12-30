@@ -1,4 +1,4 @@
-import { createFileRoute, useRouter } from "@tanstack/react-router";
+import { createFileRoute, redirect, useRouter } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useRef } from "react";
 
 import { HostedEmptyState } from "../components/HostedEmptyState";
@@ -35,5 +35,10 @@ function IndexGalaxyRedirect() {
 }
 
 export const Route = createFileRoute("/_chat/")({
+  beforeLoad: ({ context }) => {
+    if (context.authGateState.status !== "hosted-static") {
+      throw redirect({ to: "/galaxy", replace: true });
+    }
+  },
   component: ChatIndexRouteView,
 });

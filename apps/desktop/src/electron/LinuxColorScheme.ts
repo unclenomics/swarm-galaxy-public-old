@@ -9,13 +9,15 @@ const KEY = "color-scheme";
 
 export type LinuxColorScheme = "dark" | "light" | null;
 
-// The portal reports 1 for prefer-dark, 2 for prefer-light and 0 for no preference. GNOME's
-// light mode is 0, and the spec asks apps to use their default then, so only 1 is dark.
+// Portal reports 1=prefer-dark, 2=prefer-light, 0=no-preference (GNOME light is 0; Steam Deck passes null).
 // The deprecated Read method nests the value in a second variant.
-function decodeColorScheme(value: unknown): LinuxColorScheme {
+function decodeColorScheme(
+  value: unknown,
+  noPreferenceScheme: LinuxColorScheme = "light",
+): LinuxColorScheme {
   let scheme = value;
   while (scheme instanceof Variant) scheme = scheme.value;
-  return scheme === 1 ? "dark" : scheme === 0 || scheme === 2 ? "light" : null;
+  return scheme === 1 ? "dark" : scheme === 2 ? "light" : scheme === 0 ? noPreferenceScheme : null;
 }
 
 const settingsCall = (member: "ReadOne" | "Read") =>
@@ -35,11 +37,14 @@ const settingsCall = (member: "ReadOne" | "Read") =>
 export function watchLinuxColorScheme(
   onChange: (scheme: LinuxColorScheme) => void,
   bus: MessageBus = sessionBus(),
+  options?: { readonly noPreferenceScheme?: LinuxColorScheme },
 ) {
   let closed = false;
   let changed = false;
+  const noPreferenceScheme =
+    options && "noPreferenceScheme" in options ? options.noPreferenceScheme : "light";
   const report = (value: unknown) => {
-    if (!closed) onChange(decodeColorScheme(value));
+    if (!closed) onChange(decodeColorScheme(value, noPreferenceScheme));
   };
   const onMessage = (message: Message) => {
     if (
