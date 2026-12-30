@@ -1,0 +1,108 @@
+[data-provider="board"] {
+  font-size: 14px;
+  line-height: 1.5;
+  min-width: 0;
+}
+[data-provider="board"] :is(section, article) {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px;
+  min-width: 0;
+  background: var(--card);
+  color: var(--card-foreground);
+}
+[data-provider="board"] fieldset {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+[data-provider="board"] article[data-color] {
+  border-top: 4px solid var(--accent-line);
+}
+[data-provider="board"] [data-color="Ocean"] {
+  --accent-line: #0c91ab;
+}
+[data-provider="board"] [data-color="Violet"] {
+  --accent-line: #9460de;
+}
+[data-provider="board"] [data-color="Amber"] {
+  --accent-line: #c47e1d;
+}
+[data-provider="board"] meter {
+  width: 100%;
+  height: 20px;
+  accent-color: var(--accent-line);
+}
+[data-provider="board"] h2 {
+  font-size: 21px;
+  font-weight: 650;
+  margin-inline-end: auto;
+}
+[data-provider="board"] h3 {
+  font-size: 17px;
+  font-weight: 600;
+  margin-block: 4px;
+}
+[data-provider="board"] p:not(:empty) {
+  margin-block: 8px;
+}
+[data-provider="board"] :is([data-provider="row"], [data-provider="item"]) {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-block: 10px;
+}
+[data-provider="board"] [data-provider="item"] {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+  align-items: center;
+}
+[data-provider="board"] :is([data-provider="row"], [data-provider="item"]) strong {
+  margin-inline-end: auto;
+}
+[data-provider="board"] [data-provider="grid"] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
+  gap: 12px;
+}
+[data-provider="board"] label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 500;
+}
+[data-provider="board"] :is(button, select, input) {
+  min-height: 44px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--foreground) 45%, transparent);
+  background: var(--background);
+  color: var(--foreground);
+  padding: 6px 12px;
+  font-size: 14px;
+  font-weight: 500;
+}
+[data-provider="board"] input {
+  width: 110px;
+}
+[data-provider="board"] button:enabled {
+  cursor: pointer;
+}
+[data-provider="board"] button:hover:enabled {
+  outline: 1px solid currentColor;
+}
+[data-provider="board"] button:is([aria-pressed="true"], [aria-checked="true"]) {
+  background: var(--foreground);
+  color: var(--background);
+}
+[data-provider="board"] :disabled:not(fieldset) {
+  opacity: 0.6;
+}
+[data-provider="board"] :focus-visible {
+  outline: 3px solid var(--foreground);
+  outline-offset: 2px;
+}
+[data-provider="board"] [data-provider="grid"] article:not([data-color]) {
+  background: var(--muted);
+  color: var(--foreground);
+}
