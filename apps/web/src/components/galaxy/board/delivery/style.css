@@ -1,0 +1,49 @@
+.sg-delivery {
+  display: grid;
+  gap: 1rem;
+  font-size: 0.9rem;
+  min-width: 0;
+}
+.sg-delivery fieldset {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 0.8rem;
+  border: 1px solid var(--border);
+  padding: 1rem;
+  border-radius: 0.75rem;
+}
+.sg-delivery legend {
+  padding: 0 0.4rem;
+  font-weight: 600;
+}
+.sg-delivery :is(button, select) {
+  min-height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.85rem;
+  cursor: pointer;
+  background: var(--background);
+  color: var(--foreground);
+}
+.sg-delivery button:is(:hover, [aria-pressed="true"]) {
+  background: var(--foreground);
+  color: var(--background);
+}
+.sg-delivery :focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+.sg-delivery select {
+  display: block;
+  margin-top: 0.4rem;
+  max-width: 100%;
+}
+.sg-delivery summary {
+  cursor: pointer;
+  line-height: 44px;
+}
+.sg-delivery details {
+  max-width: 100%;
+}
