@@ -667,6 +667,27 @@ it("opens another chat workspace on one monitor and switches by window identity"
   await until(() => expect(galaxy.reveal).toHaveBeenCalled());
   hosts(document)[1]!.click();
   await until(() => expect(galaxy.revealChild).toHaveBeenCalledWith(second.defaultView!.name));
+  // While Windows transfers focus neither document may report having the keyboard.
+  const row = (doc: Document, id: string) =>
+    doc.querySelector<HTMLElement>(
+      `[data-galaxy-chat="${ENVIRONMENT_ID}:${id}"] [data-sidebar-row]`,
+    )!;
+  await until(() => expect(row(second, "forest")).toBeTruthy());
+  row(second, "forest").click();
+  await until(() => expect(second.body.textContent).toContain("Answer 0 for forest"));
+  using _mainFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  using _childFocus = vi.spyOn(second, "hasFocus").mockReturnValue(false);
+  galaxy.reveal.mockClear();
+  row(second, "harbor").click();
+  await until(() => expect(galaxy.reveal).toHaveBeenCalled());
+  galaxy.revealChild.mockClear();
+  await userEvent.click(row(document, "forest"));
+  await until(() => expect(galaxy.revealChild).toHaveBeenCalledWith(second.defaultView!.name));
+  expect(messageBox(document)?.textContent).toBe("Half a");
+  expect(second.body.textContent).toContain("Answer 0 for forest");
+  galaxy.reveal.mockClear();
+  row(second, "harbor").click();
+  await until(() => expect(galaxy.reveal).toHaveBeenCalled());
   const divider = second.querySelector<HTMLElement>(
     '[role="separator"][aria-orientation="vertical"][aria-controls]',
   )!;

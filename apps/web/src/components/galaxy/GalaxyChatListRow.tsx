@@ -162,7 +162,7 @@ function RowTools({
   return (
     <span
       data-chat-row-tools=""
-      className="absolute inset-y-0 end-1 z-20 flex items-center gap-0.5"
+      className="pointer-events-none absolute inset-y-0 end-1 z-20 flex items-center gap-0.5 [&_button]:pointer-events-auto"
     >
       {section !== "archived" ? (
         <RowTool label={gt`Open beside`} onClick={() => handlers.onOpen(threadRef, "beside")}>
