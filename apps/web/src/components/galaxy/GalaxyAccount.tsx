@@ -79,6 +79,30 @@ export function GalaxyAccountBadge() {
     };
   }, []);
 
+  const hostedSite =
+    status.signedIn && status.account.serverUrl === window.location.origin
+      ? status.account.siteUrl
+      : null;
+  useEffect(() => {
+    if (!hostedSite) return;
+    const controller = new AbortController();
+    const watch = async () => {
+      while (!controller.signal.aborted) {
+        const response = await fetch("/api/galaxy/account/watch", {
+          signal: controller.signal,
+          cache: "no-store",
+        });
+        if (response.status === 401 || response.status === 403) {
+          window.location.replace(hostedSite);
+        }
+        if (response.status !== 204) return;
+      }
+    };
+    // The regular account poll remains available if the connection drops.
+    void watch().catch(() => undefined);
+    return () => controller.abort();
+  }, [hostedSite]);
+
   async function handleSignIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
