@@ -1,0 +1,239 @@
+.well {
+  font-size: 14px;
+  line-height: 1.4;
+  container-type: inline-size;
+}
+.well-head,
+.well-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+}
+.well-head {
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.well-head span {
+  margin-right: auto;
+  color: var(--muted-foreground);
+}
+.well h2,
+.well h3 {
+  font-weight: 600;
+  font-size: 17px;
+}
+.well h2 {
+  font-size: 21px;
+}
+.well button,
+.well select {
+  min-height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0 14px;
+  font-weight: 500;
+  background: var(--background);
+  cursor: pointer;
+  min-width: 0;
+}
+.well select {
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+.well :focus-visible {
+  outline: 3px solid #4bb6ee;
+  outline-offset: 2px;
+}
+.well button:disabled,
+.well select:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.well button:enabled:hover,
+.well-head button[aria-pressed="true"] {
+  border-color: #54b7dc;
+  background: var(--muted);
+}
+.well-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 348px;
+  gap: 14px;
+  --height: clamp(520px, calc(100dvh - 278px), 790px);
+}
+.well-space,
+.well aside {
+  height: var(--height);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+}
+.well-space {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 30% 38%, #17345380, transparent 55%),
+    radial-gradient(ellipse at 72% 70%, #35245385, transparent 50%), #080e1b;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+.well-space:active {
+  cursor: grabbing;
+}
+.well-plane {
+  position: absolute;
+  inset: 0 0 24px;
+}
+.well-plane svg {
+  position: absolute;
+  inset: 0;
+}
+.well-guide {
+  position: absolute;
+  bottom: 6px;
+  width: 100%;
+  text-align: center;
+  font-size: 13px;
+  color: #c1cbde;
+  pointer-events: none;
+}
+.well-system,
+.well .well-core,
+.well .well-seat {
+  position: absolute;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+.well-system {
+  border: 1px dashed currentColor;
+  box-shadow:
+    0 0 44px -30px currentColor,
+    inset 0 0 32px -24px currentColor;
+}
+.well .well-core {
+  left: 50%;
+  top: 50%;
+  width: 122px;
+  height: 122px;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 2px;
+  border: 0;
+  background: transparent;
+  color: #eff7ff;
+  font-weight: 600;
+}
+.well .well-core:enabled:hover {
+  background: #ffffff0d;
+}
+.well-core i {
+  display: block;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 32% 24%, #ffffffba, transparent 30%),
+    repeating-linear-gradient(155deg, transparent 0 8px, #0a163522 9px 13px),
+    radial-gradient(circle at 30% 25%, currentColor 15%, #111832 80%);
+  box-shadow:
+    0 0 24px -3px currentColor,
+    inset 0 0 2px white;
+}
+.well-core small {
+  color: #cbd5e1;
+  font-weight: 400;
+  font-size: 12px;
+}
+.well .well-seat {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  background: #102434;
+  color: #9ef1d5;
+  border-color: currentColor;
+  font: 600 14px monospace;
+}
+.well .well-seat[data-state="Busy"] {
+  color: #83d5ff;
+  background: #193e61;
+}
+.well .well-seat[data-state="Paused"] {
+  color: #ffd385;
+  background: #45341e;
+}
+.well .well-seat:is([data-state="Off"], [data-state="Offline"]) {
+  color: #c3ccdf;
+  background: #202737;
+  border-style: dashed;
+}
+.well .well-seat[aria-pressed="true"] {
+  box-shadow:
+    0 0 0 3px #080e1b,
+    0 0 0 5px white;
+}
+.well .well-seat:enabled:hover {
+  background: #283852;
+  color: white;
+}
+.well aside {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: auto;
+  padding: 16px;
+  background: var(--card);
+  overflow-wrap: anywhere;
+}
+.well aside > * {
+  flex-shrink: 0;
+}
+.well aside p {
+  color: var(--muted-foreground);
+}
+.well aside article {
+  display: grid;
+  gap: 6px;
+  padding: 10px 0;
+  border-block: 1px solid var(--border);
+}
+.well aside progress {
+  accent-color: #399fcb;
+  width: 100%;
+  height: 8px;
+}
+.well aside button,
+.well aside .well-row select {
+  flex: 1;
+}
+.well aside button:first-child:enabled {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.well aside pre {
+  white-space: pre-wrap;
+  font-size: 12px;
+}
+@container (max-width:910px) {
+  .well-grid {
+    grid-template-columns: 1fr;
+  }
+  .well aside {
+    height: auto;
+  }
+  .well-space {
+    overflow: auto;
+  }
+  .well-plane {
+    min-width: 510px;
+  }
+}
+.well .well-guest {
+  position: absolute;
+  bottom: 12%;
+  right: 3%;
+  background: #211b36;
+  color: #e2d2ff;
+  border-color: #9473ca;
+}
