@@ -169,6 +169,7 @@ export interface RightPanelTabsProps {
   onCloseAllSurfaces: () => void;
   onMoveSurfaces?: (surfaceIds: readonly string[], targetId: string) => void;
   onCopyFilePath: (relativePath: string) => void;
+  onCopyBrowserLink?: ((tabId: string) => void) | undefined;
   onDuplicateBrowser?: (surface: RightPanelSurface) => void;
   onAddBrowser: () => void;
   /** Keep separate from the DOM click handler so a MouseEvent cannot become a profile id. */
@@ -258,6 +259,7 @@ type TabContextMenuAction =
   | "keep-open"
   | "rename"
   | "copy-path"
+  | "copy-browser-link"
   | "duplicate"
   | "toggle-mute"
   | "close"
@@ -1535,6 +1537,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     const menuOverlay = menuPreviewTabId ? (props.desktopByTabId[menuPreviewTabId] ?? null) : null;
     const menuMuted = menuOverlay?.audioMuted ?? false;
     if (surface.kind === "preview") {
+      if (props.onCopyBrowserLink && menuPreviewTabId && props.browserAvailable) {
+        items.push({ id: "copy-browser-link", label: gt`Copy browser tab link` });
+      }
       items.push({
         id: "duplicate",
         label: gt`Duplicate`,
@@ -1595,6 +1600,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         if (surface.kind === "file" && surface.attachment === undefined) {
           props.onCopyFilePath(surface.relativePath);
         }
+        break;
+      case "copy-browser-link":
+        if (menuPreviewTabId) props.onCopyBrowserLink?.(menuPreviewTabId);
         break;
       case "duplicate":
         props.onDuplicateBrowser?.(surface);

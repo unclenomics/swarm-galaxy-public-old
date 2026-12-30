@@ -128,6 +128,8 @@ import {
 } from "./chat/externalLinkContextMenu";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { Button } from "./ui/button";
+import { browserTabPrefix } from "@t3tools/client-runtime/preview/tab-links";
+import { useFocusBrowserTab } from "./galaxy/galaxyBrowserLinks";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { recordVisitForThread } from "../browserHistoryStore";
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../contextMenuSource";
@@ -1665,6 +1667,13 @@ const CHAT_MARKDOWN_COMPONENTS = {
         <AssistantCitationEmbed citation={citation} leading={leadsBlock()} trailing={endsBlock()} />
       );
     }
+    if (href?.startsWith(browserTabPrefix)) {
+      return (
+        <BrowserTabLink href={href} environmentId={environmentId}>
+          {children}
+        </BrowserTabLink>
+      );
+    }
     const threadLink = href ? parseChatThreadLinkHref(href, environmentId) : null;
     if (threadLink) {
       const written = hastPlainTextDeep(node);
@@ -2755,3 +2764,27 @@ function ChatMarkdown({
 }
 
 export default memo(ChatMarkdown);
+
+function BrowserTabLink({
+  href,
+  environmentId,
+  children,
+}: {
+  href: string;
+  environmentId: string | null | undefined;
+  children: ReactNode;
+}) {
+  const focus = useFocusBrowserTab();
+  return (
+    <button
+      type="button"
+      className="cursor-pointer text-primary underline focus-visible:ring-inset focus-visible:ring-2 focus-visible:ring-ring"
+      onClick={(event) => {
+        event.stopPropagation();
+        focus(href, environmentId);
+      }}
+    >
+      {children}
+    </button>
+  );
+}

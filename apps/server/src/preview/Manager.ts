@@ -1,4 +1,5 @@
 import {
+  browserTabPrefix,
   type PreviewCloseInput,
   type PreviewEvent,
   type PreviewError,
@@ -180,6 +181,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       const tabId = `${newPreviewTabId()}${runtime === "server" ? `_${serverEpoch}` : ""}`;
       const updatedAt = yield* currentIsoTimestamp;
       const snapshot: PreviewSessionSnapshot = {
+        tabLink: browserTabPrefix + (yield* random.uuidV4()),
         threadId: input.threadId,
         tabId,
         navStatus: input.url

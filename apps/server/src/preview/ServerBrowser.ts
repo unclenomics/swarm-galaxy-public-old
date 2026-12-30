@@ -436,6 +436,7 @@ interface PendingDialog {
 }
 
 interface ServerTab {
+  readonly tabLink: string | undefined;
   readonly threadId: ThreadId;
   readonly tabId: string;
   readonly page: Page;
@@ -1338,6 +1339,7 @@ const make = Effect.gen(function* () {
     );
     let pendingFileChooserOffer = Promise.resolve();
     const tab: ServerTab = {
+      tabLink: snapshot.tabLink,
       threadId: ThreadId.make(snapshot.threadId),
       tabId: snapshot.tabId,
       page,
@@ -2455,6 +2457,7 @@ const make = Effect.gen(function* () {
       ...(visible ? {} : { notVisibleReason: NOT_VISIBLE_REASON }),
       ...(tab.desktopMissed ? { profileWarning: DESKTOP_MISSED_WARNING } : {}),
       tabId: tab.tabId,
+      ...(tab.tabLink ? { tabLink: tab.tabLink } : {}),
       url: statusUrl,
       title,
       loading: tab.loading,

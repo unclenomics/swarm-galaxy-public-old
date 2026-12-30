@@ -19,6 +19,10 @@ import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { startNewThreadFromContext } from "../../lib/chatThreadActions";
 import { resolvePostMessageOrigin } from "../../lib/gamepadNav";
 import { readNewThreadProjectRef } from "../../lib/newThreadProject";
+import {
+  setSmallScreenPanelOpenForWindow,
+  SMALL_SCREEN_MEDIA_QUERY,
+} from "../../lib/smallScreenPanels";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { useConnectedEnvironmentIds, useEnvironments } from "../../state/environments";
@@ -33,7 +37,7 @@ import { GALAXY_HOME_PATH } from "../sidebar/mainAppLocation";
 import { GalaxyAccountBadge } from "./GalaxyAccount";
 import { LinkedBoard } from "./boardLink/LinkedBoard";
 import { GalaxyBoardDictation } from "./GalaxyBoardDictation";
-import { GalaxyChatDock } from "./GalaxyChatDock";
+import { type BrowserProject, GalaxyChatDock } from "./GalaxyChatDock";
 import { GalaxyFpsCounter } from "./GalaxyFpsCounter";
 import { GalaxyLayoutRequests } from "./GalaxyLayoutRequests";
 import { boardFillsScreen, leaveBoardFullScreen } from "./galaxyFullScreen";
@@ -44,7 +48,9 @@ import { useBoardEnvironment } from "./galaxyBoardEnvironment";
 import { receiveNeedsYouBoardMessage } from "./galaxyNeedsYouBoard";
 import { moveOldUnsentText } from "./galaxyOldChat";
 import { galaxyPanes, useGalaxyPaneStore } from "./galaxyPaneStore";
-import { groupOf, type GalaxyWindowId } from "./galaxyPaneWindows";
+import { useComposerDraftStore } from "../../composerDraftStore";
+import { createGalaxyBrowserLinks, GalaxyBrowserLinks } from "./galaxyBrowserLinks";
+import { everyPane, windowOfPane, groupOf, type GalaxyWindowId } from "./galaxyPaneWindows";
 import {
   isScreenChatId,
   resolveActiveScreens,
@@ -606,6 +612,7 @@ export function GalaxyPage({
     },
   });
 
+  const [browserLinks] = useState(createGalaxyBrowserLinks);
   const [reloads, setReloads] = useState(0);
   const ticketNames = useGalaxyTicketLinks((state) => state.names);
 
@@ -644,6 +651,22 @@ export function GalaxyPage({
     return displays.raise(preferred.id === "2" ? "chat" : "backlog");
   };
 
+  const project = newThread.defaultProjectRef;
+  const browserProject: BrowserProject | null =
+    project && project.environmentId === environment?.environmentId
+      ? {
+          environmentId: project.environmentId,
+          create: async (windowId) => {
+            galaxyPanes.use(windowId);
+            const opened = await newThread.handleNewThread(project, {
+              environmentSelection: "manual",
+            });
+            return opened
+              ? { environmentId: project.environmentId, threadId: opened.threadId }
+              : null;
+          },
+        }
+      : null;
   const openNewChat = (windowId?: GalaxyWindowId) => {
     if (windowId !== undefined) galaxyPanes.use(windowId);
     else if (chatScreens.length > 0) {
@@ -765,6 +788,7 @@ export function GalaxyPage({
     viewKey: "galaxy" | "chat" | "backlog",
   ) => (
     <GalaxyChatDock
+      browserProject={browserProject}
       windowId={screen.chatId}
       mode="window"
       covered={paused}
@@ -810,6 +834,7 @@ export function GalaxyPage({
 
   const dockedChat = showDockedChatOnScreen1 ? (
     <GalaxyChatDock
+      browserProject={browserProject}
       windowId={null}
       mode={chatMode}
       covered={paused}
@@ -878,7 +903,37 @@ export function GalaxyPage({
     );
   };
 
-  return (
+  const revealBrowser = (ref: ScopedThreadRef) => {
+    const state = useGalaxyPaneStore.getState();
+    const pane = everyPane(state).find(({ target }) => {
+      const owner =
+        target.kind === "server"
+          ? target.threadRef
+          : useComposerDraftStore.getState().getDraftSession(target.draftId);
+      return owner?.environmentId === ref.environmentId && owner.threadId === ref.threadId;
+    });
+    if (!pane) return false;
+    const group = windowOfPane(state, pane.id);
+    if (group === undefined || !openGroups.includes(group)) return false;
+    const host = hostViewForChat(group);
+    const view =
+      host === "galaxy"
+        ? window
+        : host === "chat"
+          ? displays.chat?.window
+          : host === "backlog"
+            ? displays.backlog?.window
+            : displays.otherChat(host.slice("chat:".length))?.window;
+    if (!view || view.closed) return false;
+    if (view.matchMedia(SMALL_SCREEN_MEDIA_QUERY).matches) {
+      setSmallScreenPanelOpenForWindow(view, "rightPanel", true);
+    }
+    galaxyPanes.activate(pane.id);
+    windows.focus(host);
+    return true;
+  };
+
+  const page = (
     <SidebarInset
       {...workspaceAreaProps("galaxy", 1)}
       className="h-(--app-shell-height) min-h-0 w-full overflow-hidden overscroll-y-none"
@@ -967,6 +1022,7 @@ export function GalaxyPage({
               <ScreenControls windows={windows} displays={displays} view={viewKey} />
               <div className="relative min-h-0 flex-1">
                 <GalaxyChatDock
+                  browserProject={browserProject}
                   windowId={id}
                   mode="window"
                   covered={paused}
@@ -1065,5 +1121,15 @@ export function GalaxyPage({
         ) : null}
       </div>
     </SidebarInset>
+  );
+  return (
+    <GalaxyBrowserLinks
+      value={{
+        copy: browserLinks.copy,
+        focus: (href, id) => browserLinks.focus(href, id, revealBrowser),
+      }}
+    >
+      {page}
+    </GalaxyBrowserLinks>
   );
 }

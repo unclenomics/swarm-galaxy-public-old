@@ -3,6 +3,7 @@ import { commands } from "vite-plus/test/browser";
 
 declare module "vite-plus/test/browser" {
   interface BrowserCommands {
+    popupKeyboard: (name: string, text: string, enter: boolean) => Promise<void>;
     /** Defined in vite.config.ts. Moves Playwright's mouse off the page. */
     resetPointer: () => Promise<void>;
     /** Defined in vite.config.ts. Presses the primary button where the mouse is, without releasing. */

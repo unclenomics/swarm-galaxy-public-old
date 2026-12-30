@@ -1,5 +1,5 @@
 import type * as Context from "effect/Context";
-import { page, userEvent } from "vite-plus/test/browser";
+import { commands, page, userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
@@ -18,6 +18,49 @@ import { getGalaxyThemeById } from "./galaxyTheme";
 import { readStoredPanes } from "./galaxyPaneStorage";
 import { useGalaxyPaneStore } from "./galaxyPaneStore";
 
+const browser = vi.hoisted(() => ({
+  navigate: vi.fn(),
+  next: 0,
+  secondLink: "#browser-tab-00ad2021-94b5-4eb4-9162-af1a23bcceff",
+}));
+vi.mock("~/browser/ServerBrowserSurface", async () => {
+  const { useImperativeHandle, useLayoutEffect } = await import("react");
+  return {
+    ServerBrowserSurface({
+      ref,
+      onControl,
+    }: {
+      ref: import("react").Ref<{ navigate: (url: string) => void }>;
+      onControl: (control: { controller: string }) => void;
+    }) {
+      useImperativeHandle(ref, () => ({ navigate: browser.navigate }));
+      useLayoutEffect(() => {
+        onControl({ controller: "you" });
+      }, [onControl]);
+      return null;
+    },
+  };
+});
+vi.mock("../preview/openPreviewSession", async () => {
+  const { applyPreviewServerSnapshot } = await import("~/previewStateStore");
+  const AsyncResult = await import("effect/reactivity/AsyncResult");
+  return {
+    openPreviewSession: async ({ threadRef }: { threadRef: typeof HARBOR }) => {
+      const snapshot = {
+        threadId: threadRef.threadId,
+        tabId: "keyboard-" + ++browser.next,
+        ...(threadRef.threadId === HARBOR.threadId ? {} : { tabLink: browser.secondLink }),
+        runtime: "server",
+        navStatus: { _tag: "Idle" },
+        canGoBack: false,
+        canGoForward: false,
+        updatedAt: new Date().toISOString(),
+      } as const;
+      applyPreviewServerSnapshot(threadRef, snapshot);
+      return AsyncResult.success(snapshot);
+    },
+  };
+});
 vi.mock("~/environments/primary/auth", { spy: true });
 vi.mock("~/state/galaxy", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -45,7 +88,7 @@ async function openGalaxy(
   monitors: number,
   width: number,
   height: number,
-  options?: { readonly preserveStorage?: boolean },
+  options?: { readonly preserveStorage?: boolean; readonly serverBrowser?: boolean },
 ) {
   if (!options?.preserveStorage) {
     localStorage.clear();
@@ -139,7 +182,23 @@ async function openGalaxy(
     for (const child of windows) child.close();
     open.mockRestore();
   });
-  stack.use(installFakeEnvironment([harbor, forest], { galaxyBoard: true, acceptCommands: true }));
+  const first = options?.serverBrowser
+    ? {
+        ...harbor,
+        items: harbor.items.map((item) =>
+          item.type === "assistant_message" && item.ordinal === 1
+            ? { ...item, text: "[Second browser](" + browser.secondLink + ")" }
+            : item,
+        ),
+      }
+    : harbor;
+  stack.use(
+    installFakeEnvironment([first, forest], {
+      galaxyBoard: true,
+      acceptCommands: true,
+      capabilities: { serverBrowser: options?.serverBrowser === true },
+    }),
+  );
   stack.use(
     vi
       .spyOn(primaryAuth, "resolveInitialServerAuthGateState")
@@ -592,6 +651,15 @@ it("opens another chat workspace on one monitor and switches by window identity"
   await galaxy.screen.getByRole("button", { name: "New Chat window", exact: true }).click();
   const second = await galaxy.chatWindowOpens();
   await until(() => expect(hosts(second)).toHaveLength(2));
+  for (const doc of [document, second]) {
+    const button = doc.querySelector<HTMLButtonElement>("[data-galaxy-header-new-browser]")!;
+    expect(button.previousElementSibling?.hasAttribute("data-galaxy-header-new-chat")).toBe(true);
+    expect(button.getAttribute("aria-label")).toBe("New browser");
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    button.focus();
+    expect(doc.activeElement).toBe(button);
+    button.click();
+  }
   expect(hosts(document)[0]?.getAttribute("aria-pressed")).toBe("true");
   expect(hosts(second)[1]?.getAttribute("aria-pressed")).toBe("true");
   expect(messageBox(document)?.textContent).toBe("Half a");
@@ -630,4 +698,51 @@ it("opens another chat workspace on one monitor and switches by window identity"
   second.defaultView!.close();
   await until(() => expect(hosts(document)).toHaveLength(1));
   expect(messageBox(document)?.textContent).toBe("Half a");
+});
+
+it("keeps Enter in the new browser with a populated composer in either chat window", async () => {
+  const galaxy = await openGalaxy(1, 1440, 900, { serverBrowser: true });
+  await using _app = galaxy.app;
+  await until(() => expect(messageBox(document)?.textContent).toBe("Half a"));
+  await galaxy.screen.getByRole("button", { name: "Use the whole window for chats" }).click();
+  const navigate = async (doc: Document, draft: string, url: string) => {
+    const button = doc.querySelector<HTMLButtonElement>("[data-galaxy-header-new-browser]")!;
+    button.focus();
+    if (doc === document) await userEvent.keyboard("{Enter}");
+    else await commands.popupKeyboard(doc.defaultView!.name, "", true);
+    await until(() => {
+      const address = doc.querySelector<HTMLInputElement>("[data-preview-url-input]");
+      expect(address?.disabled).toBe(false);
+      expect(doc.activeElement?.hasAttribute("data-preview-url-input")).toBe(true);
+    });
+    if (doc === document) await userEvent.keyboard(url + "{Enter}");
+    else await commands.popupKeyboard(doc.defaultView!.name, url, true);
+    await until(() => expect(browser.navigate).toHaveBeenCalledWith(url));
+    expect(messageBox(doc)?.textContent).toBe(draft);
+  };
+  await navigate(document, "Half a", "https://first.example.test/");
+  await galaxy.screen.getByRole("button", { name: "New Chat window", exact: true }).click();
+  const second = await galaxy.chatWindowOpens();
+  second.querySelector<HTMLButtonElement>("[data-galaxy-header-new-chat]")!.click();
+  await until(() => expect(messageBox(second)).toBeTruthy());
+  messageBox(second)!.focus();
+  await commands.popupKeyboard(second.defaultView!.name, "Second draft", false);
+  await until(() => expect(messageBox(second)?.textContent).toBe("Second draft"));
+  await navigate(second, "Second draft", "https://second.example.test/");
+  expect(messageBox(document)?.textContent).toBe("Half a");
+  const link = [...document.querySelectorAll("button")].find(
+    (button) => button.textContent === "Second browser",
+  );
+  expect(link).toBeDefined();
+  for (let i = 0; i < 2; i++) {
+    galaxy.revealChild.mockClear();
+    link!.click();
+    await until(() => expect(galaxy.revealChild).toHaveBeenCalledWith(second.defaultView!.name));
+  }
+  expect(messageBox(second)?.textContent).toBe("Second draft");
+  expect(browser.next).toBe(2);
+  expect(browser.navigate).toHaveBeenCalledTimes(2);
+  expect(
+    dispatchedCommands().filter(({ type }) => type.includes("turn") || type.includes("run")),
+  ).toEqual([]);
 });

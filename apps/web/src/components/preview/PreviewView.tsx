@@ -82,6 +82,7 @@ import { previewBridge } from "./previewBridge";
 import { subscribePreviewAction } from "./previewActionBus";
 import { isHiddenFromPanel } from "./agentOpenedPreviews";
 import { closePreviewSession } from "./closePreviewSession";
+import { focusNewBrowserAddress } from "./addBrowserSurface";
 import { openPreviewSession } from "./openPreviewSession";
 import { showPreviewPopup } from "./showPreviewPopup";
 import { PreviewChromeRow } from "./PreviewChromeRow";
@@ -279,6 +280,12 @@ export function PreviewView({
   }, [serverToolbarShown]);
   const [serverControlledTabId, setServerControlledTabId] = useState<string | null>(null);
   const serverInputDisabled = isServerTab && serverControlledTabId !== runtimeTabId;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focus the requested address field once the browser accepts input
+  useEffect(() => {
+    if (visible && tabId && !serverInputDisabled && urlInputRef.current) {
+      focusNewBrowserAddress(urlInputRef.current, threadRef, tabId);
+    }
+  }, [visible, tabId, serverInputDisabled, threadRef]);
   const [serverStreamSettledTabId, setServerStreamSettledTabId] = useState<string | null>(null);
   // A desktop page that mounted before its tab went headless leaves its stale state here.
   const desktopOverlay =
