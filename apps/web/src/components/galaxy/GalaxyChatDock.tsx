@@ -48,6 +48,7 @@ import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { PortalContainerContext, usePortalContainer } from "../ui/portal-container";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { GalaxyAccountBadge } from "./GalaxyAccount";
 import { GalaxyChatPanes } from "./GalaxyChatPanes";
 import { GalaxyLayoutMenu } from "./GalaxyLayoutMenu";
 import { GalaxyNeedsYou, NeedsYouButton } from "./GalaxyNeedsYou";
@@ -533,6 +534,7 @@ export function GalaxyChatDock({
             })`Find`}</span>
           </BarButton>
           <GalaxyReadAloud threadRef={activeRef} threadKey={activeKey} />
+          <GalaxyAccountBadge />
           {environmentId ? <GalaxyPairButton key={environmentId} sourceId={environmentId} /> : null}
           <BarButton
             label={gt`New chat`}

@@ -21,6 +21,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "
 import { SidebarInset } from "../ui/sidebar";
 import { Spinner } from "../ui/spinner";
 import { GALAXY_HOME_PATH } from "../sidebar/mainAppLocation";
+import { GalaxyAccountBadge } from "./GalaxyAccount";
 import { GalaxyBoardDictation } from "./GalaxyBoardDictation";
 import { GalaxyChatDock } from "./GalaxyChatDock";
 import { GalaxyFpsCounter } from "./GalaxyFpsCounter";
@@ -746,6 +747,7 @@ export function GalaxyPage({
             <RotateCwIcon />
           </Button>
           <NeedsYouButton />
+          <GalaxyAccountBadge />
           <Button
             size="sm"
             variant={chatOpen ? "secondary" : "outline"}

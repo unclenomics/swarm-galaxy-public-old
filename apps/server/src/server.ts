@@ -140,6 +140,7 @@ import * as McpGatewayHttp from "./mcp/McpGatewayHttp.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
+import * as GalaxyAccountHttp from "./galaxy/GalaxyAccountHttp.ts";
 import * as GalaxyBoardProxy from "./galaxy/GalaxyBoardProxy.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
@@ -1065,6 +1066,7 @@ const layerMakeRoutes = Layer.mergeAll(
     LinkThreadHttp.layer,
     ProviderSharing.routeLayer,
     DeviceHubProxy.layer,
+    GalaxyAccountHttp.layer,
     GalaxyBoardProxy.layer,
     ServerBrowserStream.routeLayer,
     PreviewTunnel.routeLayer,
