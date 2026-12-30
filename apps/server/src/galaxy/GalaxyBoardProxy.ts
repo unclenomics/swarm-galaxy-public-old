@@ -4,6 +4,7 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
 import { GALAXY_BOARD_ROUTE_PREFIX } from "@t3tools/shared/devProxy";
+import { boardAuthority, readBoardLink } from "./boardLink/read.ts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -144,6 +145,7 @@ const decodeBoardToken = Schema.decodeUnknownOption(BoardToken);
 
 const handleBoardRequest = Effect.fn("GalaxyBoardProxy.handle")(function* (
   board: string | undefined,
+  authority: boolean,
   signer: PayloadSigner.PayloadSigner<ServerSecretStore.SecretStoreError>,
 ) {
   const request = yield* HttpServerRequest.HttpServerRequest;
@@ -157,6 +159,17 @@ const handleBoardRequest = Effect.fn("GalaxyBoardProxy.handle")(function* (
     });
   }
   const [, token, ...rest] = url.value.pathname.slice(GALAXY_BOARD_ROUTE_PREFIX.length).split("/");
+
+  if (token === "native") {
+    yield* authenticateMediaRequest(AuthOrchestrationOperateScope);
+    return yield* readBoardLink(
+      authority,
+      board,
+      request.method,
+      rest.join("/"),
+      url.value.searchParams,
+    );
+  }
 
   if (!token) {
     const session = yield* authenticateMediaRequest(AuthOrchestrationOperateScope);
@@ -279,7 +292,7 @@ export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const board = yield* galaxyBoardOrigin;
     const signer = yield* PayloadSigner.make("galaxy-board-signing-key");
-    const handler = handleBoardRequest(board, signer);
+    const handler = handleBoardRequest(board, yield* boardAuthority, signer);
     // The token is the wildcard part; keep it out of traces and request logs.
     const options = { redactedParams: ["*"] };
     return Layer.mergeAll(

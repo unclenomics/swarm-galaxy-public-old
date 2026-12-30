@@ -22,6 +22,7 @@ import { SidebarInset } from "../ui/sidebar";
 import { Spinner } from "../ui/spinner";
 import { GALAXY_HOME_PATH } from "../sidebar/mainAppLocation";
 import { GalaxyAccountBadge } from "./GalaxyAccount";
+import { LinkedBoard } from "./boardLink/LinkedBoard";
 import { GalaxyBoardDictation } from "./GalaxyBoardDictation";
 import { GalaxyChatDock } from "./GalaxyChatDock";
 import { GalaxyFpsCounter } from "./GalaxyFpsCounter";
@@ -144,7 +145,10 @@ function announceShellSupport(frame: HTMLIFrameElement | null) {
   postToFrame(frame, { type: "sg-shell-usage-ready" });
 }
 
-function BoardFrame({
+// Keep existing installations on their current board until the native preview is enabled.
+const BoardFrame = import.meta.env.VITE_SWARM_NATIVE_BOARD === "1" ? LinkedBoard : EmbeddedBoard;
+
+function EmbeddedBoard({
   screenId,
   screenCount,
   canSwitchToChat,
