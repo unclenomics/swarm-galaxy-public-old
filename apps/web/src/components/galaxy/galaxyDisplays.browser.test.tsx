@@ -98,7 +98,7 @@ async function openGalaxy(
       return () => listeners.delete(listener);
     },
     allowThreadPopout: async () => {},
-    revealThreadPopout: async () => {},
+    revealThreadPopout: vi.fn(async (_name: string) => {}),
     hideGalaxyMain: async () => true,
     revealWindow: reveal,
     getWindowFullscreenState: () => fullscreenByWindow.get(undefined) === true,
@@ -157,6 +157,7 @@ async function openGalaxy(
     app,
     screen,
     reveal,
+    revealChild: bridge.revealThreadPopout,
     openWindows,
     fullscreenOf: (frameName?: string) => fullscreenByWindow.get(frameName) === true,
     windows: () => openWindows().length,
@@ -562,5 +563,50 @@ it("uncovers a docked chat when the desktop window is full screen", async () => 
   await until(() => expect(galaxy.fullscreenOf()).toBe(true));
   fromScreenBoard(window, { type: "sg-shell-open", target: "chat" });
   await until(() => expect(galaxy.fullscreenOf()).toBe(false));
+  expect(messageBox(document)?.textContent).toBe("Half a");
+});
+
+it("opens another chat workspace on one monitor and switches by window identity", async () => {
+  const galaxy = await openGalaxy(1, 1440, 900);
+  await using _app = galaxy.app;
+  await until(() => expect(messageBox(document)?.textContent).toBe("Half a"));
+  await galaxy.screen.getByRole("button", { name: "Use the whole window for chats" }).click();
+  const mainList = document.querySelector<HTMLElement>("[data-galaxy-chat-threads]")!;
+  const handle = document.querySelector<HTMLElement>(
+    '[role="separator"][aria-orientation="vertical"][aria-controls]',
+  )!;
+  await userEvent.dragAndDrop(handle, mainList, { targetPosition: { x: 234, y: 100 } });
+  await until(() => expect(box(mainList).width).toBeLessThan(288));
+  handle.focus();
+  await userEvent.keyboard("{End}");
+  await until(() => expect(box(mainList).width).toBe(560));
+  await page.viewport(820, 900);
+  await until(() => expect(box(mainList).width).toBe(332));
+  await page.viewport(710, 900);
+  await until(() => expect(handle.isConnected).toBe(false));
+  await page.viewport(1440, 900);
+  await until(() => expect(box(mainList).width).toBe(560));
+  const hosts = (doc: Document) => [
+    ...doc.querySelectorAll<HTMLButtonElement>("[data-galaxy-chat-host]"),
+  ];
+  await galaxy.screen.getByRole("button", { name: "New Chat window", exact: true }).click();
+  const second = await galaxy.chatWindowOpens();
+  await until(() => expect(hosts(second)).toHaveLength(2));
+  expect(hosts(document)[0]?.getAttribute("aria-pressed")).toBe("true");
+  expect(hosts(second)[1]?.getAttribute("aria-pressed")).toBe("true");
+  expect(messageBox(document)?.textContent).toBe("Half a");
+  hosts(second)[0]!.click();
+  await until(() => expect(galaxy.reveal).toHaveBeenCalled());
+  hosts(document)[1]!.click();
+  await until(() => expect(galaxy.revealChild).toHaveBeenCalledWith(second.defaultView!.name));
+  const divider = second.querySelector<HTMLElement>(
+    '[role="separator"][aria-orientation="vertical"][aria-controls]',
+  )!;
+  const list = second.querySelector<HTMLElement>("[data-galaxy-chat-threads]")!;
+  const width = box(list).width;
+  divider.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+  await until(() => expect(box(list).width).toBe(width + 12));
+  second.defaultView!.close();
+  await until(() => expect(hosts(document)).toHaveLength(1));
   expect(messageBox(document)?.textContent).toBe("Half a");
 });

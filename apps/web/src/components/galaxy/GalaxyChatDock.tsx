@@ -32,6 +32,8 @@ import { createPortal } from "react-dom";
 import { openCommandPalette } from "../../commandPaletteBus";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useResizeDrag } from "../../hooks/useResizeDrag";
+import { useViewportSize } from "../../hooks/useViewportSize";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { isElectron } from "../../env";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -306,6 +308,27 @@ export function GalaxyChatDock({
   const showList = listOpen ?? listFits;
   const [listFolded, setFolded] = useLocalStorage(LIST_FOLDED_KEY, false, Schema.Boolean);
   const folded = listFits && listFolded;
+  const { width: viewport } = useViewportSize();
+  const minList = 208;
+  const maxList = Math.max(minList, Math.min(560, viewport - 488));
+  const savedWidth = useGalaxyPaneGroup(windowId, (group) => group.listWidth);
+  const [dragWidth, setDragWidth] = useState<number | null>(null);
+  const clampList = (value: number) => Math.max(minList, Math.min(maxList, value));
+  const listWidth = clampList(dragWidth ?? savedWidth ?? 288);
+  const keepWidth = (value: number) => galaxyPanes.setListWidth(windowId, clampList(value));
+  const drag = useResizeDrag<HTMLDivElement>(() => ({
+    width: listWidth,
+    edge: "right",
+    bounds: { min: minList, max: maxList },
+    resize(next) {
+      setDragWidth(next);
+      return next;
+    },
+    finish(next, moved) {
+      if (moved) keepWidth(next);
+    },
+    cleanup: () => setDragWidth(null),
+  }));
   const listId = useId();
   const listToggleRef = useRef<HTMLButtonElement | null>(null);
   const asideRef = useRef<HTMLElement | null>(null);
@@ -635,7 +658,7 @@ export function GalaxyChatDock({
               showList && "flex min-h-0 flex-col bg-(--bg-deck)",
               showList &&
                 (listFits
-                  ? cn("shrink-0 border-r border-(--line-strong)", folded ? "w-13" : "w-72")
+                  ? cn("shrink-0 border-r border-(--line-strong)", folded && "w-13")
                   : cn(
                       "overflow-hidden",
                       split > 0 && "border-b border-(--line-strong)",
@@ -643,7 +666,13 @@ export function GalaxyChatDock({
                       split === 0 && "ge-dock-list-flat",
                     )),
             )}
-            style={showList && stacked ? { flexGrow: split, flexBasis: 0 } : undefined}
+            style={
+              showList && stacked
+                ? { flexGrow: split, flexBasis: 0 }
+                : showList && !folded
+                  ? { width: listWidth }
+                  : undefined
+            }
           >
             <GalaxyThreadList
               onOpen={openChat}
@@ -660,6 +689,48 @@ export function GalaxyChatDock({
               }}
             />
           </div>
+          {listFits && showList && !folded && (
+            <div
+              ref={drag.ref}
+              onPointerDown={drag.onPointerDown}
+              onPointerMove={drag.onPointerMove}
+              onPointerUp={drag.onPointerUp}
+              onPointerCancel={drag.onPointerCancel}
+              onLostPointerCapture={drag.onLostPointerCapture}
+              role="separator"
+              tabIndex={0}
+              aria-label={gt`Resize the chat list`}
+              aria-controls={listId}
+              aria-orientation="vertical"
+              aria-valuemin={minList}
+              aria-valuemax={maxList}
+              aria-valuenow={listWidth}
+              className="flex w-2 shrink-0 cursor-col-resize touch-none items-center justify-center hover:bg-(--accent-25) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              onKeyDown={(event) => {
+                const step = event.shiftKey ? 48 : 12;
+                switch (event.key) {
+                  case "ArrowLeft":
+                    keepWidth(listWidth - step);
+                    break;
+                  case "ArrowRight":
+                    keepWidth(listWidth + step);
+                    break;
+                  case "Home":
+                    keepWidth(minList);
+                    break;
+                  case "End":
+                    keepWidth(maxList);
+                    break;
+                  default:
+                    return;
+                }
+                event.preventDefault();
+                event.stopPropagation();
+              }}
+            >
+              <span className="pointer-events-none h-12 w-1 rounded-full bg-(--line-strong)" />
+            </div>
+          )}
           {stacked && showList ? (
             <div
               ref={splitRef}

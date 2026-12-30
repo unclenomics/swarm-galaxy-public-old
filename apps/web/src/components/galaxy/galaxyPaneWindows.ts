@@ -18,7 +18,7 @@ export interface GalaxyChatWindow extends GalaxyPaneGroup {
   readonly id: string;
   /** Its monitor is gone. Its chats wait among the main ones, marked with where they belong. */
   readonly folded: boolean;
-  /** Opened with only one monitor connected, so it stays open on one. */
+  /** Independent of physical screens, so it stays open on one monitor. */
   readonly onOneMonitor: boolean;
 }
 

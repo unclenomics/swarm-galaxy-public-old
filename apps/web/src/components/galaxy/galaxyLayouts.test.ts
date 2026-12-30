@@ -38,6 +38,29 @@ const two = () => add(addWindow(add(EMPTY_PANES, null, "a", "b"), "live", false)
 const info = { id: "l1", name: "Morning", covers: true, chatWindow: { more: true } };
 
 describe("saved layouts", () => {
+  it("reopens two full windows with separate list widths and no duplicate chats", () => {
+    const first = ["a", "b", "c", "d", "e", "f"];
+    const second = ["g", "h", "i", "j", "k", "l"];
+    const main = add(EMPTY_PANES, null, ...first);
+    const full = add(addWindow(main, "extra", true), "extra", ...second);
+    const { layout } = takeLayout(
+      {
+        ...full,
+        listWidth: 312,
+        windows: full.windows.map((entry) => ({ ...entry, listWidth: 412 })),
+      },
+      info,
+    );
+    const { state, windowIds } = arrangeLayout(layout, EMPTY_PANES);
+    expect(names(state, null)).toEqual(first);
+    expect(names(state, windowIds[0]!)).toEqual(second);
+    expect(state.listWidth).toBe(312);
+    expect(state.windows[0]).toMatchObject({ listWidth: 412, onOneMonitor: true });
+    const selected = openAnywhere(state, chat("a"), "beside", windowIds[0]!);
+    expect(selected.inUse).toBeNull();
+    expect(everyPane(selected)).toHaveLength(12);
+  });
+
   it("puts chats back in the windows that are open, in the panes they have", () => {
     const { layout, windowIds } = takeLayout(two(), info);
     expect(windowIds).toEqual(["live"]);

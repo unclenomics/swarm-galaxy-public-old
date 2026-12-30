@@ -98,6 +98,7 @@ useGalaxyPaneStore.subscribe((state, previous) => {
     (state.panes === previous.panes &&
       state.layout === previous.layout &&
       state.activeId === previous.activeId &&
+      state.listWidth === previous.listWidth &&
       state.shares === previous.shares &&
       state.windows === previous.windows &&
       state.inUse === previous.inUse)
@@ -140,6 +141,8 @@ export const galaxyPanes = {
   move: (id: string, to: GalaxyWindowId, move: GalaxyPaneMove, onto: string | null) =>
     setState((state) => movePane(state, id, to, move, onto)),
   activate: (id: string) => setState((state) => activateAnywhere(state, id)),
+  setListWidth: (windowId: GalaxyWindowId, listWidth: number) =>
+    setState((state) => changeGroup(state, windowId, (group) => ({ ...group, listWidth }))),
   use: (windowId: GalaxyWindowId) => setState({ inUse: windowId }),
   close: (id: string) => setState((state) => closePane(state, id, lastClosedView())),
   /** Takes the chat that was closed last, unless a side panel tab was closed after it. */
@@ -178,7 +181,7 @@ export const galaxyPanes = {
       inUse: windowId,
     })),
   /** Shows a layout in place of everything that is open. */
-  replace: (next: GalaxyPaneState) => setState(next),
+  replace: (next: GalaxyPaneState) => setState(next, true),
   setFull: (id: string) =>
     setState((state) =>
       activateAnywhere(

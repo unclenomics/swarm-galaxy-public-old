@@ -372,29 +372,39 @@ function EmbeddedBoard({
   );
 }
 
+interface ChatWindowControls {
+  readonly hosts: readonly GalaxyWindowView[];
+  readonly open: () => void;
+  readonly focus: (host: GalaxyWindowView) => void;
+}
+
 function ScreenControls({
+  windows,
   displays,
   view,
 }: {
   displays: ReturnType<typeof useGalaxyWindows>;
-  view: "galaxy" | "chat" | "backlog";
+  view: GalaxyWindowView;
+  windows: ChatWindowControls;
 }) {
   const gt = useGT();
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const theme = useGalaxyTheme();
   const controls = displays.screenControls;
-  if (!controls) return null;
-  const full = controls.count >= controls.monitors;
+  if (!displays.hasWindows) return null;
+  const physical = view === "galaxy" || view === "chat" || view === "backlog";
+  const monitor = controls && physical ? controls : null;
+  const full = monitor && monitor.count >= monitor.monitors;
   const change = async (add: boolean) => {
+    if (!controls || !physical) return;
     setBusy(true);
     try {
       setFailed(!(await (add ? controls.add() : controls.remove(view))));
     } catch {
       setFailed(true);
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
   const button =
     "inline-flex h-6 w-8 cursor-pointer items-center justify-center rounded-sm border border-(--line-strong) text-(--th-accent) [-webkit-app-region:no-drag] hover:bg-(--accent-25) disabled:cursor-default focus-visible:ring-inset focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40";
@@ -409,45 +419,77 @@ function ScreenControls({
       data-ge-theme={theme.id}
       className="ge-theme-root flex h-8 shrink-0 items-center justify-end gap-1 border-b border-(--line-strong) bg-(--bg-deck) px-2 text-xs text-(--ink-primary) [-webkit-app-region:drag]"
     >
-      <span role="status" className="truncate text-(--ink-secondary)">
-        {failed ? gt`Could not change screens` : full ? gt`No free monitor` : null}
-      </span>
-      <MonitorIcon className="ml-2 size-4" aria-hidden="true" />
-      <span className="mx-1 tabular-nums">
-        {controls.count} / {controls.monitors}
-      </span>
-      {controls.count > 1 && (
-        <SharedTooltipTrigger
-          side="bottom"
-          label={gt`Remove this screen`}
-          render={
-            <button
-              type="button"
-              className={button}
-              disabled={busy}
-              aria-label={gt`Remove this screen`}
-              onClick={() => void change(false)}
-            >
-              <MinusIcon className="size-4" />
-            </button>
-          }
-        />
-      )}
-      <SharedTooltipTrigger
-        side="bottom"
-        label={gt`Add screen`}
-        render={
+      <div className="mr-auto flex min-w-0 items-center gap-1 overflow-x-auto whitespace-nowrap [-webkit-app-region:no-drag]">
+        <button
+          type="button"
+          className={button + " w-auto! shrink-0 gap-1 px-2"}
+          onClick={windows.open}
+        >
+          <PlusIcon className="size-3.5" aria-hidden="true" />
+          {gt`New Chat window`}
+        </button>
+        <span role="status" className="px-1 text-(--ink-secondary) tabular-nums">
+          {gt`Chat windows: ${{ count: windows.hosts.length }}`}
+        </span>
+        {windows.hosts.map((host, index) => (
           <button
+            key={host}
             type="button"
-            className={button}
-            disabled={busy || full}
-            aria-label={gt`Add screen`}
-            onClick={() => void change(true)}
+            data-galaxy-chat-host={host}
+            aria-pressed={view === host}
+            className={
+              button +
+              " w-auto! shrink-0 px-2 aria-pressed:border-(--th-accent) aria-pressed:bg-(--accent-25) aria-pressed:font-bold"
+            }
+            onClick={() => windows.focus(host)}
           >
-            <PlusIcon className="size-4" />
+            {gt`Chat ${{ number: index + 1 }}`}
           </button>
-        }
-      />
+        ))}
+      </div>
+      {monitor && (
+        <>
+          <span role="status" className="truncate text-(--ink-secondary)">
+            {failed ? gt`Could not change screens` : full ? gt`No free monitor` : null}
+          </span>
+          <MonitorIcon className="ml-2 size-4" aria-hidden="true" />
+          <span className="mx-1 tabular-nums">
+            {monitor.count} / {monitor.monitors}
+          </span>
+          {monitor.count > 1 && (
+            <SharedTooltipTrigger
+              side="bottom"
+              label={gt`Remove this screen`}
+              render={
+                <button
+                  type="button"
+                  className={button}
+                  disabled={busy}
+                  aria-label={gt`Remove this screen`}
+                  onClick={() => void change(false)}
+                >
+                  <MinusIcon className="size-4" />
+                </button>
+              }
+            />
+          )}
+          <SharedTooltipTrigger
+            side="bottom"
+            label={gt`Add screen`}
+            render={
+              <button
+                type="button"
+                className={button}
+                disabled={busy || !!full}
+                aria-label={gt`Add screen`}
+                onClick={() => void change(true)}
+              >
+                <PlusIcon className="size-4" />
+              </button>
+            }
+          />
+        </>
+      )}
     </div>
   );
 }
@@ -686,10 +728,29 @@ export function GalaxyPage({
   };
   const openChatWindow = displays.hasWindows
     ? (paneId?: string) => {
-        galaxyPanes.addWindow(displays.oneMonitor, paneId);
-        chats.goToActive();
+        galaxyPanes.addWindow(true, paneId);
+        chats.arrived();
       }
     : undefined;
+  const openGroups = [
+    ...(showDockedChatOnScreen1 ? [null] : []),
+    ...chatScreens.map((screen) => screen.chatId),
+    ...extraChatWindows
+      .filter(({ id, folded }) => !folded && displays.otherChat(id))
+      .map(({ id }) => id),
+  ];
+  const windows: ChatWindowControls = {
+    hosts: openGroups.map(hostViewForChat),
+    open: () => openChatWindow?.(),
+    focus: (host) => {
+      const group = openGroups.find((id) => hostViewForChat(id) === host);
+      if (group === undefined) return;
+      galaxyPanes.use(group);
+      chats.arrived();
+      if (host === "galaxy") void window.desktopBridge?.revealWindow();
+      else displays.raise(host);
+    },
+  };
   const moveChat = (paneId: string, to: GalaxyWindowId) =>
     chats.of(to).move(paneId, "beside", null);
 
@@ -779,7 +840,7 @@ export function GalaxyPage({
     if (screen.kind === "chat") {
       return (
         <GalaxyWindow pane={pane} title={secondaryTitle(screen)}>
-          <ScreenControls displays={displays} view={viewKey} />
+          <ScreenControls windows={windows} displays={displays} view={viewKey} />
           <div className="relative min-h-0 flex-1">{renderScreenChat(screen, viewKey)}</div>
         </GalaxyWindow>
       );
@@ -787,7 +848,7 @@ export function GalaxyPage({
     if (!environment) return null;
     return (
       <GalaxyWindow pane={pane} title={GALAXY_VIEW_NAME}>
-        <ScreenControls displays={displays} view={viewKey} />
+        <ScreenControls windows={windows} displays={displays} view={viewKey} />
         <div className="relative min-h-0 flex-1">
           <BoardFrame
             key={`screen-${screen.id}:${environment.environmentId}:${reloads}`}
@@ -816,7 +877,7 @@ export function GalaxyPage({
       {...workspaceAreaProps("galaxy", 1)}
       className="h-(--app-shell-height) min-h-0 w-full overflow-hidden overscroll-y-none"
     >
-      <ScreenControls displays={displays} view="galaxy" />
+      <ScreenControls windows={windows} displays={displays} view="galaxy" />
       <GalaxyLayoutRequests
         environmentId={environment?.environmentId ?? null}
         displays={displays}
@@ -888,40 +949,45 @@ export function GalaxyPage({
         {dockedChat}
         {renderSecondaryScreen(screen2, displays.chat, "chat")}
         {renderSecondaryScreen(screen3, displays.backlog, "backlog")}
-        {extraChatWindows.map(({ id }, index) => {
+        {extraChatWindows.map(({ id }) => {
           const pane = displays.otherChat(id);
           const viewKey: `chat:${string}` = `chat:${id}`;
           return pane === undefined ? null : (
             <GalaxyWindow
               key={id}
               pane={pane}
-              title={gt`Chat ${{ number: chatScreens.length + index + 1 }}`}
+              title={gt`Chat ${{ number: windows.hosts.indexOf(viewKey) + 1 }}`}
             >
-              <GalaxyChatDock
-                windowId={id}
-                mode="window"
-                covered={paused}
-                actions={chats.of(id)}
-                onShow={() => chats.goToActive()}
-                canStayBeside={false}
-                ticketNames={ticketNames}
-                onNewChat={() => openNewChat(id)}
-                onOpenUsage={openUsage}
-                onModeChange={() => undefined}
-                onClose={() => displays.close(viewKey)}
-                onPopOut={() => {
-                  galaxyPanes.closeWindow(id);
-                  chats.show();
-                  if (!raiseAnyChatScreen()) void window.desktopBridge?.revealWindow();
-                }}
-                onNewWindow={openChatWindow}
-                onMove={moveChat}
-                fullscreen={displays.isFullscreen(viewKey)}
-                onToggleFullscreen={() => void displays.toggleFullscreen(viewKey)}
-                onCloseWindow={
-                  window.desktopBridge?.closeMainWindow ? () => displays.close(viewKey) : undefined
-                }
-              />
+              <ScreenControls windows={windows} displays={displays} view={viewKey} />
+              <div className="relative min-h-0 flex-1">
+                <GalaxyChatDock
+                  windowId={id}
+                  mode="window"
+                  covered={paused}
+                  actions={chats.of(id)}
+                  onShow={() => chats.goToActive()}
+                  canStayBeside={false}
+                  ticketNames={ticketNames}
+                  onNewChat={() => openNewChat(id)}
+                  onOpenUsage={openUsage}
+                  onModeChange={() => undefined}
+                  onClose={() => displays.close(viewKey)}
+                  onPopOut={() => {
+                    galaxyPanes.closeWindow(id);
+                    chats.show();
+                    if (!raiseAnyChatScreen()) void window.desktopBridge?.revealWindow();
+                  }}
+                  onNewWindow={openChatWindow}
+                  onMove={moveChat}
+                  fullscreen={displays.isFullscreen(viewKey)}
+                  onToggleFullscreen={() => void displays.toggleFullscreen(viewKey)}
+                  onCloseWindow={
+                    window.desktopBridge?.closeMainWindow
+                      ? () => displays.close(viewKey)
+                      : undefined
+                  }
+                />
+              </div>
             </GalaxyWindow>
           );
         })}
