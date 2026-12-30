@@ -52,6 +52,7 @@ import { GalaxyChatPanes } from "./GalaxyChatPanes";
 import { GalaxyLayoutMenu } from "./GalaxyLayoutMenu";
 import { GalaxyNeedsYou } from "./GalaxyNeedsYou";
 import { GalaxyPairButton } from "./GalaxyPairing";
+import { GalaxyProvidersBadge } from "./GalaxyProviders";
 import { GalaxyReadAloud } from "./GalaxyReadAloud";
 import {
   deriveThreadStatusKind,
@@ -532,6 +533,7 @@ export function GalaxyChatDock({
             })`Find`}</span>
           </BarButton>
           <GalaxyReadAloud threadRef={activeRef} threadKey={activeKey} />
+          <GalaxyProvidersBadge />
           {environmentId ? <GalaxyPairButton key={environmentId} sourceId={environmentId} /> : null}
           <BarButton
             label={gt`New chat`}
