@@ -1,0 +1,115 @@
+[data-library="lib-desk"] {
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+[data-library="lib-desk"] :is(header, footer) {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+[data-library="lib-desk"] footer {
+  margin-top: 18px;
+}
+[data-library="lib-desk"] fieldset {
+  min-width: 0;
+  border: none;
+}
+[data-library="lib-desk"] :is(input:not([type="checkbox"]), button, textarea, select) {
+  color: inherit;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  min-height: 44px;
+  padding: 9px 14px;
+  max-width: 100%;
+}
+[data-library="lib-desk"] :is(button, select) {
+  cursor: pointer;
+}
+[data-library="lib-desk"] :focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+}
+[data-library="lib-desk"] button:is(:hover, [aria-pressed="true"]) {
+  background: var(--muted);
+  border-color: var(--foreground);
+}
+[data-library="lib-desk"] button[data-library="primary"] {
+  background: var(--foreground);
+  color: var(--background);
+}
+[data-library="lib-desk"] :disabled {
+  opacity: 0.65;
+}
+[data-library="lib-desk"] [data-library="lib-refresh"] {
+  margin-left: auto;
+}
+[data-library="lib-desk"] :is(article, form, aside) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+[data-library="lib-desk"] :is(article, fieldset > form) {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 20px;
+  flex: 1;
+}
+[data-library="lib-desk"]
+  :is(aside > *, form, label, textarea, label > input:not([type="checkbox"]), video) {
+  width: 100%;
+}
+[data-library="lib-desk"] aside {
+  flex: 0 1 290px;
+  max-height: 58vh;
+  overflow: auto;
+  padding: 4px;
+}
+[data-library="lib-desk"] aside button {
+  text-align: left;
+}
+[data-library="lib-desk"] small {
+  display: block;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+[data-library="lib-desk"] label {
+  display: block;
+  font-weight: 500;
+}
+[data-library="lib-desk"] label input {
+  margin-right: 8px;
+}
+[data-library="lib-desk"] h2 {
+  font-size: 22px;
+  font-weight: 600;
+}
+[data-library="lib-desk"] h3 {
+  font-weight: 600;
+}
+[data-library="lib-desk"] p {
+  white-space: pre-wrap;
+  margin: 8px 0;
+}
+[data-library="lib-desk"] video {
+  max-height: 36vh;
+  background: black;
+  border-radius: 10px;
+}
+[data-library="lib-grid"] {
+  display: flex;
+  gap: 18px;
+  align-items: flex-start;
+}
+@media (max-width: 700px) {
+  [data-library="lib-grid"] {
+    display: block;
+  }
+  [data-library="lib-desk"] aside {
+    max-height: 32vh;
+    margin-bottom: 12px;
+  }
+}
