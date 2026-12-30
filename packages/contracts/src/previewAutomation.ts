@@ -5,6 +5,7 @@ import {
   PREVIEW_VIEWPORT_MAX_AREA,
   PreviewRenderedViewportSize,
   PreviewTabId,
+  PreviewTabLink,
   PreviewViewportPresetId,
   PreviewViewportSetting,
   PreviewViewportSize,
@@ -83,6 +84,12 @@ export const PreviewAutomationLoadError = Schema.Struct({
 export type PreviewAutomationLoadError = typeof PreviewAutomationLoadError.Type;
 
 export const PreviewAutomationStatus = Schema.Struct({
+  tabLink: Schema.optional(
+    PreviewTabLink.annotate({
+      description:
+        "Local link to this exact open tab. Use as the href in [Browser tab](href). Never append it to a web URL.",
+    }),
+  ),
   available: Schema.Boolean,
   visible: Schema.Boolean.annotate({ description: VISIBLE_DESCRIPTION }),
   /** Set when `visible` is false for an open tab, so an agent can tell the user where to find it. */

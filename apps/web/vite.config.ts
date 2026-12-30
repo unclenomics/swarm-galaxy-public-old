@@ -180,6 +180,16 @@ const browserTestProject = {
       commands: {
         // Playwright's mouse outlives each test, so whatever mounts under its last
         // position starts hovered. test/browserSetup.ts parks it off the page before each test.
+        popupKeyboard: async ({ page }, name: string, text: string, enter: boolean) => {
+          for (const popup of page.context().pages()) {
+            if (popup === page || (await popup.evaluate(() => window.name)) !== name) continue;
+            await popup.bringToFront();
+            await popup.keyboard.type(text);
+            if (enter) await popup.keyboard.press("Enter");
+            return;
+          }
+          throw new Error("Chat popup not found");
+        },
         resetPointer: async ({ page }) => {
           await page.mouse.move(-1, -1);
         },

@@ -1,5 +1,6 @@
 import {
   createBrowserTabLinks,
+  findBrowserTab,
   type BrowserTabTarget,
 } from "@t3tools/client-runtime/preview/tab-links";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -8,7 +9,7 @@ import { createContext, use } from "react";
 import { toastManager } from "../ui/toast";
 import { canOpenLinksInApp } from "~/browser/browserLinkTarget";
 import { randomUUID } from "~/lib/utils";
-import { readThreadPreviewState } from "~/previewStateStore";
+import { readActivePreviewSessions, readThreadPreviewState } from "~/previewStateStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 
 export const GalaxyBrowserLinks = createContext<{
@@ -55,14 +56,17 @@ export function createGalaxyBrowserLinks() {
         profileId: state.sessions[tabId]?.profileId,
         serverEpoch: state.serverEpoch,
       };
-      return surfaceFor(target) ? links.link(target) : null;
+      return surfaceFor(target) ? (state.sessions[tabId]?.tabLink ?? links.link(target)) : null;
     },
     focus(
       href: string,
       environmentId: string | null | undefined,
       reveal: (ref: ScopedThreadRef) => boolean,
     ) {
-      const target = links.resolve(href, environmentId);
+      if (!environmentId) return false;
+      const target =
+        links.resolve(href, environmentId) ??
+        findBrowserTab(href, environmentId, readActivePreviewSessions());
       if (!target) return false;
       const surface = surfaceFor(target);
       if (!surface || !reveal(target.ref)) return false;

@@ -737,6 +737,13 @@ it.effect("a tab the desktop does not draw is marked headless, so the desktop st
       const headlessOf = (id: string | null) =>
         sessions.find((session) => session.tabId === id)?.headless;
 
+      expect(desktopTab.tabLink).toMatch(/^#browser-tab-[a-f0-9-]{36}$/);
+      expect(desktopTab.tabLink).toBe(
+        sessions.find((session) => session.tabId === desktopTab.tabId)?.tabLink,
+      );
+      expect(desktopTab.tabLink).not.toBe(
+        sessions.find((session) => session.tabId === tabId)?.tabLink,
+      );
       expect(headlessOf(tabId)).toBe(true);
       expect(headlessOf(desktopTab.tabId)).toBeUndefined();
     }),

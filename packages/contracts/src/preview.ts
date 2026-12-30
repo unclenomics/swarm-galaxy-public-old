@@ -173,7 +173,15 @@ export const PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE = 4503;
 /** The server's browser cannot start (not installed, still installing, unsupported). Preceded by an `unavailable` message with its reason. */
 export const PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE = 4500;
 
+export const browserTabPrefix = "#browser-tab-";
+export const PreviewTabLink = Schema.String.check(
+  Schema.isPattern(
+    /^#browser-tab-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+  ),
+);
+
 export const PreviewSessionSnapshot = Schema.Struct({
+  tabLink: Schema.optional(PreviewTabLink),
   threadId: TrimmedNonEmptyString,
   tabId: PreviewTabId,
   navStatus: PreviewNavStatus,

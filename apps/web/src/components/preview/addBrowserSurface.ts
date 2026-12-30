@@ -10,9 +10,34 @@ import { selectThreadRightPanelState, startPanelOpen, useRightPanelStore } from 
 
 import { openPreviewSession } from "./openPreviewSession";
 
+// A server tab can mount with its address field disabled until control arrives.
+const addressFocus = new WeakMap<
+  Document,
+  { trigger: Element; ref: ScopedThreadRef; tabId: string }
+>();
+
+export function focusNewBrowserAddress(
+  input: HTMLInputElement,
+  ref: ScopedThreadRef,
+  tabId: string,
+) {
+  const doc = input.ownerDocument;
+  const request = addressFocus.get(doc);
+  if (
+    !request ||
+    request.tabId !== tabId ||
+    request.ref.threadId !== ref.threadId ||
+    request.ref.environmentId !== ref.environmentId
+  )
+    return;
+  addressFocus.delete(doc);
+  if (doc.activeElement === request.trigger) input.focus();
+}
+
 export async function addBrowserSurface<E>(input: {
   readonly threadRef: ScopedThreadRef;
   readonly openPreview: OpenPreviewMutation<E>;
+  readonly focusFrom?: Element | null;
   readonly profileId?: string | undefined;
   readonly duplicateFrom?: PreviewSessionSnapshot;
 }): Promise<AtomCommandResult<void, E | BrowserSettingsReadError>> {
@@ -34,6 +59,13 @@ export async function addBrowserSurface<E>(input: {
         }),
   });
   return mapAtomCommandResult(result, (snapshot) => {
+    if (input.focusFrom) {
+      addressFocus.set(input.focusFrom.ownerDocument, {
+        trigger: input.focusFrom,
+        ref: input.threadRef,
+        tabId: snapshot.tabId,
+      });
+    }
     openPanel(() => useRightPanelStore.getState().openBrowser(input.threadRef, snapshot.tabId));
     if (source) {
       const panels = useRightPanelStore.getState();

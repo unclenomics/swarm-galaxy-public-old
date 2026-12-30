@@ -1,6 +1,41 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
-export const browserTabPrefix = "#browser-tab-";
+import { browserTabPrefix, type PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import { parseScopedThreadKey } from "../environment/index.ts";
+
+export { browserTabPrefix };
+
+export function findBrowserTab(
+  href: string,
+  environmentId: string,
+  active: Readonly<
+    Record<
+      string,
+      {
+        readonly sessions: Readonly<Record<string, PreviewSessionSnapshot>>;
+        readonly serverEpoch: string | null;
+      }
+    >
+  >,
+): BrowserTabTarget | null {
+  if (!href.startsWith(browserTabPrefix)) return null;
+  let match: BrowserTabTarget | null = null;
+  for (const [key, state] of Object.entries(active)) {
+    const ref = parseScopedThreadKey(key);
+    if (ref?.environmentId !== environmentId) continue;
+    for (const session of Object.values(state.sessions)) {
+      if (session.tabLink !== href || session.threadId !== ref.threadId) continue;
+      if (match) return null;
+      match = {
+        ref,
+        tabId: session.tabId,
+        profileId: session.profileId,
+        serverEpoch: state.serverEpoch,
+      };
+    }
+  }
+  return match;
+}
 
 export interface BrowserTabTarget {
   readonly ref: ScopedThreadRef;

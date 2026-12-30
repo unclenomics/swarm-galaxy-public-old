@@ -58,6 +58,30 @@ afterEach(() => {
 });
 
 describe("openPreviewSession", () => {
+  it("resolves an agent tab link from the authorized live session without a clipboard entry", () => {
+    const access = vi.spyOn(browserLinks, "canOpenLinksInApp").mockReturnValue(true);
+    const links = createGalaxyBrowserLinks();
+    const panels = useRightPanelStore.getState();
+    const reveal = vi.fn(() => true);
+    const tabLink = "#browser-tab-0bcb4299-7b02-4f5a-ae91-87bd3f4f4070";
+    applyPreviewServerSnapshot(threadRef, { ...snapshot, tabLink });
+    panels.openBrowser(threadRef, snapshot.tabId);
+    panels.openBrowser(threadRef, "other");
+    expect(links.focus(tabLink, "other", reveal)).toBe(false);
+    expect(links.focus(tabLink + "x", threadRef.environmentId, reveal)).toBe(false);
+    access.mockReturnValue(false);
+    expect(links.focus(tabLink, threadRef.environmentId, reveal)).toBe(false);
+    expect(reveal).not.toHaveBeenCalled();
+    access.mockReturnValue(true);
+    expect(links.focus(tabLink, threadRef.environmentId, reveal)).toBe(true);
+    expect(links.copy(threadRef, snapshot.tabId)).toBe(tabLink);
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef)?.id,
+    ).toBe("browser:tab-1");
+    panels.closeSurface(threadRef, "browser:tab-1");
+    expect(links.focus(tabLink, threadRef.environmentId, reveal)).toBe(false);
+  });
+
   it("focuses only the copied live tab, even when two profiles have the same URL", () => {
     const access = vi.spyOn(browserLinks, "canOpenLinksInApp").mockReturnValue(true);
     const links = createGalaxyBrowserLinks();

@@ -8,7 +8,6 @@ import { canOpenLinksInApp } from "~/browser/browserLinkTarget";
 import { previewEnvironment } from "~/state/preview";
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { dispatchPreviewAction } from "../preview/previewActionBus";
 import { addBrowserSurface } from "../preview/addBrowserSurface";
 import { toastManager } from "../ui/toast";
 import { useAtomValue } from "@effect/atom-react";
@@ -411,6 +410,7 @@ export function GalaxyChatDock({
   const [opening, setOpening] = useState(false);
   const disabled = opening || !browserEnvironment || !available || !allowed;
   const openBrowser = async () => {
+    const trigger = host.document.activeElement;
     if (disabled) return;
     setOpening(true);
     try {
@@ -420,16 +420,11 @@ export function GalaxyChatDock({
       if (host.matchMedia(SMALL_SCREEN_MEDIA_QUERY).matches) {
         setSmallScreenPanelOpenForWindow(host, "rightPanel", true);
       }
-      const result = await addBrowserSurface({ threadRef, openPreview });
+      const result = await addBrowserSurface({ threadRef, openPreview, focusFrom: trigger });
       if (result._tag === "Failure") {
         if (isAtomCommandInterrupted(result)) return;
         throw new Error();
       }
-      host.requestAnimationFrame(() => {
-        if (host.document.activeElement?.hasAttribute("data-galaxy-header-new-browser")) {
-          dispatchPreviewAction("focus-url", host);
-        }
-      });
     } catch {
       toastManager.add({ type: "error", title: gt`Unable to open browser` });
     } finally {
