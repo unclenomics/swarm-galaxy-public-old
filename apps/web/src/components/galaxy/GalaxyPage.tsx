@@ -582,8 +582,15 @@ export function GalaxyPage({
     if (openNeedsYou() === "here" && mainBoardFull()) void displays.toggleFullscreen("galaxy");
   };
 
-  const revealChatGroup = (windowId: GalaxyWindowId) => {
-    displays.revealHost(hostViewForChat(windowId));
+  const focusHost = (host: GalaxyWindowView) => {
+    if (host === "galaxy") void window.desktopBridge?.revealWindow();
+    else displays.raise(host);
+  };
+  const revealChatGroup = (windowId: GalaxyWindowId, from?: GalaxyWindowId) => {
+    const host = hostViewForChat(windowId);
+    // An explicit switch knows both windows even while neither document reports focus.
+    if (from !== undefined && hostViewForChat(from) !== host) focusHost(host);
+    else displays.revealHost(host);
   };
 
   const chats = useGalaxyPaneRoute({
@@ -747,8 +754,7 @@ export function GalaxyPage({
       if (group === undefined) return;
       galaxyPanes.use(group);
       chats.arrived();
-      if (host === "galaxy") void window.desktopBridge?.revealWindow();
-      else displays.raise(host);
+      focusHost(host);
     },
   };
   const moveChat = (paneId: string, to: GalaxyWindowId) =>
