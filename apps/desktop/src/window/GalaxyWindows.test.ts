@@ -74,6 +74,13 @@ describe("Galaxy desktop placement", () => {
     }
   });
 
+  it("avoids a saved monitor now occupied by another screen", () => {
+    const saved = rememberGalaxyWindow("chat", displays, center, center.workArea, false);
+    expect(locateGalaxyWindow("chat", displays, [saved], [center.id, right.id])?.bounds).toEqual(
+      left.workArea,
+    );
+  });
+
   it("opens Chat on the free monitor when the board was moved to Chat's usual one", () => {
     const screens = galaxyScreens([left, center]);
     const board = rememberGalaxyWindow("galaxy", screens, center, center.workArea, false);

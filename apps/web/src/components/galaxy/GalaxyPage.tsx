@@ -2,7 +2,15 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { GaugeIcon, MessagesSquareIcon, PlusIcon, RotateCwIcon, SettingsIcon } from "lucide-react";
+import {
+  MonitorIcon,
+  MinusIcon,
+  GaugeIcon,
+  MessagesSquareIcon,
+  PlusIcon,
+  RotateCwIcon,
+  SettingsIcon,
+} from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { openCommandPalette } from "../../commandPaletteBus";
@@ -19,6 +27,7 @@ import type { ThreadRouteTarget } from "../../threadRoutes";
 import { Button } from "../ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { SidebarInset } from "../ui/sidebar";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { GALAXY_HOME_PATH } from "../sidebar/mainAppLocation";
 import { GalaxyAccountBadge } from "./GalaxyAccount";
@@ -53,7 +62,12 @@ import {
   type GalaxyShellOpenMessage,
 } from "./galaxyShell";
 import { useSmallWindows } from "./galaxySmallWindows";
-import { parseGalaxyThemeMessage, publishGalaxyTheme } from "./galaxyTheme";
+import {
+  buildGalaxyThemeStyle,
+  useGalaxyTheme,
+  parseGalaxyThemeMessage,
+  publishGalaxyTheme,
+} from "./galaxyTheme";
 import { setTicketNames, useGalaxyTicketLinks, useTicketsOpenOnBoard } from "./galaxyTicketLinks";
 import { useGalaxyViewState } from "./galaxyViewState";
 import { useGalaxyPaneRoute } from "./useGalaxyPaneRoute";
@@ -354,6 +368,86 @@ function EmbeddedBoard({
   return (
     <div className="flex size-full items-center justify-center">
       <Spinner />
+    </div>
+  );
+}
+
+function ScreenControls({
+  displays,
+  view,
+}: {
+  displays: ReturnType<typeof useGalaxyWindows>;
+  view: "galaxy" | "chat" | "backlog";
+}) {
+  const gt = useGT();
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const theme = useGalaxyTheme();
+  const controls = displays.screenControls;
+  if (!controls) return null;
+  const full = controls.count >= controls.monitors;
+  const change = async (add: boolean) => {
+    setBusy(true);
+    try {
+      setFailed(!(await (add ? controls.add() : controls.remove(view))));
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const button =
+    "inline-flex h-6 w-8 cursor-pointer items-center justify-center rounded-sm border border-(--line-strong) text-(--th-accent) [-webkit-app-region:no-drag] hover:bg-(--accent-25) disabled:cursor-default focus-visible:ring-inset focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40";
+  return (
+    <div
+      data-screen-controls={view}
+      style={{
+        ...buildGalaxyThemeStyle(theme),
+        backgroundColor: "var(--bg-deck)",
+        color: "var(--ink-primary)",
+      }}
+      data-ge-theme={theme.id}
+      className="ge-theme-root flex h-8 shrink-0 items-center justify-end gap-1 border-b border-(--line-strong) bg-(--bg-deck) px-2 text-xs text-(--ink-primary) [-webkit-app-region:drag]"
+    >
+      <span role="status" className="truncate text-(--ink-secondary)">
+        {failed ? gt`Could not change screens` : full ? gt`No free monitor` : null}
+      </span>
+      <MonitorIcon className="ml-2 size-4" aria-hidden="true" />
+      <span className="mx-1 tabular-nums">
+        {controls.count} / {controls.monitors}
+      </span>
+      {controls.count > 1 && (
+        <SharedTooltipTrigger
+          side="bottom"
+          label={gt`Remove this screen`}
+          render={
+            <button
+              type="button"
+              className={button}
+              disabled={busy}
+              aria-label={gt`Remove this screen`}
+              onClick={() => void change(false)}
+            >
+              <MinusIcon className="size-4" />
+            </button>
+          }
+        />
+      )}
+      <SharedTooltipTrigger
+        side="bottom"
+        label={gt`Add screen`}
+        render={
+          <button
+            type="button"
+            className={button}
+            disabled={busy || full}
+            aria-label={gt`Add screen`}
+            onClick={() => void change(true)}
+          >
+            <PlusIcon className="size-4" />
+          </button>
+        }
+      />
     </div>
   );
 }
@@ -685,30 +779,34 @@ export function GalaxyPage({
     if (screen.kind === "chat") {
       return (
         <GalaxyWindow pane={pane} title={secondaryTitle(screen)}>
-          {renderScreenChat(screen, viewKey)}
+          <ScreenControls displays={displays} view={viewKey} />
+          <div className="relative min-h-0 flex-1">{renderScreenChat(screen, viewKey)}</div>
         </GalaxyWindow>
       );
     }
     if (!environment) return null;
     return (
       <GalaxyWindow pane={pane} title={GALAXY_VIEW_NAME}>
-        <BoardFrame
-          key={`screen-${screen.id}:${environment.environmentId}:${reloads}`}
-          screenId={screen.id}
-          screenCount={screenCount}
-          canSwitchToChat={screen.canSwitchToChat}
-          fullscreen={displays.isFullscreen(viewKey)}
-          environmentId={environment.environmentId}
-          chatLayout={chatLayout}
-          paused={paused}
-          onRetry={reload}
-          onOpenSettings={openSettings}
-          onNeedsYou={handleNeedsYou}
-          onShellOpen={handleShellOpen}
-          onTicketNames={setTicketNames}
-          onSwitchToChat={() => handleSwitchScreen(screen.id, "chat")}
-          onToggleFullscreen={() => void displays.toggleFullscreen(viewKey)}
-        />
+        <ScreenControls displays={displays} view={viewKey} />
+        <div className="relative min-h-0 flex-1">
+          <BoardFrame
+            key={`screen-${screen.id}:${environment.environmentId}:${reloads}`}
+            screenId={screen.id}
+            screenCount={screenCount}
+            canSwitchToChat={screen.canSwitchToChat}
+            fullscreen={displays.isFullscreen(viewKey)}
+            environmentId={environment.environmentId}
+            chatLayout={chatLayout}
+            paused={paused}
+            onRetry={reload}
+            onOpenSettings={openSettings}
+            onNeedsYou={handleNeedsYou}
+            onShellOpen={handleShellOpen}
+            onTicketNames={setTicketNames}
+            onSwitchToChat={() => handleSwitchScreen(screen.id, "chat")}
+            onToggleFullscreen={() => void displays.toggleFullscreen(viewKey)}
+          />
+        </div>
       </GalaxyWindow>
     );
   };
@@ -718,6 +816,7 @@ export function GalaxyPage({
       {...workspaceAreaProps("galaxy", 1)}
       className="h-(--app-shell-height) min-h-0 w-full overflow-hidden overscroll-y-none"
     >
+      <ScreenControls displays={displays} view="galaxy" />
       <GalaxyLayoutRequests
         environmentId={environment?.environmentId ?? null}
         displays={displays}

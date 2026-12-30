@@ -1153,6 +1153,7 @@ export interface DesktopBridge {
    */
   allowThreadPopout: (name: string) => Promise<void>;
   /** Replays the current number of Galaxy displays, limited to three. */
+  hideGalaxyMain?: (remainingFrame: string) => Promise<boolean>;
   onGalaxyDisplays?: (listener: (count: number) => void) => () => void;
   revealThreadPopout: (name: string) => Promise<void>;
   /**

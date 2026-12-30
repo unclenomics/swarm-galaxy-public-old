@@ -630,6 +630,28 @@ export const pasteAsText = DesktopIpc.makeIpcMethod({
   }),
 });
 
+// Only the owning renderer can hide itself, and only with a surviving workspace.
+export const hideGalaxyMain = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.HIDE_GALAXY_MAIN_CHANNEL,
+  payload: Schema.String,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.window.hideGalaxyMain")(function* (frame, event) {
+    const main = yield* (yield* ElectronWindow.ElectronWindow).main;
+    if (
+      Option.isNone(main) ||
+      main.value.webContents.id !== event?.sender.id ||
+      !/^sg-workspace-(chat|backlog)-[0-9]+$/.test(frame)
+    )
+      return false;
+    const other = yield* (yield* DesktopWindow.DesktopWindow).threadPopout(frame);
+    if (Option.isNone(other) || other.value.isDestroyed()) return false;
+    if (other.value.isMinimized()) other.value.restore();
+    if (!other.value.isVisible()) return false;
+    main.value.hide();
+    return true;
+  }),
+});
+
 export const revealWindow = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.REVEAL_WINDOW_CHANNEL,
   payload: Schema.Undefined,

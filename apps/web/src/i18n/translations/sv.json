@@ -1,4 +1,8 @@
 {
+  "33eb5612478fc7e2": "Lägg till skärm",
+  "78743b2e1777b6cb": "Ta bort den här skärmen",
+  "2b1256bc0aaa5ae1": "Ingen ledig skärm",
+  "bc7535abad5851d7": "Det gick inte att ändra skärmarna",
   "aba00bc39c08e837": ["Redan tillagd på ", ["environments"]],
   "6b938dd7b55e7e27": ["Inte tillgänglig på ", ["environments"]],
   "a412efdadf33bfca": "Den här modellen stöder ljud. Du kan aktivera originalljud i röstinställningarna.",

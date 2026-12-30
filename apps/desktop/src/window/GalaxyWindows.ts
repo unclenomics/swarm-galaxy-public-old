@@ -130,7 +130,11 @@ export function locateGalaxyWindow(
     isMain(view)
       ? arranged.some((p) => isMain(p.view) && p.displayId === d?.id)
       : occupied.some((id) => id === d?.id);
-  const target = preferred ?? (taken(usual) ? (screens.find((d) => !taken(d)) ?? usual) : usual);
+  const free = screens.find((display) => !occupied.includes(display.id));
+  const requested = preferred ?? (taken(usual) ? (screens.find((d) => !taken(d)) ?? usual) : usual);
+  // A saved position can be occupied after dragging a different screen there.
+  const target =
+    isMain(view) && requested && occupied.includes(requested.id) && free ? free : requested;
   if (!target) return undefined;
   const a = target.workArea;
   if (view === "chat" && screens.length === 1 && !saved) {
