@@ -45,7 +45,7 @@ export function useGalaxyPaneRoute({
   /** Where a chat goes in the main window that something other than the list or a pane opened. */
   readonly linkPlace: GalaxyPanePlace;
   /** Brings the window with these chats to the front. */
-  readonly reveal: (windowId: GalaxyWindowId) => void;
+  readonly reveal: (windowId: GalaxyWindowId, from?: GalaxyWindowId) => void;
   /** One message went to several models, whose answers need room side by side. */
   readonly onSeveral: () => void;
 }) {
@@ -146,17 +146,17 @@ export function useGalaxyPaneRoute({
     of: (windowId: GalaxyWindowId) => ({
       open: (next: ThreadRouteTarget, place: GalaxyPanePlace) => {
         galaxyPanes.open(next, place, windowId);
-        reveal(windowInUse());
+        reveal(windowInUse(), windowId);
         goTo(next);
       },
       openIn: (next: ThreadRouteTarget, id: string) => {
         galaxyPanes.openIn(next, id);
-        reveal(windowInUse());
+        reveal(windowInUse(), windowId);
         goTo(next);
       },
       openBeside: (next: ThreadRouteTarget, id: string | null) => {
         galaxyPanes.openBeside(next, id, windowId);
-        reveal(windowInUse());
+        reveal(windowInUse(), windowId);
         goTo(next);
       },
       /** Moves an open chat here, from this window or another one. */

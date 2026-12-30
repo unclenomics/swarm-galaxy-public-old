@@ -449,6 +449,37 @@ const menuItem = (name: string) => page.getByRole("menuitem", { name, exact: tru
 const openMenu = (id: string) => userEvent.click(rowOf(id), { button: "right" });
 const undo = () => document.querySelector<HTMLElement>(".galaxy-chat-list-foot ul button");
 
+it("opens ordinary, Done and highlighted chats from their titles and blank edges", async () => {
+  using server = startServer([
+    chat("ordinary", "Ordinary chat"),
+    chat("done", "Chat windows and browser tabs", { lastVisitedAt: ago(9) }),
+    chat("lit", "Open a browser beside chats and tabs"),
+  ]);
+  const opened: Opened[] = [];
+  await page.viewport(1280, 800);
+  await using _screen = await render(
+    <ListAlone opened={opened} open={[keyOf("lit"), keyOf("done")]} />,
+  );
+  await until(() => expect(rowOf("done").textContent).toContain("Done"));
+  for (const id of ["done", "lit", "ordinary", "lit", "done"]) {
+    const row = rowOf(id);
+    await page.elementLocator(row).getByText(server.shell(id).title, { exact: true }).click();
+    expect(rowOf(id).hasAttribute("data-chat-active")).toBe(true);
+    const count = opened.length;
+    await userEvent.click(rowOf(id), { position: { x: 1, y: 10 } });
+    expect(opened).toHaveLength(count + 1);
+    expect(opened.at(-1)).toEqual(opened[count - 1]);
+    const tools = rowOf(id).querySelector<HTMLElement>("[data-chat-row-tools]")!;
+    const x = tools.getBoundingClientRect().left - rowOf(id).getBoundingClientRect().left + 8;
+    await userEvent.click(rowOf(id), { position: { x, y: 2 } });
+    expect(opened).toHaveLength(count + 2);
+  }
+  const count = opened.length;
+  await page.elementLocator(rowOf("done")).getByRole("button", { name: "Pin" }).click();
+  await until(() => expect(server.sent("thread.pin")).toEqual(["done"]));
+  expect(opened).toHaveLength(count);
+});
+
 it("pins, renames, snoozes and archives a chat from its row", async () => {
   using server = startServer([
     chat("harbor", "Harbor map"),
