@@ -1,4 +1,4 @@
-import { T, useGT } from "gt-react";
+import { T, Var, useGT } from "gt-react";
 import { createContext, useContext, useState, useSyncExternalStore } from "react";
 import type { Panel } from "../BoardShell";
 import {
@@ -179,7 +179,7 @@ function Providers({ port }: { port: ProviderPort }) {
               <section>
                 <h3>
                   <T>
-                    {ticket.id} · Minimum {ticket.floor}
+                    <Var>{ticket.id}</Var> · Minimum <Var>{ticket.floor}</Var>
                   </T>
                 </h3>
                 <div data-provider="row">
@@ -209,7 +209,7 @@ function Providers({ port }: { port: ProviderPort }) {
                   <meter min={0} max={100} value={a.remaining} aria-label={a.id + " quota"} />
                   <p>
                     <T>
-                      {a.remaining}% left · {a.floor}% reserve
+                      <Var>{a.remaining}</Var>% left · <Var>{a.floor}</Var>% reserve
                     </T>
                   </p>
                 </article>
@@ -230,12 +230,14 @@ function Providers({ port }: { port: ProviderPort }) {
                     {a.owner} · {a.verified ? gt`Verified` : gt`Unverified`}
                   </p>
                   <p>
-                    <T>Allowed on {a.allowed.join(", ")}</T>
+                    <T>
+                      Allowed on <Var>{a.allowed.join(", ")}</Var>
+                    </T>
                   </p>
                   <meter min={0} max={100} value={a.remaining} aria-label={a.id + " quota"} />
                   <p>
                     <T>
-                      {a.remaining}% left · {a.floor}% reserve
+                      <Var>{a.remaining}</Var>% left · <Var>{a.floor}</Var>% reserve
                     </T>
                   </p>
                   <div data-provider="row">
@@ -284,7 +286,8 @@ function Providers({ port }: { port: ProviderPort }) {
               <div key={m.id} data-provider="item">
                 <strong>
                   <T>
-                    {m.id} · {m.context}k · {m.paid ? gt`Paid` : gt`Included`}
+                    <Var>{m.id}</Var> · <Var>{m.context}</Var>k ·{" "}
+                    <Var>{m.paid ? gt`Paid` : gt`Included`}</Var>
                   </T>
                 </strong>
                 <Select
@@ -369,7 +372,9 @@ function Providers({ port }: { port: ProviderPort }) {
                     ))}
                   </form>
                   <p>
-                    <T>Detected {m.detected}k · Sync copies this size to all machines.</T>
+                    <T>
+                      Detected <Var>{m.detected}</Var>k · Sync copies this size to all machines.
+                    </T>
                   </p>
                 </article>
               ))}
@@ -377,7 +382,10 @@ function Providers({ port }: { port: ProviderPort }) {
             <section>
               <div data-provider="row">
                 <h3>
-                  <T>Cost history · ${(costs.reduce((n, h) => n + h.cents, 0) / 100).toFixed(2)}</T>
+                  <T>
+                    Cost history · $
+                    <Var>{(costs.reduce((n, h) => n + h.cents, 0) / 100).toFixed(2)}</Var>
+                  </T>
                 </h3>
                 <Select label={gt`Machine`} value={filter} options={devices} onChange={setFilter} />
               </div>
@@ -389,7 +397,7 @@ function Providers({ port }: { port: ProviderPort }) {
                   <strong>{h.model}</strong>
                   <span>
                     <T>
-                      {h.units} units · ${(h.cents / 100).toFixed(2)}
+                      <Var>{h.units}</Var> units · $<Var>{(h.cents / 100).toFixed(2)}</Var>
                     </T>
                   </span>
                 </div>
@@ -405,7 +413,7 @@ function Providers({ port }: { port: ProviderPort }) {
             {summary(f).map((a) => (
               <p key={a.name}>
                 <T>
-                  {a.name} · {a.status} · {a.remaining}% left
+                  <Var>{a.name}</Var> · <Var>{a.status}</Var> · <Var>{a.remaining}</Var>% left
                 </T>
               </p>
             ))}
@@ -414,7 +422,8 @@ function Providers({ port }: { port: ProviderPort }) {
                 t.running && (
                   <p key={t.id}>
                     <T>
-                      {t.id} · {t.running.machine} · {t.running.model} · Running
+                      <Var>{t.id}</Var> · <Var>{t.running.machine}</Var> ·{" "}
+                      <Var>{t.running.model}</Var> · Running
                     </T>
                   </p>
                 ),
