@@ -102,6 +102,76 @@ const makeFixture = Effect.fn("makeFixture")(function* (options?: {
 });
 
 it.layer(layerAuth)("galaxy board proxy", (it) => {
+  it.effect("serves changing PC1 data only to independent paired sessions", () =>
+    Effect.gen(function* () {
+      let state = "open";
+      const { send, requests, sessions } = yield* makeFixture({
+        env: {
+          SWARM_GALAXY_BOARD_ROLE: "authority",
+          SWARM_GALAXY_BOARD_URL: "http://127.0.0.1:9031",
+        },
+        respond: () =>
+          Response.json({
+            tickets: [{ id: "QA-1", name: "Check lights", ticket_state: state, private: "omit" }],
+          }),
+      });
+      const auth = yield* EnvironmentAuth.EnvironmentAuth;
+      const path = "/galaxy-board/native/";
+      for (const method of ["GET", "POST"])
+        expect((yield* send(path + "snapshot", { method })).status).toBe(401);
+      const pair = Effect.fn("pair")(function* (scope: AuthEnvironmentScope) {
+        const session = yield* auth.issueSession({ scopes: [scope] });
+        const { ticket } = yield* auth.issueWebSocketTicket(session, { use: "media" });
+        return {
+          session,
+          url: (route: string) =>
+            path +
+            route +
+            (route.includes("?") ? "&" : "?") +
+            "wsTicket=" +
+            encodeURIComponent(Redacted.value(ticket)),
+        };
+      });
+      const limited = yield* pair(AuthOrchestrationReadScope);
+      expect((yield* send(limited.url("snapshot"))).status).toBe(403);
+      const profiles = yield* Effect.forEach(["Windows", "Laptop", "Deck"], () =>
+        pair(AuthOrchestrationOperateScope),
+      );
+      for (const next of ["open", "claimed"]) {
+        state = next;
+        for (const profile of profiles) {
+          const result = yield* send(profile.url("snapshot"));
+          expect(result.status).toBe(200);
+          expect(yield* Effect.promise(() => result.json())).toEqual({
+            tickets: [{ id: "QA-1", name: "Check lights", ticket_state: next }],
+          });
+        }
+      }
+      expect(requests.map((r) => r.url)).toEqual(
+        Array(6).fill("http://127.0.0.1:9031/api/todo-all"),
+      );
+      const owner = profiles[0]!;
+      for (const route of ["api/sync", "api/refresh", "api/chat/other"]) {
+        expect((yield* send(owner.url(route))).status).toBe(404);
+      }
+      expect((yield* send(owner.url("snapshot"), { method: "POST" })).status).toBe(405);
+      yield* sessions.revoke(owner.session.sessionId);
+      expect((yield* send(owner.url("snapshot"))).status).toBe(401);
+      expect(requests).toHaveLength(6);
+      for (const route of [
+        "api/chat?task=QA-1",
+        "api/chat/desktop-address",
+        "api/health",
+        "api/ge-preview?ticket=QA-1",
+        "api/ge-preview/computers",
+        "api/ge-preview/handoffs?limit=2",
+      ]) {
+        expect((yield* send(profiles[1]!.url(route))).status).toBe(200);
+        expect(requests.at(-1)?.url).toBe("http://127.0.0.1:9031/" + route);
+      }
+    }),
+  );
+
   it.effect("refuses anyone who is not signed in or may only read", () =>
     Effect.gen(function* () {
       const { send, open, requests } = yield* makeFixture();
