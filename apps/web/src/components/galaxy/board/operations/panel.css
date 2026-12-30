@@ -1,0 +1,130 @@
+.ops {
+  font-size: 14px;
+  line-height: 1.55;
+  --accent: light-dark(#096650, #65e5c2);
+}
+.ops h2,
+.ops h3,
+.ops button,
+.ops strong {
+  font-weight: 600;
+}
+.ops h2 {
+  font-size: 21px;
+}
+.ops h3 {
+  font-size: 16px;
+  margin: 14px 0 6px;
+}
+.ops h3:first-child {
+  margin-top: 0;
+}
+.ops p,
+.ops small,
+.ops [role="status"] {
+  color: var(--muted-foreground);
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+.ops strong {
+  color: var(--accent);
+}
+.ops strong.warn {
+  color: light-dark(#904309, #ffc373);
+}
+.ops nav,
+.ops-row,
+.ops-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.ops nav {
+  justify-content: flex-start;
+  margin: 12px 0;
+}
+.ops button,
+.ops input,
+.ops select,
+.ops textarea,
+.ops summary {
+  background: var(--background);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  min-height: 44px;
+  padding: 9px 13px;
+  max-width: 100%;
+}
+.ops button,
+.ops select,
+.ops summary {
+  cursor: pointer;
+}
+.ops button:hover,
+.ops button[aria-pressed="true"] {
+  background: var(--muted);
+  border-color: var(--accent);
+}
+.ops button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.ops :focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.ops textarea {
+  display: block;
+  width: 100%;
+  min-height: 90px;
+  margin: 10px 0;
+}
+.ops-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 390px), 1fr));
+  gap: 16px;
+}
+.ops article {
+  min-width: 0;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 18px;
+}
+.ops-line {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+.ops-value {
+  font-size: 26px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.ops-value small {
+  font-size: 14px;
+}
+.ops-bars {
+  height: 114px;
+  margin-top: 30px;
+  display: flex;
+  align-items: end;
+  gap: 1.2%;
+  border-bottom: 1px solid var(--border);
+}
+.ops-bars div {
+  flex: 1;
+  background: color-mix(in srgb, var(--accent) 65%, transparent);
+  border-radius: 4px 4px 0 0;
+  text-align: center;
+}
+.ops-bars div:last-child {
+  background: var(--accent);
+}
+.ops-bars span {
+  position: relative;
+  top: -24px;
+  font-size: 12px;
+}
