@@ -134,12 +134,37 @@ function emitChange() {
   for (const listener of listeners) listener();
 }
 
-function getSystemDark() {
+export function isSteamDeckBrowser(
+  win: Pick<Window, "navigator" | "screen"> | undefined = typeof window !== "undefined"
+    ? window
+    : undefined,
+): boolean {
+  if (!win) return false;
+  const ua = win.navigator?.userAgent ?? "";
+  if (/SteamOS|Steam Deck/i.test(ua)) return true;
+  const width = win.screen?.width ?? 0;
+  const height = win.screen?.height ?? 0;
   return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia(MEDIA_QUERY).matches
+    /Linux x86_64/i.test(ua) &&
+    ((width === 1280 && height === 800) || (width === 800 && height === 1280))
   );
+}
+
+export function readSystemDark(
+  win: Pick<Window, "matchMedia" | "navigator" | "screen"> | undefined = typeof window !==
+  "undefined"
+    ? window
+    : undefined,
+): boolean {
+  if (!win) return false;
+  if (typeof win.matchMedia === "function" && win.matchMedia(MEDIA_QUERY).matches) {
+    return true;
+  }
+  return isSteamDeckBrowser(win);
+}
+
+function getSystemDark() {
+  return readSystemDark();
 }
 
 function readStoredFollowSystem(theme: Theme, onReadFailure?: () => void): boolean {

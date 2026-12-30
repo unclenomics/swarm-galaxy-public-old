@@ -1,0 +1,12 @@
+[Unit]
+Description=Swarm Galaxy Steam Deck Worker Heartbeat
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=%h/galaxy/bin/heartbeat.sh
+Restart=always
+RestartSec=5s
+
+[Install]
+WantedBy=default.target

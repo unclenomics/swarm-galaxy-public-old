@@ -429,6 +429,36 @@ describe("DesktopWindow", () => {
     );
   });
 
+  it("fills the primary 1280x800 display on Steam Deck when no valid bounds are persisted", () => {
+    const deckDisplay = { x: 0, y: 0, width: 1280, height: 800 };
+    assert.deepEqual(
+      DesktopWindow.resolveInitialMainWindowBounds(null, [deckDisplay]),
+      deckDisplay,
+    );
+    assert.deepEqual(
+      DesktopWindow.resolveInitialMainWindowBounds(
+        { x: 2000, y: 0, width: 1200, height: 800 },
+        [deckDisplay],
+        { steamDeck: true },
+      ),
+      deckDisplay,
+    );
+    assert.deepEqual(
+      DesktopWindow.resolveInitialMainWindowBounds(
+        null,
+        [{ x: 100, y: 50, width: 1920, height: 1080 }],
+        {
+          steamDeck: true,
+        },
+      ),
+      { x: 100, y: 50, width: 1920, height: 1080 },
+    );
+    assert.deepEqual(
+      DesktopWindow.resolveInitialMainWindowBounds(null, [], { steamDeck: true }),
+      DesktopWindow.STEAM_DECK_WINDOW_SIZE,
+    );
+  });
+
   it("rejects renderer navigations whose origin only serializes as null", () => {
     for (const applicationUrl of ["t3code://app/", "t3code-dev://app/"]) {
       assert.isTrue(

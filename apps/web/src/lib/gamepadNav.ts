@@ -5,6 +5,7 @@
 import type { AnyRouter } from "@tanstack/react-router";
 
 import { openCommandPalette } from "../commandPaletteBus";
+import { installDeckKeyboard, type DeckKeyboardController } from "./deckKeyboard";
 
 export const RIGHT_STICK_DEADZONE = 0.2;
 export const SCROLL_SPEED_PX_PER_SEC = 900;
@@ -145,6 +146,8 @@ export function resolveDeckKeyboardAction(event: {
   if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey) {
     const code = event.code ?? "";
     const key = (event.key ?? "").toLowerCase();
+    if (code === "KeyB" || key === "b") return { kind: "back" };
+    if (code === "KeyH" || key === "h") return { kind: "legend-toggle" };
     if (code === "KeyX" || key === "x") return { kind: "hotkey", key: "x" };
     if (code === "KeyY" || key === "y") return { kind: "hotkey", key: "y" };
   }
@@ -394,6 +397,7 @@ export interface StartGamepadNavOptions {
 export function startGamepadNav(options: StartGamepadNavOptions = {}): () => void {
   const router = options.router;
   const hasGamepadApi = typeof navigator !== "undefined" && "getGamepads" in navigator;
+  const deckKeyboard: DeckKeyboardController = installDeckKeyboard(document);
 
   let disposed = false;
   let raf = 0;
@@ -541,7 +545,11 @@ export function startGamepadNav(options: StartGamepadNavOptions = {}): () => voi
       cycleSubtabs(action.dir);
       return;
     }
-    if (action.kind === "back" || action.kind === "legend-toggle") {
+    if (action.kind === "back") {
+      return;
+    }
+    if (action.kind === "legend-toggle") {
+      deckKeyboard.toggleLegend();
       return;
     }
     runNonGalaxyShellAction(resolveNonGalaxyHotkeyAction(action.key));
@@ -640,6 +648,9 @@ export function startGamepadNav(options: StartGamepadNavOptions = {}): () => voi
       try {
         const frameWin = frame.contentWindow;
         if (!frameWin) return;
+        const frameDeckKeyboard = frame.contentDocument
+          ? installDeckKeyboard(frame.contentDocument)
+          : null;
         const onFrameMove = (event: MouseEvent) => {
           const rect = frame.getBoundingClientRect();
           hasCursor = true;
@@ -654,6 +665,7 @@ export function startGamepadNav(options: StartGamepadNavOptions = {}): () => voi
         const prevDetach = detachFrameListeners;
         detachFrameListeners = () => {
           prevDetach?.();
+          frameDeckKeyboard?.dispose();
           try {
             frameWin.removeEventListener("mousemove", onFrameMove, true);
             frameWin.removeEventListener("pointermove", onFrameMove, true);
@@ -736,6 +748,7 @@ export function startGamepadNav(options: StartGamepadNavOptions = {}): () => voi
     cancelAnimationFrame(raf);
     stopRouterSub?.();
     detachFrameListeners?.();
+    deckKeyboard.dispose();
     window.removeEventListener("mousemove", onWindowPointerMove, true);
     window.removeEventListener("pointermove", onWindowPointerMove, true);
     window.removeEventListener("keydown", onDeckKeyDown, true);

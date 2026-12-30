@@ -221,6 +221,12 @@
         try {
           const storedTheme = window.localStorage.getItem("t3code:theme");
           const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+          const isSteamDeck =
+            /SteamOS|Steam Deck/i.test(navigator.userAgent) ||
+            (/Linux x86_64/i.test(navigator.userAgent) &&
+              ((screen.width === 1280 && screen.height === 800) ||
+                (screen.width === 800 && screen.height === 1280)));
+          const effectivePrefersDark = prefersDark || (isSteamDeck && storedTheme === null);
           const LEGACY_THEME_IDS = {
             "t3-chat-dark": "t3-chat",
             "t3-grove": "grove",
@@ -249,7 +255,7 @@
           const theme = isKnownTheme && storedTheme ? storedTheme : "system";
           const isThemed = isKnownTheme && themeModes !== null;
           const baseAppearance = customTheme ? customTheme.appearance : "light";
-          const systemMode = prefersDark ? "dark" : "light";
+          const systemMode = effectivePrefersDark ? "dark" : "light";
           const storedAppearanceMode = window.localStorage.getItem(
             THEME_APPEARANCE_MODE_STORAGE_KEY,
           );
@@ -308,7 +314,7 @@
               : isThemed
                 ? themeMode === "dark"
                 : appearanceMode === "system"
-                  ? prefersDark
+                  ? effectivePrefersDark
                   : appearanceMode === "dark";
           const effectiveIsThemed = halfThemeId !== null || isThemed;
           const effectiveThemeId = halfThemeId ?? themeId;
@@ -381,7 +387,12 @@
         } catch {
           let prefersDark = true;
           try {
-            prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+            const isSteamDeck =
+              /SteamOS|Steam Deck/i.test(navigator.userAgent) ||
+              (/Linux x86_64/i.test(navigator.userAgent) &&
+                ((screen.width === 1280 && screen.height === 800) ||
+                  (screen.width === 800 && screen.height === 1280)));
+            prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches || isSteamDeck;
           } catch {}
           delete document.documentElement.dataset.themeId;
           delete document.documentElement.dataset.themeSelected;

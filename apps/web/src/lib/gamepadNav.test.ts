@@ -69,6 +69,12 @@ describe("gamepadNav mouse-first controls (unit)", () => {
     expect(resolveDeckKeyboardAction({ code: "F23" })).toEqual({ kind: "hotkey", key: "dl" });
     expect(resolveDeckKeyboardAction({ code: "F24" })).toEqual({ kind: "hotkey", key: "select" });
     expect(
+      resolveDeckKeyboardAction({ code: "KeyB", key: "B", altKey: true, shiftKey: true }),
+    ).toEqual({ kind: "back" });
+    expect(
+      resolveDeckKeyboardAction({ code: "KeyH", key: "H", altKey: true, shiftKey: true }),
+    ).toEqual({ kind: "legend-toggle" });
+    expect(
       resolveDeckKeyboardAction({ code: "KeyX", key: "X", altKey: true, shiftKey: true }),
     ).toEqual({ kind: "hotkey", key: "x" });
     expect(
@@ -76,6 +82,8 @@ describe("gamepadNav mouse-first controls (unit)", () => {
     ).toEqual({ kind: "hotkey", key: "y" });
     expect(resolveDeckKeyboardAction({ code: "F12", key: "F12" })).toBeNull();
     expect(resolveDeckKeyboardAction({ code: "KeyX", key: "x" })).toBeNull();
+    expect(resolveDeckKeyboardAction({ code: "KeyB", key: "b" })).toBeNull();
+    expect(resolveDeckKeyboardAction({ code: "KeyH", key: "h" })).toBeNull();
   });
 
   it("scrolls strictly from right-stick axes [2, 3] and ignores left-stick axes [0, 1]", () => {
