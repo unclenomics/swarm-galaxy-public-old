@@ -2,9 +2,11 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeSqlite from "node:sqlite";
 import { sample } from "./simulation.ts";
 import {
+  health,
   posts,
   route,
   simulate,
+  summary,
 } from "../../../../../../../packages/contracts/src/galaxy/board/providers/index.ts";
 import { transition } from "../../../../../../../packages/contracts/src/galaxy/board/providers/transition.ts";
 import mutations, {
@@ -23,7 +25,7 @@ NodeAssert.equal(simulate(start, { ...q, machine: "All" }).length, 2);
 for (const change of [
   { enabled: false },
   { remaining: 0 },
-  { remaining: 10 },
+  { remaining: 9 },
   { verified: false },
   { linked: false },
   { allowed: [] },
@@ -33,6 +35,42 @@ for (const change of [
   NodeAssert.equal(pick(f), "Echo Pro");
   NodeAssert.equal(pick(f, { ticket: "QA-4" }), "Nova Pro");
 }
+for (const [change, model, status, available] of [
+  [{ remaining: 9 }, "Echo Pro", "Below reserve", false],
+  [{ remaining: 10 }, "Nova Pro", "Ready", true],
+  [{ remaining: 11 }, "Nova Pro", "Ready", true],
+  [{ remaining: 0 }, "Echo Pro", "Exhausted", false],
+  [{ remaining: 0, floor: 0 }, "Echo Pro", "Exhausted", false],
+  [{ remaining: 1, floor: 0 }, "Nova Pro", "Ready", true],
+]) {
+  const b = sample();
+  Object.assign(b.accounts[0], change);
+  NodeAssert.equal(pick(b), model);
+  NodeAssert.equal(pick(b, { ticket: "QA-4" }), "Nova Pro");
+  NodeAssert.equal(health(b.accounts[0]), status);
+  NodeAssert.deepEqual(summary(b)[0], {
+    name: "Nova",
+    available,
+    remaining: b.accounts[0].remaining,
+    status,
+  });
+}
+const overflowBoundary = sample();
+overflowBoundary.machines[0].overflow = true;
+overflowBoundary.accounts[0].remaining = 10;
+NodeAssert.equal(pick(overflowBoundary), "Nova Pro");
+for (const a of overflowBoundary.accounts) a.remaining = 9;
+NodeAssert.equal(pick(overflowBoundary), "Nova Pro Flex");
+overflowBoundary.machines[0].overflow = false;
+NodeAssert.equal(pick(overflowBoundary), undefined);
+overflowBoundary.machines[0].overflow = true;
+for (const a of overflowBoundary.accounts) {
+  a.remaining = 0;
+  a.floor = 0;
+}
+NodeAssert.equal(pick(overflowBoundary), "Nova Pro Flex");
+overflowBoundary.machines[0].overflow = false;
+NodeAssert.equal(pick(overflowBoundary), undefined);
 const f = sample();
 const studio = f.machines[0];
 studio.level = "Low";

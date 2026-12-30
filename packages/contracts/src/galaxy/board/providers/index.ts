@@ -59,7 +59,8 @@ export function health(a: Account) {
   if (!a.enabled) return "Off";
   if (!a.linked) return "Unlinked";
   if (!a.verified) return "Sign-in expired";
-  if (a.remaining <= a.floor) return a.remaining === 0 ? "Exhausted" : "At reserve";
+  if (a.remaining <= 0) return "Exhausted";
+  if (a.remaining < a.floor) return "Below reserve";
   return "Ready";
 }
 export function summary(f: Fleet) {
@@ -104,7 +105,7 @@ export function route(f: Fleet, q: Request) {
       )
         return false;
       if (!a.allowed.includes(machine.id) || (a.owner !== machine.id && !a.shared)) return false;
-      return m.paid ? machine.overflow : a.remaining > a.floor;
+      return m.paid ? machine.overflow : a.remaining > 0 && a.remaining >= a.floor;
     })
     .sort((a, b) => a.rank - b.rank || a.id.localeCompare(b.id));
   const included = choices.filter((m) => !m.paid);
