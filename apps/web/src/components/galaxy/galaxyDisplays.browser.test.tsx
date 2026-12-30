@@ -592,6 +592,15 @@ it("opens another chat workspace on one monitor and switches by window identity"
   await galaxy.screen.getByRole("button", { name: "New Chat window", exact: true }).click();
   const second = await galaxy.chatWindowOpens();
   await until(() => expect(hosts(second)).toHaveLength(2));
+  for (const doc of [document, second]) {
+    const button = doc.querySelector<HTMLButtonElement>("[data-galaxy-header-new-browser]")!;
+    expect(button.previousElementSibling?.hasAttribute("data-galaxy-header-new-chat")).toBe(true);
+    expect(button.getAttribute("aria-label")).toBe("New browser");
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    button.focus();
+    expect(doc.activeElement).toBe(button);
+    button.click();
+  }
   expect(hosts(document)[0]?.getAttribute("aria-pressed")).toBe("true");
   expect(hosts(second)[1]?.getAttribute("aria-pressed")).toBe("true");
   expect(messageBox(document)?.textContent).toBe("Half a");

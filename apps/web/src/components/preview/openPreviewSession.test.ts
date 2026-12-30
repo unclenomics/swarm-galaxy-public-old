@@ -5,6 +5,8 @@ import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import * as browserLinks from "~/browser/browserLinkTarget";
+import { createGalaxyBrowserLinks } from "../galaxy/galaxyBrowserLinks";
 import * as browserDefaults from "~/browser/browserDefaults";
 import {
   BrowserSettingsReadError,
@@ -56,6 +58,38 @@ afterEach(() => {
 });
 
 describe("openPreviewSession", () => {
+  it("focuses only the copied live tab, even when two profiles have the same URL", () => {
+    const access = vi.spyOn(browserLinks, "canOpenLinksInApp").mockReturnValue(true);
+    const links = createGalaxyBrowserLinks();
+    const panels = useRightPanelStore.getState();
+    const reveal = vi.fn(() => true);
+    for (const tabId of ["first", "second"]) {
+      applyPreviewServerSnapshot(threadRef, { ...snapshot, tabId, profileId: tabId });
+      panels.openBrowser(threadRef, tabId);
+    }
+    const href = links.copy(threadRef, "first")!;
+    expect(href).toMatch(/^#browser-tab-[a-f0-9-]+$/);
+    expect(links.focus(href, "other", reveal)).toBe(false);
+    access.mockReturnValue(false);
+    expect(links.focus(href, threadRef.environmentId, reveal)).toBe(false);
+    expect(reveal).not.toHaveBeenCalled();
+    access.mockReturnValue(true);
+    for (let i = 0; i < 2; i++) {
+      expect(links.focus(href, threadRef.environmentId, reveal)).toBe(true);
+      expect(
+        selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef)?.id,
+      ).toBe("browser:first");
+    }
+    expect(reveal).toHaveBeenCalledTimes(2);
+    expect(Object.values(useRightPanelStore.getState().byThreadKey)[0]?.surfaces).toHaveLength(2);
+    applyPreviewServerSnapshot(threadRef, { ...snapshot, tabId: "first", profileId: "other" });
+    expect(links.focus(href, threadRef.environmentId, reveal)).toBe(false);
+    applyPreviewServerSnapshot(threadRef, { ...snapshot, tabId: "first", profileId: "first" });
+    panels.closeSurface(threadRef, "browser:first");
+    expect(links.focus(href, threadRef.environmentId, reveal)).toBe(false);
+    expect(reveal).toHaveBeenCalledTimes(2);
+  });
+
   it("duplicates a browser beside its source using its URL, profile, viewport and runtime", async () => {
     const source: PreviewSessionSnapshot = {
       ...snapshot,

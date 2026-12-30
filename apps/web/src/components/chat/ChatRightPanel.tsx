@@ -1,3 +1,8 @@
+import { use } from "react";
+import { useGT } from "gt-react";
+import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
+import { GalaxyBrowserLinks } from "../galaxy/galaxyBrowserLinks";
+import { toastManager } from "../ui/toast";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { previewRuntimeTabId } from "../../browser/previewRuntimeTabId";
 import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
@@ -45,6 +50,17 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     container: workspaceLayoutElement,
     widthStorageKey,
   });
+  const links = use(GalaxyBrowserLinks);
+  const gt = useGT();
+  const copyTab = async (tabId: string) => {
+    const href = links?.copy(threadRef, tabId);
+    try {
+      if (!href) throw new Error();
+      await writeTextToClipboard(`[${gt`Browser tab`}](${href})`);
+    } catch {
+      toastManager.add({ type: "error", title: gt`Unable to copy browser tab link` });
+    }
+  };
   const previewState = useThreadPreviewState(threadRef);
   const resolvePreviewRuntimeTabId = (tabId: string) =>
     previewRuntimeTabId(threadRef, previewState.serverEpoch, tabId);
@@ -52,6 +68,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     return (
       <RightPanelTabs
         {...tabs}
+        onCopyBrowserLink={links ? copyTab : undefined}
         mode="inline"
         maximized={maximized}
         inlineSize={inlineSize}
@@ -69,6 +86,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     >
       <RightPanelTabs
         {...tabs}
+        onCopyBrowserLink={links ? copyTab : undefined}
         mode="sheet"
         inlineSize={inlineSize}
         layoutControls={layoutControls}

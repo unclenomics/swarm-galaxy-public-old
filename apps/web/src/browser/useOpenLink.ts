@@ -3,6 +3,8 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { browserTabPrefix } from "@t3tools/client-runtime/preview/tab-links";
+import { useFocusBrowserTab } from "~/components/galaxy/galaxyBrowserLinks";
 import { recordVisitForThread } from "~/browserHistoryStore";
 import { previewEnvironment } from "~/state/preview";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -26,10 +28,15 @@ export function useOpenLink(threadRef: ScopedThreadRef | null | undefined): (
     readonly threadRef?: ScopedThreadRef | undefined;
   },
 ) => Promise<void> {
+  const focusBrowserTab = useFocusBrowserTab();
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
   const openInSystemBrowser = useOpenInSystemBrowser(threadRef?.environmentId ?? null);
   return async (url, options = {}) => {
     const targetThreadRef = options.threadRef ?? threadRef;
+    if (url.startsWith(browserTabPrefix)) {
+      focusBrowserTab(url, targetThreadRef?.environmentId);
+      return;
+    }
     const target = resolveLinkTarget({
       url,
       event: options.event ?? NO_MODIFIER,

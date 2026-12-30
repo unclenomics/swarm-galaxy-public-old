@@ -1,3 +1,16 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
+import { usePreviewAvailable } from "~/browser/previewRuntime";
+import { canOpenLinksInApp } from "~/browser/browserLinkTarget";
+import { previewEnvironment } from "~/state/preview";
+import { useEnvironmentScope } from "~/state/session";
+import { useAtomCommand } from "~/state/use-atom-command";
+import { dispatchPreviewAction } from "../preview/previewActionBus";
+import { addBrowserSurface } from "../preview/addBrowserSurface";
+import { toastManager } from "../ui/toast";
 import { useAtomValue } from "@effect/atom-react";
 import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
 import { sortThreads } from "@t3tools/client-runtime/state/thread-sort";
@@ -7,6 +20,7 @@ import {
   ArrowLeftToLineIcon,
   ExternalLinkIcon,
   GaugeIcon,
+  GlobeIcon,
   ListIcon,
   Maximize2Icon,
   MaximizeIcon,
@@ -38,6 +52,10 @@ import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { isElectron } from "../../env";
 import { useClientSettings } from "../../hooks/useSettings";
 import { shortcutLabelForCommand } from "../../keybindings";
+import {
+  setSmallScreenPanelOpenForWindow,
+  SMALL_SCREEN_MEDIA_QUERY,
+} from "../../lib/smallScreenPanels";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn, isMacPlatform } from "../../lib/utils";
 import { useVisibleThreadShells } from "../../state/entities";
@@ -108,6 +126,8 @@ function BarButton({
   readonly label: string;
   readonly shortcut?: string | null;
   readonly active?: boolean;
+  readonly "aria-disabled"?: boolean;
+  readonly "aria-description"?: string | undefined;
   readonly onClick: () => void;
   readonly children: ReactNode;
   readonly className?: string;
@@ -236,6 +256,11 @@ function readStoredSplit(): number {
 
 const clampSplit = (split: number) => Math.max(0, Math.min(1, split));
 
+export interface BrowserProject {
+  readonly environmentId: EnvironmentId;
+  readonly create: (windowId: GalaxyWindowId) => Promise<ScopedThreadRef | null>;
+}
+
 /** The chat list, and the chats that are open beside it. */
 export function GalaxyChatDock({
   windowId,
@@ -246,6 +271,7 @@ export function GalaxyChatDock({
   canStayBeside,
   ticketNames,
   onNewChat,
+  browserProject,
   onOpenUsage,
   onModeChange,
   onClose,
@@ -269,6 +295,7 @@ export function GalaxyChatDock({
   readonly canStayBeside: boolean;
   readonly ticketNames: ReadonlyMap<string, string> | undefined;
   readonly onNewChat: () => void;
+  readonly browserProject: BrowserProject | null;
   readonly onOpenUsage: () => void;
   readonly onModeChange: (mode: "beside" | "cover") => void;
   readonly onClose: () => void;
@@ -363,17 +390,52 @@ export function GalaxyChatDock({
   const active = panes.find((pane) => pane.id === activeId) ?? null;
   const activeRef = active?.target.kind === "server" ? active.target.threadRef : null;
   const activeKey = active === null ? null : targetKey(active.target);
-  const draftEnvironmentId = useComposerDraftStore((store) =>
-    active?.target.kind === "draft"
-      ? (store.getDraftSession(active.target.draftId)?.environmentId ?? null)
-      : null,
+  const draft = useComposerDraftStore((store) =>
+    active?.target.kind === "draft" ? (store.getDraftSession(active.target.draftId) ?? null) : null,
   );
   const environmentId =
     activeRef?.environmentId ??
-    draftEnvironmentId ??
+    draft?.environmentId ??
     primaryEnvironmentId ??
     environments[0]?.environmentId ??
     null;
+
+  const browserRef =
+    activeRef ?? (draft ? scopeThreadRef(draft.environmentId, draft.threadId) : null);
+  const browserEnvironment = active
+    ? (browserRef?.environmentId ?? null)
+    : (browserProject?.environmentId ?? null);
+  const available = usePreviewAvailable(browserEnvironment);
+  const allowed = useEnvironmentScope(browserEnvironment, AuthPreviewOperateScope);
+  const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
+  const [opening, setOpening] = useState(false);
+  const disabled = opening || !browserEnvironment || !available || !allowed;
+  const openBrowser = async () => {
+    if (disabled) return;
+    setOpening(true);
+    try {
+      if (active) actions.activate(active.id);
+      const threadRef = active ? browserRef : await browserProject?.create(windowId);
+      if (!threadRef || !canOpenLinksInApp(threadRef)) throw new Error();
+      if (host.matchMedia(SMALL_SCREEN_MEDIA_QUERY).matches) {
+        setSmallScreenPanelOpenForWindow(host, "rightPanel", true);
+      }
+      const result = await addBrowserSurface({ threadRef, openPreview });
+      if (result._tag === "Failure") {
+        if (isAtomCommandInterrupted(result)) return;
+        throw new Error();
+      }
+      host.requestAnimationFrame(() => {
+        if (host.document.activeElement?.hasAttribute("data-galaxy-header-new-browser")) {
+          dispatchPreviewAction("focus-url", host);
+        }
+      });
+    } catch {
+      toastManager.add({ type: "error", title: gt`Unable to open browser` });
+    } finally {
+      setOpening(false);
+    }
+  };
 
   const titleByKey = new Map(threads.map((thread) => [galaxyThreadKeyOf(thread), thread.title]));
   const working = threads.filter((thread) => deriveThreadStatusKind(thread) === "running").length;
@@ -569,7 +631,20 @@ export function GalaxyChatDock({
             data-galaxy-header-new-chat=""
           >
             <PlusIcon className="size-3.5" aria-hidden="true" />
-            <span className="@max-5xl:hidden">{gt`New chat`}</span>
+            <span className="@max-6xl:hidden">{gt`New chat`}</span>
+          </BarButton>
+          <BarButton
+            label={gt`New browser`}
+            aria-disabled={disabled}
+            aria-description={
+              disabled && !opening ? gt`Browser unavailable in this workspace` : undefined
+            }
+            className="aria-disabled:opacity-50 focus-visible:ring-inset focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => void openBrowser()}
+            data-galaxy-header-new-browser=""
+          >
+            <GlobeIcon className="size-3.5" aria-hidden="true" />
+            <span className="@max-6xl:hidden">{gt`New browser`}</span>
           </BarButton>
           <BarButton
             label={gt`Usage`}
