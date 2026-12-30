@@ -99,6 +99,7 @@ async function openGalaxy(
     },
     allowThreadPopout: async () => {},
     revealThreadPopout: async () => {},
+    hideGalaxyMain: async () => true,
     revealWindow: reveal,
     getWindowFullscreenState: () => fullscreenByWindow.get(undefined) === true,
     setWindowFullscreen: async (fullscreen: boolean, frameName?: string) => {
@@ -187,6 +188,51 @@ const board = () => document.querySelector("iframe[data-galaxy-board-frame]")!;
 const messageBox = (page: Document | undefined) =>
   page?.querySelector<HTMLElement>("[data-galaxy-chat-dock] [data-testid=composer-editor]") ?? null;
 const until = <T,>(check: () => T) => vi.waitFor(check, { timeout: 10_000 });
+
+it("removes only the chosen screen and restores it without losing the draft", async () => {
+  const galaxy = await openGalaxy(2, 1280, 720);
+  await using _app = galaxy.app;
+  const first = await galaxy.chatWindowOpens();
+  const control = (doc: Document, label: string) =>
+    doc.querySelector<HTMLButtonElement>(`[data-screen-controls] button[aria-label="${label}"]`);
+  await until(() => expect(messageBox(first)?.textContent).toBe("Half a"));
+  expect(control(document, "Add screen")?.disabled).toBe(true);
+  control(first, "Remove this screen")!.click();
+  await until(() => expect(galaxy.windows()).toBe(0));
+  await until(() => expect(messageBox(document)?.textContent).toBe("Half a"));
+  expect(control(document, "Remove this screen")).toBeNull();
+  control(document, "Add screen")!.click();
+  const second = await galaxy.chatWindowOpens();
+  await until(() => expect(messageBox(second)?.textContent).toBe("Half a"));
+  control(document, "Remove this screen")!.click();
+  await until(() => expect(control(second, "Remove this screen")).toBeNull());
+  control(second, "Add screen")!.click();
+  await until(() => expect(galaxy.reveal).toHaveBeenCalled());
+  await until(() => expect(control(second, "Remove this screen")).not.toBeNull());
+  expect(galaxy.chatWindow()?.document).toBe(second);
+  expect(messageBox(second)?.textContent).toBe("Half a");
+});
+
+it("remembers removed screens and restores the third without closing Chat", async () => {
+  const remove = '[aria-label="Remove this screen"]';
+  {
+    const galaxy = await openGalaxy(3, 1280, 720);
+    await using _app = galaxy.app;
+    const chat = await galaxy.chatWindowOpens();
+    await until(() => expect(galaxy.windows()).toBe(2));
+    const third = galaxy.openWindows().find((child) => child.document !== chat)!;
+    third.document.querySelector<HTMLButtonElement>(remove)!.click();
+    await until(() => expect(galaxy.windows()).toBe(1));
+    expect(galaxy.chatWindow()?.document).toBe(chat);
+  }
+  const again = await openGalaxy(3, 1280, 720, { preserveStorage: true });
+  await using _app = again.app;
+  const chat = await again.chatWindowOpens();
+  expect(again.windows()).toBe(1);
+  chat.querySelector<HTMLButtonElement>('[aria-label="Add screen"]')!.click();
+  await until(() => expect(again.windows()).toBe(2));
+  expect(again.chatWindow()?.document).toBe(chat);
+});
 
 it("keeps an unsent message and the open chat through every monitor change", async () => {
   const galaxy = await openGalaxy(1, 1280, 640);

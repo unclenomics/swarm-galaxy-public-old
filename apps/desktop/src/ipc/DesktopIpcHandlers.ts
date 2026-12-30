@@ -66,6 +66,7 @@ import {
   pasteAsText,
   probeRemoteEditors,
   flushLocalStorage,
+  hideGalaxyMain,
   revealWindow,
   allowThreadPopout,
   revealThreadPopout,
@@ -192,6 +193,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(appleSpeechTranscribe);
   yield* ipc.handle(pasteAsText);
   yield* ipc.handle(flushLocalStorage);
+  yield* ipc.handle(hideGalaxyMain);
   yield* ipc.handle(revealWindow);
   yield* ipc.handle(allowThreadPopout);
   yield* ipc.handle(revealThreadPopout);

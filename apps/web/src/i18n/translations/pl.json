@@ -1,4 +1,8 @@
 {
+  "33eb5612478fc7e2": "Dodaj ekran",
+  "78743b2e1777b6cb": "Usuń ten ekran",
+  "2b1256bc0aaa5ae1": "Brak wolnego monitora",
+  "bc7535abad5851d7": "Nie udało się zmienić ekranów",
   "aba00bc39c08e837": ["Już dodano w: ", ["environments"]],
   "6b938dd7b55e7e27": ["Niedostępne w: ", ["environments"]],
   "a412efdadf33bfca": "Ten model obsługuje dźwięk. W ustawieniach głosu możesz włączyć oryginalne audio.",

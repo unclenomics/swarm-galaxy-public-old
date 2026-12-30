@@ -165,6 +165,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   flushLocalStorage: () => ipcRenderer.invoke(IpcChannels.FLUSH_LOCAL_STORAGE_CHANNEL),
   revealWindow: () => ipcRenderer.invoke(IpcChannels.REVEAL_WINDOW_CHANNEL),
+  hideGalaxyMain: (frame) => ipcRenderer.invoke(IpcChannels.HIDE_GALAXY_MAIN_CHANNEL, frame),
   onGalaxyDisplays: (listener) => {
     displayListeners.add(listener);
     if (galaxyDisplays !== undefined) listener(galaxyDisplays);

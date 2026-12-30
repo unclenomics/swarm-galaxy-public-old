@@ -61,6 +61,7 @@ export function useGalaxyWindows({
   readonly onChatsBack: (chatsShown: boolean) => void;
 }) {
   const [count, setCount] = useState(() => (window.desktopBridge?.onGalaxyDisplays ? 0 : 1));
+  const [mainHidden, setMainHidden] = useState(false);
   const [panes, setPanes] = useState<Panes>({});
   const initialGalaxyFullscreen =
     window.desktopBridge?.getWindowFullscreenState?.() ??
@@ -80,6 +81,8 @@ export function useGalaxyWindows({
   });
 
   const controls = useRef<{
+    addScreen: () => Promise<boolean>;
+    removeScreen: (view: "galaxy" | "chat" | "backlog") => Promise<boolean>;
     ensure: (view: Secondary) => Promise<boolean>;
     raise: (view: Secondary) => boolean;
     close: (view: Secondary) => void;
@@ -129,6 +132,33 @@ export function useGalaxyWindows({
     let active = true;
     let monitors = 0;
     const current: Panes = {};
+    // Keep explicit removals separate from temporary monitor disconnects.
+    const preference = (view: string) => "swarm-galaxy:removed-screen:" + view;
+    const removed = (view: string) => localStorage.getItem(preference(view)) === "1";
+    const remember = (view: string, hidden: boolean) => {
+      if (hidden) localStorage.setItem(preference(view), "1");
+      else localStorage.removeItem(preference(view));
+    };
+    let hidden = false;
+    const markHidden = (value: boolean) => {
+      hidden = value;
+      setMainHidden(value);
+      remember("galaxy", value);
+    };
+    const reveal = async () => {
+      await bridge.revealWindow();
+      markHidden(false);
+    };
+    const offVisibility = bridge.onWindowHiddenStateChange?.((invisible) => {
+      if (!invisible && hidden) markHidden(false);
+    });
+    const hide = async () => {
+      const other = current.chat ?? current.backlog;
+      if (!other || !(await bridge.hideGalaxyMain?.(other.name))) return false;
+      markHidden(true);
+      if (!active || (!current.chat && !current.backlog)) await reveal();
+      return hidden;
+    };
     const opening = new Map<Secondary, Promise<boolean>>();
     const viewsOf = () => Object.keys(current) as Secondary[];
     const openPanes = () => Object.values(current).filter((pane) => pane !== undefined);
@@ -158,6 +188,7 @@ export function useGalaxyWindows({
           stop();
           delete current[view];
           if (!active) return;
+          if (hidden && !current.chat && !current.backlog) void reveal();
           setViewFullscreen(view, false);
           setPanes({ ...current });
           if (isOtherChat(view)) chatsBack(view);
@@ -244,8 +275,8 @@ export function useGalaxyWindows({
     /** Unfolds non-screen windows and any screen chat group whose screen is currently Chat. */
     const unfoldForMonitors = (nextMonitors: number) => {
       const activeIds: GalaxyScreenId[] = ["1"];
-      if (nextMonitors >= 2 && wantsScreen2(nextMonitors)) activeIds.push("2");
-      if (nextMonitors >= 3) activeIds.push("3");
+      if (nextMonitors >= 2 && !removed("chat") && wantsScreen2(nextMonitors)) activeIds.push("2");
+      if (nextMonitors >= 3 && !removed("backlog")) activeIds.push("3");
       const activeScreenChats = new Set(
         resolveActiveScreens(activeIds, savedScreens())
           .filter((entry) => entry.kind === "chat" && entry.chatId !== null)
@@ -312,7 +343,38 @@ export function useGalaxyWindows({
         setViewFullscreen(view, childDoc.fullscreenElement !== null);
       }
     };
+    const addScreen = async () => {
+      if (hidden) {
+        await reveal();
+        return true;
+      }
+      const view = !current.chat ? "chat" : "backlog";
+      if (monitors <= 1 + Number(!!current.chat) + Number(!!current.backlog)) return false;
+      if (!(await ensure(view))) return false;
+      remember(view, false);
+      if (view === "chat") rememberChatWindow(monitors, true);
+      const id = view === "chat" ? "2" : "3";
+      const screen = resolveActiveScreens(
+        ["1", ...(current.chat ? ["2" as const] : []), ...(current.backlog ? ["3" as const] : [])],
+        savedScreens(),
+      ).find((entry) => entry.id === id);
+      if (screen?.kind === "chat" && screen.chatId !== null) {
+        galaxyPanes.ensureScreenWindow(screen.chatId);
+        galaxyPanes.unfoldWindows((entry) => entry.id === screen.chatId);
+      }
+      return true;
+    };
     controls.current = {
+      addScreen,
+      removeScreen: async (view) => {
+        if (view === "galaxy") return hide();
+        if (!current[view] || (hidden && !(view === "chat" ? current.backlog : current.chat)))
+          return false;
+        remember(view, true);
+        close(view);
+        if (view === "chat" && !hidden) handleChatDocked();
+        return true;
+      },
       ensure,
       raise: (view) => {
         const pane = current[view];
@@ -322,6 +384,7 @@ export function useGalaxyWindows({
       },
       close,
       popOutChat: () => {
+        remember("chat", false);
         rememberChatWindow(monitors, true);
         return ensure("chat");
       },
@@ -349,20 +412,30 @@ export function useGalaxyWindows({
           if (wantsScreen2(next)) void ensure("chat");
         }
       } else {
-        if (previous < 2 && wantsScreen2(next)) void ensure("chat");
+        if (previous < 2 && !removed("chat") && wantsScreen2(next)) void ensure("chat");
         if (previous >= 3 && next < 3) {
           close("backlog");
           galaxyPanes.foldWindows((entry) => entry.id === "screen-3");
         }
         unfoldForMonitors(next);
       }
-      if (previous < 3 && next >= 3) void ensure("backlog");
+      if (previous < 3 && next >= 3 && !removed("backlog")) void ensure("backlog");
+      if (!previous && next > 1 && removed("galaxy")) {
+        void Promise.all(opening.values()).then(() => {
+          if (active && (current.chat || current.backlog)) void hide();
+        });
+      }
       matchWindows();
     });
     return () => {
       active = false;
       controls.current = null;
       setPanes({});
+      offVisibility?.();
+      if (hidden) {
+        setMainHidden(false);
+        void bridge.revealWindow();
+      }
       unsubscribe();
       stopMatching();
       for (const pane of openPanes()) {
@@ -419,6 +492,16 @@ export function useGalaxyWindows({
     mainFullscreenNow: () => fullscreenRef.current.galaxy === true,
     isFullscreen: (view: GalaxyWindowView) => fullscreenByView[view] === true,
     toggleFullscreen,
+    screenControls:
+      hasWindows && window.desktopBridge?.hideGalaxyMain && count > 0
+        ? {
+            count: Number(!mainHidden) + Number(!!panes.chat) + Number(!!panes.backlog),
+            monitors: count,
+            add: () => controls.current?.addScreen() ?? Promise.resolve(false),
+            remove: (view: "galaxy" | "chat" | "backlog") =>
+              controls.current?.removeScreen(view) ?? Promise.resolve(false),
+          }
+        : null,
     hasWindows,
     monitors: count,
     oneMonitor: count < 2,
