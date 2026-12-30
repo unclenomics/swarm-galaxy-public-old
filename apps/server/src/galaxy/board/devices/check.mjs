@@ -677,41 +677,60 @@ try {
     "Check 11 (Overlapping drains single-claim, non-blocking SQLite, timeout shot rollback, rejected job) PASS",
   );
 
-  // Check 16: Synthetic old-shape fixtures for all 5 routes & pending decision deltas (NOT approved)
+  // Check 16: Synthetic legacy responses and current Deck routes.
   {
-    const syntheticLegacyFixtures = {
-      status: {
-        ok: true,
-        online: true,
-        pane: true,
-        shot: true,
-        worker_link: "https://fixture.invalid/worker",
-        minimize: false,
+    const legacyStatus = {
+      ok: true,
+      online: true,
+      worker_link: true,
+      minimize: { on: false, since: null, cap: 2, workers: 1, playing: false },
+      heartbeat: { at: 100 },
+      age_s: 1,
+      shot: {
+        available: true,
+        at: 100,
+        age_s: 1,
+        bytes: 4096,
+        width: 1280,
+        height: 800,
+        url: "/api/deck/shot",
+        error: null,
+        capturing: false,
       },
-      drive: { ok: true, running: false, queued: 1, log: "idle" },
-      pull: { ok: true, heartbeat: "2026-01-01T00:00:00Z", pulled: true },
-      shot: { ok: true, path: "/tmp/fixture-shot.png" },
-      controlMinimize: { action: "minimize", on: true },
+      job: null,
+      threads: [],
     };
-
-    NodeAssert.equal(pendingDeckShapeDeltas.length, 5);
+    const legacyPull = { ...legacyStatus, heartbeat: { at: 101 }, age_s: 0 };
+    NodeAssert.deepEqual(
+      pendingDeckShapeDeltas.map((delta) => delta.route),
+      [
+        "GET /api/deck/status",
+        "GET /api/deck/drive",
+        "GET /api/deck/pull",
+        "POST /api/deck/control",
+      ],
+    );
     for (const delta of pendingDeckShapeDeltas) {
       NodeAssert.equal(delta.status, "pending-decision");
     }
 
-    // 1. status: old boolean pane/shot & worker_link replaced by ?pane=1, structured shot, suspended, revision
+    const beforePane = snapshotBeforeReads();
     const statusShort = req("GET", "/api/deck/status").body;
-    NodeAssert.equal("pane" in syntheticLegacyFixtures.status, true);
-    NodeAssert.equal("worker_link" in syntheticLegacyFixtures.status, true);
-    NodeAssert.equal("pane" in statusShort, false);
-    NodeAssert.equal("worker_link" in statusShort, false);
-    NodeAssert.equal(typeof syntheticLegacyFixtures.status.shot, "boolean");
-    NodeAssert.equal(typeof statusShort.shot, "object");
+    const statusPane = req("GET", "/api/deck/status?pane=1&shot=1").body;
+    NodeAssert.deepEqual(snapshotBeforeReads(), beforePane);
+    for (const status of [statusShort, statusPane]) {
+      NodeAssert.equal("pane" in status, false);
+      NodeAssert.equal("worker_link" in status, false);
+      NodeAssert.equal("heartbeat" in status, false);
+      for (const key of ["available", "at", "width", "height", "url"]) {
+        NodeAssert.equal(typeof status.shot[key], typeof legacyStatus.shot[key]);
+      }
+    }
+    NodeAssert.equal(statusShort.minimize, legacyStatus.minimize.on);
+    NodeAssert.equal(statusPane.minimized, statusShort.minimize);
     for (const key of ["ok", "online", "suspended", "revision", "minimize", "shot"]) {
       NodeAssert.ok(key in statusShort, "Missing status key: " + key);
     }
-    const statusPane = req("GET", "/api/deck/status?pane=1").body;
-    NodeAssert.equal("worker_link" in statusPane, false);
     for (const key of [
       "ok",
       "online",
@@ -734,45 +753,80 @@ try {
       NodeAssert.ok(key in statusPane, "Missing status?pane=1 key: " + key);
     }
 
-    // 2. drive: old running/log replaced by state/pending/queued/message
-    const driveShape = req("GET", "/api/deck/drive").body;
-    NodeAssert.equal("running" in syntheticLegacyFixtures.drive, true);
-    NodeAssert.equal("log" in syntheticLegacyFixtures.drive, true);
-    NodeAssert.equal("running" in driveShape, false);
-    NodeAssert.equal("log" in driveShape, false);
-    for (const key of ["ok", "state", "pending", "queued", "message"]) {
-      NodeAssert.ok(key in driveShape, "Missing drive key: " + key);
+    const legacyIdle = { state: "idle", pending: 0, message: "Waiting" };
+    const legacyQueued = {
+      state: "queued",
+      pending: 1,
+      who: "fixture",
+      build_id: "demo",
+      message: "Queued",
+    };
+    const driveOptions = { session: makeSession({ actor: "fixture-drive" }) };
+    function compareDrive(legacy) {
+      const drive = req("GET", "/api/deck/drive", undefined, driveOptions).body;
+      NodeAssert.deepEqual(Object.keys(drive).sort(), [
+        "message",
+        "ok",
+        "pending",
+        "queued",
+        "state",
+      ]);
+      NodeAssert.equal(drive.ok, true);
+      NodeAssert.equal(drive.state, legacy.state);
+      NodeAssert.equal(drive.pending, legacy.pending);
+      NodeAssert.equal(typeof drive.message, typeof legacy.message);
+      NodeAssert.equal(typeof drive.queued, "number");
     }
-
-    // 3. GET /api/deck/pull: old heartbeat/pulled replaced by strictly read-only snapshot metadata
-    const eventsBeforePull = Number(db.prepare("SELECT COUNT(*) AS c FROM events").get().c);
-    const pullShape = req("GET", "/api/deck/pull").body;
-    NodeAssert.equal("heartbeat" in syntheticLegacyFixtures.pull, true);
-    NodeAssert.equal("pulled" in syntheticLegacyFixtures.pull, true);
-    NodeAssert.equal("heartbeat" in pullShape, false);
-    NodeAssert.equal("pulled" in pullShape, false);
+    compareDrive(legacyIdle);
     NodeAssert.equal(
-      Number(db.prepare("SELECT COUNT(*) AS c FROM events").get().c),
-      eventsBeforePull,
+      req(
+        "POST",
+        "/api/deck/control",
+        {
+          action: "drive-queue",
+          revision: 0,
+          requestId: "delta-drive",
+        },
+        driveOptions,
+      ).status,
+      200,
     );
-    for (const key of ["ok", "available", "at", "lastPullAt", "width", "height", "url"]) {
-      NodeAssert.ok(key in pullShape, "Missing pull key: " + key);
+    compareDrive(legacyQueued);
+
+    const beforePull = snapshotBeforeReads();
+    const pullShape = req("GET", "/api/deck/pull").body;
+    NodeAssert.deepEqual(snapshotBeforeReads(), beforePull);
+    for (const key of Object.keys(legacyPull)) {
+      if (key !== "ok") NodeAssert.equal(key in pullShape, false);
     }
+    NodeAssert.deepEqual(pullShape, {
+      ok: true,
+      available: true,
+      at: statusPane.capture,
+      lastPullAt: statusPane.lastPullAt,
+      width: statusPane.shot.width,
+      height: statusPane.shot.height,
+      url: statusPane.shot.url,
+      fixture: true,
+    });
 
-    // 4. GET /api/deck/shot: old { ok, path } replaced by binary image/png 1280x800
+    const legacyPng = { status: 200, contentType: "image/png" };
     const shotRes = req("GET", "/api/deck/shot");
-    NodeAssert.equal("path" in syntheticLegacyFixtures.shot, true);
-    NodeAssert.equal(shotRes.status, 200);
-    NodeAssert.equal(shotRes.contentType, "image/png");
+    NodeAssert.deepEqual({ status: shotRes.status, contentType: shotRes.contentType }, legacyPng);
     NodeAssert.deepEqual(parsePngDimensions(shotRes.body), { width: 1280, height: 800 });
+    const missing = req("GET", "/api/deck/shot", undefined, driveOptions);
+    NodeAssert.equal(missing.status, 404);
+    NodeAssert.equal(missing.contentType, "application/json");
+    NodeAssert.deepEqual(Object.keys(missing.body).sort(), ["error", "ok"]);
+    NodeAssert.equal(missing.body.ok, false);
+    NodeAssert.equal(typeof missing.body.error, "string");
 
-    // 5. POST /api/deck/control: old { action: "minimize", on: true } without revision/requestId -> 400; minimize toggles; 4 deferred actions -> 400
-    const legacyMinimizeRes = req(
-      "POST",
-      "/api/deck/control",
-      syntheticLegacyFixtures.controlMinimize,
-    );
-    NodeAssert.equal(legacyMinimizeRes.status, 400);
+    const legacyRequest = { action: "minimize", on: true };
+    const legacyResponse = {
+      ok: true,
+      minimize: { ...legacyStatus.minimize, on: true, since: 101 },
+    };
+    NodeAssert.equal(req("POST", "/api/deck/control", legacyRequest).status, 400);
 
     const revBeforeMin = req("GET", "/api/deck/status").body.revision;
     const minOn = req("POST", "/api/deck/control", {
@@ -781,7 +835,8 @@ try {
       requestId: "delta-min-1",
     });
     NodeAssert.equal(minOn.status, 200);
-    NodeAssert.equal(minOn.body.state.minimized, true);
+    NodeAssert.equal(minOn.body.ok, legacyResponse.ok);
+    NodeAssert.equal(minOn.body.state.minimized, legacyResponse.minimize.on);
     const minOff = req("POST", "/api/deck/control", {
       action: "minimize",
       revision: minOn.body.state.revision,

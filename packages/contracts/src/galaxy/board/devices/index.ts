@@ -39,41 +39,36 @@ export const pendingDeckShapeDeltas: readonly PendingDeckShapeDelta[] = [
   {
     route: "GET /api/deck/status",
     status: "pending-decision",
-    legacyShape: "{ ok, online, pane: boolean, shot: boolean, worker_link, minimize }",
+    legacyShape:
+      "{ ok, online, worker_link: boolean, minimize: { on, since, cap, workers, playing }, heartbeat: object, age_s, shot: { available, at, age_s, bytes, width, height, url, error, capturing }, job, threads, ... }",
     newShape:
       "default: { ok, online, suspended, revision, minimize, shot: DeviceShotMeta }; ?pane=1: full DeviceState + ok",
-    note: "Boolean pane/shot flags replaced by ?pane=1 and structured shot object; worker_link omitted pending host link contract.",
+    note: "pane=1 and shot=1 were query flags. Opening the pane could queue updates. Reads are now inert and omit worker_link and heartbeat. Default minimize is a boolean.",
   },
   {
     route: "GET /api/deck/drive",
     status: "pending-decision",
-    legacyShape: "{ ok, running, queued, log }",
+    legacyShape:
+      "{ state: 'idle', pending: 0, message } or { state: 'queued', pending: 1, who, build_id, message }",
     newShape: "{ ok, state: 'idle' | 'queued', pending, queued, message }",
-    note: "Legacy running/log replaced by request-queue-backed state, pending count, and message.",
+    note: "Both states add ok and queued. Queued responses omit who and build_id.",
   },
   {
     route: "GET /api/deck/pull",
     status: "pending-decision",
-    legacyShape: "{ ok, heartbeat, pulled } (GET triggered pull side effect)",
+    legacyShape: "{ ok, heartbeat: object, worker_link: boolean, online, ... }",
     newShape:
       "404 { ok: false, available: false, error } before capture; 200 { ok, available, at, lastPullAt, width, height, url, fixture } read-only",
-    note: "GET /api/deck/pull is strictly read-only snapshot metadata; active pull moved to POST /api/deck/control.",
-  },
-  {
-    route: "GET /api/deck/shot",
-    status: "pending-decision",
-    legacyShape: "{ ok, path } filesystem path JSON or unvalidated raw image",
-    newShape: "404 application/json before capture or ?at= mismatch; 200 image/png 1280x800 bytes",
-    note: "Filesystem path removed; PNG bytes gated by capture timestamp.",
+    note: "GET previously refreshed the heartbeat. It now returns cached snapshot metadata only.",
   },
   {
     route: "POST /api/deck/control",
     status: "pending-decision",
     legacyShape:
-      "{ action, on?: boolean } without revision/requestId, plus drive-input, linux-build, sv2d-server, sv2d-login",
+      "{ action: 'minimize', on: true } -> { ok: true, minimize: { on, since, cap, workers, playing } }",
     newShape:
       "{ action, revision, requestId }; minimize toggles state; returns { ok, event, state? }; 4 legacy actions deferred (400)",
-    note: "Requires revision and requestId; minimize toggle vs explicit on flag, state omission without devices/read, and 4 deferred controls await Brendan's decision.",
+    note: "Minimize now toggles instead of setting on explicitly. drive-input, linux-build, sv2d-server and sv2d-login remain deferred.",
   },
 ];
 
