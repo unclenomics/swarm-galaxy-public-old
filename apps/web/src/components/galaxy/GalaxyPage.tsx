@@ -28,6 +28,7 @@ import { GalaxyFpsCounter } from "./GalaxyFpsCounter";
 import { GalaxyLayoutRequests } from "./GalaxyLayoutRequests";
 import { boardFillsScreen, leaveBoardFullScreen } from "./galaxyFullScreen";
 import { GalaxyNeedsYou, openNeedsYou } from "./GalaxyNeedsYou";
+import { GalaxyProvidersBadge } from "./GalaxyProviders";
 import { GalaxyWindow, type GalaxyWindowView, useGalaxyWindows } from "./GalaxyWindows";
 import { useBoardEnvironment } from "./galaxyBoardEnvironment";
 import { receiveNeedsYouBoardMessage } from "./galaxyNeedsYouBoard";
@@ -742,6 +743,7 @@ export function GalaxyPage({
             <RotateCwIcon />
           </Button>
           <GalaxyAccountBadge />
+          <GalaxyProvidersBadge />
           <Button
             size="sm"
             variant={chatOpen ? "secondary" : "outline"}
@@ -836,10 +838,10 @@ export function GalaxyPage({
                   <EmptyHeader>
                     <EmptyTitle>
                       {missing !== null
-                        ? gt`${{ computer: missing.label }} is not connected`
+                        ? gt`${{ computer: missing.label }} solar system is offline`
                         : connected.length === 0
-                          ? gt`No environment connected`
-                          : gt`No connected environment has a Swarm Galaxy board`}
+                          ? gt`No solar system connected`
+                          : gt`No connected solar system has a Swarm Galaxy board`}
                     </EmptyTitle>
                   </EmptyHeader>
                   <EmptyContent>
