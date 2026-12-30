@@ -1,17 +1,283 @@
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import type * as NodeSqlite from "node:sqlite";
-import type { BoardMutation } from "../writer.ts";
+import type { BoardMutation, BoardSession } from "../writer.ts";
 import {
   controls,
   initialDevices,
+  makeShotMeta,
+  normalizeDeviceState,
   transition,
+  type BoardDeviceCommand,
+  type Control,
+  type DeckBackend,
+  type DeckBackendResult,
   type DeviceState,
 } from "../../../../../../packages/contracts/src/galaxy/board/devices/index.ts";
 
+const BACKEND_OPS = new Set<Control>([
+  "drive-queue",
+  "find",
+  "wake",
+  "film",
+  "qa",
+  "shot",
+  "pull",
+  "minimize",
+]);
+
+export interface DeviceRequestRecord {
+  readonly id: number;
+  readonly actor: string;
+  readonly operation: Control;
+  readonly payload: string;
+  readonly status: "pending" | "queued" | "done" | "offline" | "timeout";
+  readonly result: string | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+function hasTable(db: NodeSqlite.DatabaseSync, name: string): boolean {
+  return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name));
+}
+
+function ensureTables(db: NodeSqlite.DatabaseSync): void {
+  db.exec("CREATE TABLE IF NOT EXISTS board_devices(actor TEXT PRIMARY KEY, state TEXT NOT NULL)");
+  db.exec(
+    `CREATE TABLE IF NOT EXISTS board_device_requests(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      actor TEXT NOT NULL,
+      operation TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      status TEXT NOT NULL,
+      result TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    )`,
+  );
+}
+
 export function readDevices(db: NodeSqlite.DatabaseSync, actor: string): DeviceState {
-  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='board_devices'").get())
-    return initialDevices();
+  if (!hasTable(db, "board_devices")) return initialDevices();
   const row = db.prepare("SELECT state FROM board_devices WHERE actor=?").get(actor);
-  return row ? JSON.parse(String(row.state)) : initialDevices();
+  return row ? normalizeDeviceState(JSON.parse(String(row.state))) : initialDevices();
+}
+
+export function readDeviceRequests(
+  db: NodeSqlite.DatabaseSync,
+  actor: string,
+): readonly DeviceRequestRecord[] {
+  if (!hasTable(db, "board_device_requests")) return [];
+  const rows = db
+    .prepare(
+      "SELECT id, actor, operation, payload, status, result, created_at, updated_at FROM board_device_requests WHERE actor=? ORDER BY id ASC",
+    )
+    .all(actor) as Array<Record<string, unknown>>;
+  return rows.map((row) => ({
+    id: Number(row.id),
+    actor: String(row.actor),
+    operation: String(row.operation) as Control,
+    payload: String(row.payload),
+    status: String(row.status) as DeviceRequestRecord["status"],
+    result: row.result === null || row.result === undefined ? null : String(row.result),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  }));
+}
+
+export function countPendingDeviceRequests(
+  db: NodeSqlite.DatabaseSync,
+  actor: string,
+  operation?: Control,
+): number {
+  if (!hasTable(db, "board_device_requests")) return 0;
+  const row = operation
+    ? db
+        .prepare(
+          "SELECT COUNT(*) AS count FROM board_device_requests WHERE actor=? AND operation=? AND status IN ('pending','queued')",
+        )
+        .get(actor, operation)
+    : db
+        .prepare(
+          "SELECT COUNT(*) AS count FROM board_device_requests WHERE actor=? AND status IN ('pending','queued')",
+        )
+        .get(actor);
+  return Number(row?.count ?? 0);
+}
+
+function sqliteNow(db: NodeSqlite.DatabaseSync): number {
+  return Number(
+    db.prepare("SELECT CAST(unixepoch('subsec') * 1000 AS INTEGER) AS now").get()?.now ?? 0,
+  );
+}
+
+async function runBackendOperation(
+  backend: DeckBackend,
+  operation: Control,
+  payload: {
+    readonly capture?: number | null;
+    readonly filming?: boolean;
+    readonly docked?: boolean;
+    readonly minimized?: boolean;
+    readonly queue?: number;
+  },
+  fallbackNow: number,
+): Promise<DeckBackendResult | null> {
+  switch (operation) {
+    case "find":
+      return backend.find();
+    case "wake":
+      return backend.wake();
+    case "film":
+      return backend.film(Boolean(payload.filming));
+    case "qa":
+      return backend.qa(Boolean(payload.docked));
+    case "shot":
+      return backend.shot(typeof payload.capture === "number" ? payload.capture : fallbackNow);
+    case "pull":
+      return backend.pull(typeof payload.capture === "number" ? payload.capture : null);
+    case "minimize":
+      return backend.minimize(Boolean(payload.minimized));
+    case "drive-queue":
+      return backend.driveQueue(typeof payload.queue === "number" ? payload.queue : 1);
+    default:
+      return null;
+  }
+}
+
+async function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number | undefined,
+): Promise<{ readonly timedOut: false; readonly value: T } | { readonly timedOut: true }> {
+  if (!timeoutMs || timeoutMs <= 0) return { timedOut: false, value: await promise };
+  const result = await Effect.runPromise(
+    Effect.promise(() => promise).pipe(Effect.timeoutOption(timeoutMs)),
+  );
+  return Option.isSome(result) ? { timedOut: false, value: result.value } : { timedOut: true };
+}
+
+export async function processPendingDeviceRequests(
+  db: NodeSqlite.DatabaseSync,
+  _write: (session: BoardSession, command: BoardDeviceCommand) => number,
+  session: BoardSession,
+  backend: DeckBackend,
+  options?: { readonly timeoutMs?: number; readonly drainQueued?: boolean },
+): Promise<number> {
+  if (!session.authority || !session.paired || !session.actor) return 0;
+  if (!hasTable(db, "board_device_requests")) return 0;
+  const statuses = options?.drainQueued && backend.isOnline() ? ["pending", "queued"] : ["pending"];
+  const pendingRows = db
+    .prepare(
+      `SELECT id, operation, payload FROM board_device_requests WHERE actor=? AND status IN (${statuses.map(() => "?").join(",")}) ORDER BY id ASC`,
+    )
+    .all(session.actor, ...statuses) as Array<{ id: number; operation: string; payload: string }>;
+
+  let processed = 0;
+  for (const row of pendingRows) {
+    const operation = row.operation as Control;
+    const payload = JSON.parse(row.payload) as {
+      readonly previousCapture?: number | null;
+      readonly capture?: number | null;
+      readonly filming?: boolean;
+      readonly docked?: boolean;
+      readonly minimized?: boolean;
+      readonly queue?: number;
+    };
+    // Run the DeckBackend call outside any SQLite transaction so slow hardware never blocks writes.
+    const outcome = await withTimeout(
+      runBackendOperation(backend, operation, payload, sqliteNow(db)),
+      options?.timeoutMs,
+    );
+    const now = sqliteNow(db);
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      ensureTables(db);
+      const current = readDevices(db, session.actor);
+      const next: DeviceState = {
+        ...current,
+        queuedJobs: [...current.queuedJobs],
+        shot: { ...current.shot },
+      };
+      if (outcome.timedOut) {
+        next.online = false;
+        next.revision += 1;
+        next.message = "Deck request timed out";
+        db.prepare(
+          "UPDATE board_device_requests SET status=?, result=?, updated_at=? WHERE id=?",
+        ).run("timeout", JSON.stringify({ ok: false, error: "timeout" }), now, row.id);
+      } else if (outcome.value) {
+        const result = outcome.value;
+        next.online = result.online && !next.suspended;
+        if (result.queued) {
+          if (operation === "film") {
+            next.filming = false;
+            next.activeJob = next.dictating;
+          }
+          if (!next.queuedJobs.includes(operation)) {
+            next.queuedJobs = [...next.queuedJobs, operation];
+          }
+          next.revision += 1;
+          next.message = result.message;
+          db.prepare(
+            "UPDATE board_device_requests SET status=?, result=?, updated_at=? WHERE id=?",
+          ).run(
+            "queued",
+            JSON.stringify({ ok: true, queued: true, message: result.message }),
+            now,
+            row.id,
+          );
+        } else if (!result.ok) {
+          if (operation === "shot") {
+            const restoredCapture =
+              typeof payload.previousCapture === "number" ? payload.previousCapture : null;
+            next.capture = restoredCapture;
+            next.shot = makeShotMeta(restoredCapture);
+          }
+          next.revision += 1;
+          next.message = result.message;
+          db.prepare(
+            "UPDATE board_device_requests SET status=?, result=?, updated_at=? WHERE id=?",
+          ).run(
+            result.online ? "done" : "offline",
+            JSON.stringify({ ok: false, online: result.online, message: result.message }),
+            now,
+            row.id,
+          );
+        } else {
+          if (operation === "shot" && typeof result.captureAt === "number") {
+            next.capture = result.captureAt;
+            next.shot = makeShotMeta(result.captureAt);
+          }
+          if (operation === "film") {
+            next.filming = Boolean(payload.filming);
+            next.activeJob = next.filming || next.dictating;
+          }
+          if (next.queuedJobs.includes(operation)) {
+            next.queuedJobs = next.queuedJobs.filter((job) => job !== operation);
+          }
+          next.message = result.message;
+          db.prepare(
+            "UPDATE board_device_requests SET status=?, result=?, updated_at=? WHERE id=?",
+          ).run(
+            "done",
+            JSON.stringify({ ok: true, online: result.online, message: result.message }),
+            now,
+            row.id,
+          );
+        }
+      }
+      db.prepare("INSERT OR REPLACE INTO board_devices VALUES (?,?)").run(
+        session.actor,
+        JSON.stringify(next),
+      );
+      db.exec("COMMIT");
+      processed += 1;
+    } catch (error) {
+      if (db.isTransaction) db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+  return processed;
 }
 
 export default controls.map(
@@ -27,21 +293,37 @@ export default controls.map(
           typeof input.revision !== "number"
         )
           throw new Error("Missing device revision");
-        const next = transition(
-          readDevices(db, actor),
-          operation,
-          input.revision,
-          Number(
-            db.prepare("SELECT CAST(unixepoch('subsec') * 1000 AS INTEGER) AS now").get()?.now,
-          ),
+        const now = Number(
+          db.prepare("SELECT CAST(unixepoch('subsec') * 1000 AS INTEGER) AS now").get()?.now,
         );
-        db.exec(
-          "CREATE TABLE IF NOT EXISTS board_devices(actor TEXT PRIMARY KEY, state TEXT NOT NULL)",
-        );
+        const prior = readDevices(db, actor);
+        const next = transition(prior, operation, input.revision, now);
+        ensureTables(db);
         db.prepare("INSERT OR REPLACE INTO board_devices VALUES (?,?)").run(
           actor,
           JSON.stringify(next),
         );
+        if (BACKEND_OPS.has(operation)) {
+          db.prepare(
+            "INSERT INTO board_device_requests(actor, operation, payload, status, result, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
+          ).run(
+            actor,
+            operation,
+            JSON.stringify({
+              revision: next.revision,
+              previousCapture: prior.capture,
+              capture: next.capture,
+              filming: next.filming,
+              docked: next.docked,
+              minimized: next.minimized,
+              queue: next.queue,
+            }),
+            "pending",
+            null,
+            now,
+            now,
+          );
+        }
         return { ticket: "devices", text: next.message };
       },
     }) satisfies BoardMutation,

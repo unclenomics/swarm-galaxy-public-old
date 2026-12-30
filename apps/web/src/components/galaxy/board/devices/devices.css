@@ -1,14 +1,29 @@
 [data-sg-devices] {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
   color: #e9efff;
   background: #101623;
-  padding: clamp(16px, 2.4vw, 32px);
+  padding: clamp(16px, 2.2vw, 28px);
   border-radius: 16px;
-  font: 16px/1.45 system-ui;
+  font:
+    16px/1.45 system-ui,
+    -apple-system,
+    sans-serif;
   color-scheme: dark;
+  overflow-wrap: anywhere;
 }
+
+[data-sg-devices] *,
+[data-sg-devices] *::before,
+[data-sg-devices] *::after {
+  box-sizing: border-box;
+}
+
 [data-sg-devices][data-zoom="true"] {
-  font-size: 21px;
+  font-size: 20px;
 }
+
 [data-sg-devices] header {
   display: flex;
   align-items: center;
@@ -16,61 +31,141 @@
   gap: 12px;
   flex-wrap: wrap;
 }
+
+[data-sg-devices] [data-sg-header-actions] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 [data-sg-devices] h2 {
-  font-size: 1.65em;
+  font-size: 1.6em;
   margin: 4px 0;
 }
+
 [data-sg-devices] h3 {
   font-size: 1.15em;
-  margin: 0 0 12px;
+  margin: 0 0 10px;
 }
+
 [data-sg-devices] small,
 [data-sg-devices] h2 span {
   color: #83dcff;
   letter-spacing: 0.04em;
 }
+
 [data-sg-devices] p {
-  margin: 12px 0;
+  margin: 10px 0;
   color: #c8d7ed;
 }
+
+[data-sg-devices] [data-sg-alert] {
+  background: #3d1824;
+  border: 1px solid #f07b96;
+  color: #ffdce4;
+  border-radius: 10px;
+  padding: 10px 14px;
+  font-weight: 600;
+}
+
 [data-sg-device-grid] {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17em), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17.5em), 1fr));
   gap: 14px;
-  margin: 20px 0;
+  margin: 18px 0;
 }
+
 [data-sg-devices] article {
   background: #192437;
   border: 1px solid #344459;
   border-radius: 14px;
-  padding: 18px;
+  padding: 16px;
+  min-width: 0;
 }
+
+[data-sg-devices] [data-sg-controls],
+[data-sg-devices] [data-sg-outputs] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+
 [data-sg-devices] button {
   background: #293952;
-  color: inherit;
+  color: #f3f7ff;
   font: inherit;
   border: 1px solid #536886;
   border-radius: 10px;
   min-height: 48px;
   padding: 8px 14px;
-  margin: 4px;
   cursor: pointer;
 }
+
 [data-sg-devices] button:hover:enabled {
   border-color: #94deff;
 }
+
 [data-sg-devices] button:disabled {
   opacity: 0.55;
   cursor: default;
 }
+
 [data-sg-devices] [data-sg-play],
 [data-sg-devices] button[aria-pressed="true"] {
   background: #8bdfff;
   color: #0b1a33;
+  border-color: #bfefff;
   font-weight: 650;
 }
+
 [data-sg-devices]:focus,
+[data-sg-devices] button:focus-visible,
 [data-sg-devices] button:focus {
   outline: 3px solid #ffdb8a;
   outline-offset: 2px;
+}
+
+[data-sg-devices] [data-sg-hint] {
+  font-size: 0.9em;
+  color: #b4d8f2;
+  background: #131d2d;
+  border: 1px solid #2e425e;
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+[data-sg-devices] [data-sg-shot] {
+  margin: 12px 0 0;
+}
+
+[data-sg-devices] [data-sg-shot] img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 10;
+  border-radius: 10px;
+  border: 1px solid #536886;
+  background: #0d1320;
+}
+
+[data-sg-devices] [data-sg-shot] figcaption {
+  margin-top: 6px;
+  font-size: 0.85em;
+  color: #9db8d8;
+}
+
+[data-sg-devices-sim] [data-sg-exit-sim] {
+  margin-top: 10px;
+  min-height: 44px;
+  padding: 6px 12px;
+  background: transparent;
+  color: #8bdfff;
+  border: 1px solid #536886;
+  border-radius: 8px;
+  font:
+    15px system-ui,
+    -apple-system,
+    sans-serif;
+  cursor: pointer;
 }
