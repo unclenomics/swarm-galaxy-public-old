@@ -26,7 +26,7 @@ import { GalaxyChatDock } from "./GalaxyChatDock";
 import { GalaxyFpsCounter } from "./GalaxyFpsCounter";
 import { GalaxyLayoutRequests } from "./GalaxyLayoutRequests";
 import { boardFillsScreen, leaveBoardFullScreen } from "./galaxyFullScreen";
-import { GalaxyNeedsYou, NeedsYouButton, openNeedsYou } from "./GalaxyNeedsYou";
+import { GalaxyNeedsYou, openNeedsYou } from "./GalaxyNeedsYou";
 import { GalaxyWindow, type GalaxyWindowView, useGalaxyWindows } from "./GalaxyWindows";
 import { useBoardEnvironment } from "./galaxyBoardEnvironment";
 import { receiveNeedsYouBoardMessage } from "./galaxyNeedsYouBoard";
@@ -745,7 +745,6 @@ export function GalaxyPage({
           >
             <RotateCwIcon />
           </Button>
-          <NeedsYouButton />
           <Button
             size="sm"
             variant={chatOpen ? "secondary" : "outline"}

@@ -50,7 +50,7 @@ import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/men
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { GalaxyChatPanes } from "./GalaxyChatPanes";
 import { GalaxyLayoutMenu } from "./GalaxyLayoutMenu";
-import { GalaxyNeedsYou, NeedsYouButton } from "./GalaxyNeedsYou";
+import { GalaxyNeedsYou } from "./GalaxyNeedsYou";
 import { GalaxyPairButton } from "./GalaxyPairing";
 import { GalaxyReadAloud } from "./GalaxyReadAloud";
 import {
@@ -513,7 +513,6 @@ export function GalaxyChatDock({
             <WaitingChats panes={waiting} titleOf={titleOf} onShow={actions.activate} />
           ) : null}
           <span className="min-w-0 flex-1" />
-          <NeedsYouButton place={needsYouPlace} />
           {working > 0 ? (
             <span className="shrink-0 text-xs font-bold text-(--info-65) uppercase tabular-nums @max-6xl:hidden">
               {gt`${{ count: working }} working`}
