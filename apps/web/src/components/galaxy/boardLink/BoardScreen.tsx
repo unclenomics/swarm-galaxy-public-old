@@ -1,7 +1,8 @@
+import { BoardShell } from "../board/BoardShell";
 import type { BoardSnapshot } from "@t3tools/contracts/galaxy/boardLink";
 import { useGT } from "gt-react";
 import { useEffect, useState } from "react";
-import { Button } from "../../ui/button";
+
 import { observeBoard } from "./observeBoard";
 
 export interface BoardControls {
@@ -27,6 +28,8 @@ export function BoardScreen({
   readonly read: (signal: AbortSignal) => Promise<BoardSnapshot>;
 }) {
   const gt = useGT();
+  const action =
+    "min-h-11 rounded-md border px-3 text-sm font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring";
   const [board, setBoard] = useState<BoardSnapshot | null>();
   const [query, setQuery] = useState("");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to the paired authority only while visible
@@ -58,15 +61,19 @@ export function BoardScreen({
               ? gt`Disconnected · Retrying…`
               : gt`Connected · Read only`}
         </span>
-        {board === null && <Button onClick={onRetry}>{gt`Retry now`}</Button>}
-        {canSwitchToChat && <Button variant="outline" onClick={onSwitchToChat}>{gt`Chat`}</Button>}
-        <Button variant="outline" onClick={onOpenSettings}>{gt`Settings`}</Button>
+        {board === null && (
+          <button type="button" className={action} onClick={onRetry}>{gt`Retry now`}</button>
+        )}
+        {canSwitchToChat && (
+          <button type="button" className={action} onClick={onSwitchToChat}>{gt`Chat`}</button>
+        )}
+        <button type="button" className={action} onClick={onOpenSettings}>{gt`Settings`}</button>
       </header>
       {board === null && (
         <p>{gt`Check the paired computer in Settings. Tickets will return when the connection recovers.`}</p>
       )}
-      {tickets && (
-        <>
+      {board && tickets && (
+        <BoardShell snapshot={board}>
           <input
             type="search"
             aria-label={gt`Search tickets`}
@@ -91,7 +98,7 @@ export function BoardScreen({
           {tickets.length > 100 && (
             <p>{gt`Showing the first 100 matches. Search to narrow the list.`}</p>
           )}
-        </>
+        </BoardShell>
       )}
     </section>
   );
