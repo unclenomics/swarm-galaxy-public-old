@@ -28,6 +28,8 @@ export interface GalaxyPaneGroup {
   readonly fullId: string | null;
   /** Pane ids, the one used longest ago first. */
   readonly used: ReadonlyArray<string>;
+  /** Preferred thread list width before the viewport limits it. */
+  readonly listWidth?: number;
   /** Who got more room, by the shape the chats are laid out in. */
   readonly shares: Readonly<Record<string, PaneShares>>;
 }

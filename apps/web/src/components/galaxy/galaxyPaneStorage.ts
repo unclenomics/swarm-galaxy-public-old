@@ -31,6 +31,7 @@ const StoredGroup = Schema.Struct({
   ),
   layout: Schema.Literals(GALAXY_PANE_LAYOUTS),
   activeId: Schema.NullOr(Schema.String),
+  listWidth: optional(Schema.Finite),
   shares: optional(Schema.Record(Schema.String, PaneShares)),
 });
 
@@ -68,6 +69,7 @@ function storeGroup(group: GalaxyPaneGroup): typeof StoredGroup.Type {
     ),
     layout,
     activeId,
+    ...(group.listWidth === undefined ? {} : { listWidth: group.listWidth }),
     ...(drafts.length === 0 ? {} : { drafts }),
     ...(Object.keys(shares).length === 0 ? {} : { shares }),
   };
@@ -115,6 +117,7 @@ function restoreGroup(stored: typeof StoredGroup.Type, taken: Set<string>): Gala
     layout: stored.layout,
     activeId,
     used: panes.map((pane) => pane.id).filter((id) => id !== activeId),
+    ...(stored.listWidth === undefined ? {} : { listWidth: stored.listWidth }),
     shares: stored.shares ?? {},
   };
 }
