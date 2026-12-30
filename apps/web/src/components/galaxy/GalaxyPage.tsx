@@ -139,7 +139,6 @@ function postShellVisibilityToFrame(iframe: HTMLIFrameElement | null, hidden: bo
 }
 
 function announceShellSupport(frame: HTMLIFrameElement | null) {
-  postToFrame(frame, { type: "sg-shell-new-chat-ready" });
   postToFrame(frame, { type: "sg-shell-usage-ready" });
 }
 
@@ -223,10 +222,7 @@ function BoardFrame({
       const frame = iframeRef.current;
       if (!isTrustedGalaxyFrameEvent(event, frame, window.location.href)) return;
       if (receiveNeedsYouBoardMessage(event.data, frame, handleNeedsYou)) return;
-      if (
-        event.data?.type === "sg-shell-new-chat-support" ||
-        event.data?.type === "sg-shell-usage-support"
-      ) {
+      if (event.data?.type === "sg-shell-usage-support") {
         announceShellSupport(frame);
         return;
       }
@@ -577,7 +573,6 @@ export function GalaxyPage({
       setChatOpen,
       openSettings,
       openUsage,
-      openNewChat: () => openNewChat(),
       openThread: openThreadChat,
     });
   };

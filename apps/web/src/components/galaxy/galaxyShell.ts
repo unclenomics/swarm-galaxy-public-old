@@ -20,7 +20,7 @@ export type IndexGalaxyLandingDecision = "galaxy";
 export type GalaxyShellOpenMessage =
   | {
       readonly type: "sg-shell-open";
-      readonly target: "chat" | "new-chat" | "settings" | "usage";
+      readonly target: "chat" | "settings" | "usage";
       readonly open?: boolean;
     }
   /** Opens one chat, such as the one that works on a ticket. */
@@ -86,12 +86,7 @@ export function parseGalaxyShellOpenMessage(data: unknown): GalaxyShellOpenMessa
       },
     };
   }
-  if (
-    record.target !== "chat" &&
-    record.target !== "new-chat" &&
-    record.target !== "settings" &&
-    record.target !== "usage"
-  ) {
+  if (record.target !== "chat" && record.target !== "settings" && record.target !== "usage") {
     return null;
   }
   return typeof record.open === "boolean"
@@ -130,7 +125,6 @@ export interface GalaxyShellHandlers {
   readonly setChatOpen: (open: boolean) => void;
   readonly openSettings: () => void;
   readonly openUsage: () => void;
-  readonly openNewChat: () => void;
   readonly openThread: (threadRef: ScopedThreadRef) => void;
 }
 
@@ -142,9 +136,6 @@ export function applyGalaxyShellOpenMessage(
   switch (message.target) {
     case "chat":
       handlers.setChatOpen(message.open ?? !handlers.chatOpen);
-      break;
-    case "new-chat":
-      handlers.openNewChat();
       break;
     case "settings":
       handlers.openSettings();
