@@ -480,7 +480,6 @@ it("shows what a full screen board opens in its own window", async () => {
     { type: "sg-shell-open", target: "thread", ...HARBOR },
     { type: "sg-shell-open", target: "thread", environmentId: ENVIRONMENT_ID, threadId: forest.id },
     { type: "sg-needs-you-open" },
-    { type: "sg-shell-open", target: "new-chat" },
     { type: "sg-shell-open", target: "usage" },
     { type: "sg-shell-open", target: "settings" },
   ]) {

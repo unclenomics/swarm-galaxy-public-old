@@ -191,6 +191,7 @@ describe("Galaxy postMessage parsing and trust checks", () => {
     expect(
       parseGalaxyShellOpenMessage({ type: "sg-shell-open", target: "threads", open: true }),
     ).toBeNull();
+    expect(parseGalaxyShellOpenMessage({ type: "sg-shell-open", target: "new-chat" })).toBeNull();
     expect(parseGalaxyShellOpenMessage({ type: "sg-shell-open", target: "other" })).toBeNull();
     expect(parseGalaxyShellOpenMessage({ type: "sg-deck-state", target: "chat" })).toBeNull();
     expect(parseGalaxyShellOpenMessage(null)).toBeNull();
@@ -330,7 +331,6 @@ describe("Galaxy postMessage parsing and trust checks", () => {
       setChatOpen: () => opened.push("unexpected"),
       openSettings: () => opened.push("unexpected"),
       openUsage: () => opened.push("unexpected"),
-      openNewChat: () => opened.push("unexpected"),
       openThread: ({ environmentId, threadId }) => opened.push(`${environmentId}:${threadId}`),
     });
     expect(opened).toEqual(["env-1:thread-1"]);
@@ -348,7 +348,6 @@ describe("Galaxy postMessage parsing and trust checks", () => {
       setChatOpen: (open: boolean) => calls.push(`chat:${open}`),
       openSettings: () => calls.push("settings"),
       openUsage: () => calls.push("usage"),
-      openNewChat: () => calls.push("new-chat"),
       openThread: ({ threadId }: { readonly threadId: string }) => calls.push(`thread:${threadId}`),
     };
     const chat = { type: "sg-shell-open", target: "chat" } as const;
@@ -359,7 +358,7 @@ describe("Galaxy postMessage parsing and trust checks", () => {
     applyGalaxyShellOpenMessage(chat, handlers);
     applyGalaxyShellOpenMessage({ ...chat, open: true }, handlers);
     applyGalaxyShellOpenMessage({ ...chat, open: false }, handlers);
-    for (const target of ["settings", "new-chat", "usage"]) {
+    for (const target of ["settings", "usage"]) {
       const message = parseGalaxyShellOpenMessage({ type: "sg-shell-open", target });
       if (!message) throw new Error(`Expected a valid ${target} request`);
       applyGalaxyShellOpenMessage(message, handlers);
@@ -371,7 +370,6 @@ describe("Galaxy postMessage parsing and trust checks", () => {
       "chat:true",
       "chat:false",
       "settings",
-      "new-chat",
       "usage",
     ]);
   });
